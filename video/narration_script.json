@@ -1,0 +1,19 @@
+{
+  "title": "Self-Carrying Chromatin Containers",
+  "author": "David Kaplan",
+  "voice": "en-US-AndrewNeural",
+  "rate": "+4%",
+  "pronunciation": {
+    "InChI": "Inchee",
+    "AnTT": "A N T T",
+    "Karyon": "Karrion"
+  },
+  "scenes": [
+    "Machine code is fast. But disassemble this matrix multiply and you get over fourteen thousand tokens. The types, effects and contracts are gone. What if the executable carried its own source?",
+    "A cell doesn't reverse engineer a protein to make another one. Inside the nucleus, DNA folds into chromatin. Open up one gene, and a ribosome can read its RNA copy.",
+    "Another clue came from chemistry. Inspired by InChI, Karyon hashes structure. Rename a local variable and the fingerprint stays the same. Static checks catch many single-token mistakes before an AI's code runs.",
+    "We call these self-carrying chromatin containers. The design is format agnostic. We built it for Linux using ELF. It could work on Windows, on Macs, even in WebAssembly. The key is storage the loader can skip. The source stays on disk, adding zero bytes to runtime RAM.",
+    "With no source files, Claude used the index to find one function. It unfolded just seventy-four of the three hundred and twenty-one compressed bytes. Claude changed doubling to squaring, rebuilt the executable and verified it.",
+    "Karyon was a toy language. This works in memory-safe Rust, too. The agent edits Rust. In our demo with Anthropic's Rattle, the AnTT proof checker blocked the rebuild until the theorem matched."
+  ]
+}

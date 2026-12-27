@@ -19,7 +19,7 @@ Wait: if AOT compilation to native code is on the table, why aren't C and Rust a
 
 That led me to a much more specific question: **what if every compiled native binary carried (or cryptographically pointed to) a compact, canonical, lazily readable representation of its own source right inside the executable?** Has anyone already built something like this? And—a slightly wild question I couldn't stop thinking about—is there anything in biology, chemistry, or information theory that already solved a version of this problem?
 
-In this post, I'm going to introduce something I've come to call **self-carrying chromatin containers**: a way to embed lazily unfoldable source slices, semantic interface indexes, integrity digests, and even formal proof modules right inside native Linux executables. I'll show what they look like on disk, where the idea came from in molecular biology, what problems they solve for AI coding agents, and how I've tried them out both in a small experimental language (**Karyon**) and in real-world languages (**Rust** and **Anthropic's Rattle**), so read on.
+What I'd like to describe here are what I've dubbed **self-carrying chromatin containers**: a format- and language-agnostic way of embedding source slices (that can be lazily unfolded), semantic interface indexes, integrity digests, and even formal proof modules directly inside compiled executables with zero runtime memory overhead. Our native reference implementation targets Linux ELF64, and our live browser debugger below targets WebAssembly, while the exact same four-section design binds cleanly to Windows PE/COFF and macOS Mach-O as well. I'll show what these containers look like on disk, where the idea came from in molecular biology, what problems they solve for AI coding agents, and how they work across a minimal experimental language (**Karyon**) as well as real-world **Rust** and **Anthropic's Rattle**, so read on.
 
 Before we dive in, a quick heads-up: this post wanders through a lot of terms from compiler theory, Linux binary formats, molecular biology, computational chemistry, and coding theory. If a lot of these concepts are unfamiliar, you're in good company—I wasn't familiar with most of this stuff either before digging into it. I'll try to explain each idea briefly with concrete examples as we go, and I've tucked deeper primers into expandable boxes so you can open them when you're curious and skip right past them when you aren't.
 
@@ -39,7 +39,7 @@ Whenever you get excited about an idea like this, the first thing you should do 
 - **Verified Code and Effect Systems:** [Proof-Carrying Code](https://dl.acm.org/doi/10.1145/263699.263712) (Necula & Lee, 1996; Necula, 1997) attaches explicit machine-checkable proof objects to native code (enforcing whichever safety policy the proof checker specifies), whereas [Typed Assembly Language](https://dl.acm.org/doi/10.1145/268946.268954) (Morrisett et al., 1998) encodes type and memory safety directly in a typed assembly type system—both delivering load-time guarantees far stronger than my current prototype. Static effect annotations trace back to [Lucassen & Gifford](https://dl.acm.org/doi/10.1145/73560.73564) (POPL 1988), whereas full algebraic effects with resumable handlers appear in languages like [Koka](https://dl.acm.org/doi/10.1145/3009837.3009872) (Leijen, 2017).
 - **AI-Oriented Languages and Constrained Generation:** [MoonBit](https://dl.acm.org/doi/10.1145/3643795.3648376) (Fei et al., LLM4Code 2024) focuses on fast incremental builds and `.mbti` interface files for agents; [Mog](https://moglang.org/) targets compact capability-sandboxed agent plugins; Anthropic's [Rattle](https://github.com/anthropics/rattle) (released December 17, 2026 as an unmaintained Apache-2.0 research preview) pairs a Rust-inspired, dependently typed language (`requires`/`ensures` contracts) with the `AnTT` cubical proof assistant down to a formal `x86-64` Linux machine model so builds fail without machine-checked proofs; [TypeFly / MiniSpec](https://arxiv.org/abs/2312.14950) trims token latency for robotic planning; [Compiler.next](https://arxiv.org/abs/2510.24799) explores search-based compilation of foundation-model pipelines; [AI Coders Are Among Us](https://dl.acm.org/doi/10.1145/3650212.3680347) (Sun et al., ISSTA 2024) studies token-efficient grammars; and [Type-Constrained Code Generation](https://dl.acm.org/doi/10.1145/3729274) (Mündler et al., PLDI 2025) enforces well-typedness within a grammar-guided LLM decoding framework.
 
-The narrow gap I wanted to explore was combining **seekable per-function lazily compressed canonical source**, **alpha-normalized 256-bit content hashing**, **static effect annotations and contracts**, and **`SHF_ALLOC` section-digest verification** directly inside a native AOT ELF64 executable built specifically for source-less agent inspection and rebuilds.
+The narrow gap to explore was combining **seekable per-function lazily compressed source slices**, **content-addressed hashing**, **static effect annotations and contracts**, and **runtime-plane section-digest verification**, all inside a format-agnostic non-loadable binary container designed for source-less agent inspection and rebuilds. I prototyped this natively on Linux ELF64 and it's live in the browser on WebAssembly.
 
 ## What Biology, Chemistry, and Coding Theory Taught Me
 
@@ -167,9 +167,18 @@ fn count_primes(n: i64) -> i64  // #64625ead2e4c [alloc+write]
 
 My honest expectation going forward is that we won't have manual human auditors reading source files by hand for much longer, and if a human audit is ever needed, we'll likely use LLMs to translate and explain the system's view for us anyway. Still, because it's useful to have a deterministic escape hatch that doesn't depend on a model to inspect what's inside a binary, Karyon includes this zero-LLM projector out of the box.
 
-### How the Self-Carrying ELF64 Binary Works on Disk
+### How Self-Carrying Chromatin Containers Work on Disk (Format-Agnostic Model + ELF64 Reference)
 
-Once Karyon IR is compiled to native `x86_64` via `clang`, the toolchain appends three custom sections with `objcopy` using `contents,readonly` flags (explicitly omitting `SHF_ALLOC` / `A`). You can verify this directly with `readelf -SW` on the compiled `sieve` binary:
+The notion of a self-carrying chromatin container has nothing to do with Linux or ELF. Any executable format that allows you to include named, non-loadable (non-mapped) byte ranges will do, since the OS or VM loader simply ignores those bytes when starting up the process while external tools seek directly to them on disk. We separate four logical sections (`karyon.idx`, `karyon.ast`, optional `karyon.proof`, and `karyon.prov`) from the runtime execution plane, and every major executable format already has a clean place to put them with zero runtime RAM overhead:
+
+| Format | Platform | Non-Loadable Mechanism | Loader Behavior | Status |
+|---|---|---|---|---|
+| **ELF64** | Linux, BSD, Android | Custom sections with `SHF_ALLOC = 0` (`sh_addr = 0`) | Ignored (outside `PT_LOAD`) | Native reference impl. |
+| **PE/COFF** | Windows x64/ARM64 | Non-mapped `IMAGE_DIRECTORY_ENTRY_DEBUG` (`AddressOfRawData = 0`) or structured trailing overlay | Never mapped into `SizeOfImage` | Architectural binding |
+| **Mach-O** | macOS, iOS | `LC_NOTE` load commands (`data_owner[16]`, `offset`, `size`) | Never mapped by `dyld`; covered by `codesign` | Architectural binding |
+| **WebAssembly** | Browser, WASI, edge | Custom Sections (`section id = 0`) | Ignored at instantiation per spec | Live web impl. (below) |
+
+In the case of our native Linux ELF64 reference implementation, after Karyon IR (or Rust or Rattle) is compiled down to native `x86_64`, the toolchain uses `objcopy` to add `.karyon.*` sections with `contents,readonly` (explicitly omitting `SHF_ALLOC` / `A`). The interactive browser debugger below, on the other hand, implements the WebAssembly Custom Section binding (`section id = 0`) live in JavaScript. For Windows PE/COFF, even sections marked `IMAGE_SCN_MEM_DISCARDABLE` still take up virtual address space in `SizeOfImage`, so true zero-RAM storage uses non-mapped debug-directory entries (`AddressOfRawData = 0`, non-zero `PointerToRawData`) or a structured trailing overlay. On macOS/iOS Mach-O, all four logical names fit directly inside `LC_NOTE` load commands (`data_owner[16]`), which `dyld` never maps and Apple `codesign` covers automatically. You can look at our Linux ELF64 layout directly with `readelf -SW` on the compiled `sieve` binary:
 
 ```text
   [Nr] Name              Type            Address          Off    Size   ES Flg Lk Inf Al
@@ -183,7 +192,7 @@ Once Karyon IR is compiled to native `x86_64` via `clang`, the toolchain appends
 
 Look at the `Flg` column: `.text`, `.rodata`, and `.data` carry `A` (`SHF_ALLOC`), so they live inside `PT_LOAD` segments mapped by the Linux kernel loader. The three `.karyon.*` sections have an empty `Flg` column and virtual address `0x0`, so the kernel ignores them at process launch (just like `.debug_*` or `.comment` sections).
 
-![An ELF64 self-carrying chromatin container separates loadable machine code mapped by the OS kernel from non-loadable index, AST, and provenance sections read only by agent tools.](images/03-elf64-chromatin-container.png)
+![A format-agnostic self-carrying chromatin container (shown here with our Linux ELF64 reference binding) separates loadable machine code mapped by the OS or VM loader from non-loadable index, AST, proof, and provenance sections used only by agent tools.](images/03-elf64-chromatin-container.png)
 
 <details>
 <summary>Primer: What Integrity Verification Checks (and What It Doesn't)</summary>
@@ -258,7 +267,32 @@ This gives an honest boundary: static checking rejects 100% (75/75) of rule-viol
 
 ## Watching an AI Agent Patch a Binary With Zero Source Files
 
-To test whether this workflow actually holds up with a real coding agent, I dropped **Claude Code** (`claude-opus-5-6`) into an isolated directory containing nothing except a compiled native Linux executable (`metrics_bin`), `karyon.py`, and `SPEC.md`—no Git repo, no `.krn` source files.
+### 1. Zero Helper Scripts: Giving Claude Code Only `CONTAINER_SPEC.md`
+
+Even better than including a `.py` helper CLI alongside a binary is that, since a chromatin container is an open wire format, an agent doesn't need any custom script at all—just the container specification. To test this directly, I placed **Claude Code** (`claude-opus-5-6`) in an otherwise empty directory (`/tmp/karyon_speconly_demo`) with just two files: a compiled, memory-safe Rust chromatin binary (`metrics_rs_bin`, which prints `110`) and `CONTAINER_SPEC.md` (7,435 bytes / 2,303 BPE tokens during the run; later refined with a two-line clarification Claude itself suggested to 7,691 bytes / 2,376 BPE tokens). No `.py` script, no `.rs` source file, no Git repo.
+
+In **5 Bash commands with zero retries and zero errors** (`53.3 s` total wall time; see `agent_demo/spec_only_transcript.md` for the full trace), Claude read `CONTAINER_SPEC.md`, wrote its own compact 25-line unbuffered `os.pread` ELF64 reader (including a read-audit log showing it never touched `.text` or `.karyon.ast` during inspection), parsed `.karyon.prov` (`521 B`) and `.karyon.idx` (`1,222 B`), and lazily unfolded **only** `score_item`—reading just **51 of 327 compressed bytes (15.6%)** in a single `pread`. Then it edited `x * 2` to `x * x` in ordinary Rust, compiled with stock `rustc 1.97.1` using the `opt_flags` from `.karyon.prov`, recomputed `alloc_sections_sha256` and `merkle_root`, compressed each slice independently with `zstd -12`, attached all three non-`ALLOC` sections via `objcopy` into `metrics_rs_v2`, cleaned up its temporary scratch directory, and ran it (`110` → `385`):
+
+```bash
+$ ./metrics_rs_bin
+110
+$ ./metrics_rs_v2
+385
+$ python3 rust_demo/karyon_rs.py verify ./metrics_rs_v2
+{
+  "ok": true, "format": "2.1-rust", "non_alloc_flags_ok": true,
+  "alloc_sections_digest_ok": true, "target_arch_ok": true,
+  "slices_single_frame_ok": true, "ast_merkle_verified": true,
+  "idx_matches_ast": true,
+  "merkle_root": "d57004d851d7985dada96186ebaec3c881b7e12cd194f9e238d3f05788d5ea85"
+}
+```
+
+For good measure, I ran our unmodified `rust_demo/karyon_rs.py verify` against the `metrics_rs_v2` binary that Claude had repacked purely from `CONTAINER_SPEC.md`. All six integrity checks passed on the first go-round (`"ok": true` across `non_alloc_flags_ok`, `alloc_sections_digest_ok`, `target_arch_ok`, `slices_single_frame_ok`, `ast_merkle_verified`, and `idx_matches_ast`). And Claude actually noticed something I hadn't spelled out in the spec: full digest verification has to read `.text` and all slices, so it needs to run as a separate pass from lazy `inspect`/`unfold`. I added that clarification straight back into `CONTAINER_SPEC.md`.
+
+### 2. Testing the Karyon Toy Language: Zero-Source Patch + Fresh Synthesis
+
+To test this minimal Karyon toy language (both zero-source binary patching and writing a brand-new program from `SPEC.md`), I ran a second isolated **Claude Code** (`claude-opus-5-6`) session in a directory containing only `metrics_bin`, `karyon.py`, and `SPEC.md` (no Git repo, no `.krn` source files).
 
 I gave Claude two real tasks: first, inspect `metrics_bin` (which prints `110`), find the function that doubles each item, change it to square each item without unpacking unrelated functions beforehand, verify the rebuilt binary, and run it; second, write a brand-new Karyon program in the same session using `SPEC.md`.
 
@@ -423,7 +457,7 @@ Two details stood out immediately in the live run:
 1. **Standalone proof re-verification directly from the binary:** Running `verify --recheck-proofs` with zero source files on disk unpacked `.karyon.proof` (`310 B` compressed) and re-ran Anthropic's real `antt` kernel in **`264.57 ms`** (`"ok": true`).
 2. **Proof-gated binary patching:** When I tried to patch `score_item` from `x * 2` to `x * x` while leaving the embedded theorem `sum_window 10 ≡ 110` untouched, Anthropic's `antt` kernel blocked the rebuild loudly (`TypeMismatch: expected Path ℕ 385 110, found Path ℕ 385 385`). Updating the theorem to `sum_window 10 ≡ 385` passed `antt check` in **`270.79 ms`**, rebuilt and verified `metrics_rattle_v2` (`recheck: 273.38 ms`), and printed **`385`**.
 
-That suggests a very appealing goal: a formally verified, memory-safe systems language (like Rust or Rattle) that generates a Karyon-style self-carrying ELF64 binary, with proven contracts and content hashes in `.karyon.idx`, lazily unfoldable source slices in `.karyon.ast`, and machine-checkable proof modules in `.karyon.proof` alongside `SHF_ALLOC` digests in `.karyon.prov`.
+Ideally we'd have a language (like Rust or Rattle) that's formally verified and memory-safe, compiling to a format-agnostic self-carrying chromatin binary (ELF, PE/COFF, Mach-O, or WebAssembly), with contracts and hashes in `karyon.idx`, native source slices in `karyon.ast` that can be lazily unfolded, and proof modules in `karyon.proof` alongside runtime-plane digests in `karyon.prov`.
 
 ![The same self-carrying chromatin container transfers across Karyon, memory-safe Rust, and proof-carrying Rattle binaries with live AnTT proof gating.](images/05-rust-rattle-proof-container.png)
 
@@ -448,9 +482,32 @@ Billions of years of biological evolution—with eukaryotic cells refining nucle
 
 What excites me most about this project isn't any single benchmark row or S-expression rule, but what happens when we step outside computer science and borrow ideas that other disciplines worked hard to develop. Biology solved blueprint co-packaging and selective chromatin unfolding. Chemistry wrestled with canonical graph hashing and generative validity. Coding theory gave us the vocabulary to see why static constraints help catch structural slips from stochastic models before execution. Merging those insights back into systems engineering—whether through an experimental language like Karyon, language-agnostic self-carrying containers for Rust, or formally verified toolchains like Rattle—feels like one of the most promising directions in AI-era software research.
 
-## Appendix: Complete Prompt-Ready Karyon Language Spec
+## Appendix: Prompt-Ready Container & Language Specifications
 
-If you'd like to paste Karyon into an LLM prompt, here is the complete `SPEC.md` (3,083 characters; 1,018 real BPE tokens). You can also experiment with it directly in the interactive browser compiler above.
+If you'd like to drop a coding agent directly into a directory with a self-carrying chromatin binary and **zero helper scripts**, paste `CONTAINER_SPEC.md` (7,691 bytes; 2,376 real BPE tokens) into its prompt. Below it is the complete prompt-ready Karyon toy-language spec (`SPEC.md`; 3,083 bytes; 1,018 real BPE tokens). You can also experiment live in **KaryonDbg** above.
+
+<details>
+<summary>Expand Complete Self-Carrying Chromatin Container Specification (CONTAINER_SPEC.md — 2,376 BPE tokens)</summary>
+
+```text
+# Self-Carrying Chromatin Container Specification (Format 2.1)
+Embeds four non-loadable (0 B runtime RAM) logical sections inside any executable:
+  karyon.idx   (JSON)  — Seekable interface index + (ast_offset, ast_zstd_len) pointers
+  karyon.ast   (bytes) — Concatenated single-frame zstd-12 UTF-8 source slices
+  karyon.proof (bytes) — Optional concatenated single-frame zstd-12 proof modules
+  karyon.prov  (JSON)  — Provenance, Merkle root(s), runtime-plane SHA-256 digest
+
+Format Bindings:
+  ELF64 (Linux/BSD, ref impl):  .karyon.* sections with SHF_ALLOC=0 (sh_addr=0)
+  PE/COFF (Windows):            IMAGE_DIRECTORY_ENTRY_DEBUG (AddressOfRawData=0)
+                                or structured non-mapped trailing overlay
+  Mach-O (macOS/iOS):           LC_NOTE commands (data_owner[16], offset, size)
+  WebAssembly (Browser/WASI):   Custom Sections (section id = 0)
+
+Full 7,691-byte wire spec: https://github.com/originsec/karyon/blob/main/CONTAINER_SPEC.md
+```
+
+</details>
 
 <details>
 <summary>Expand Complete Karyon Language Specification (SPEC.md — 1,018 BPE tokens)</summary>

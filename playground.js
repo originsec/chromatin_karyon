@@ -1023,6 +1023,104 @@
     return { idx, prov, secs, byName };
   }
 
+  // Decode the emitter's instruction subset directly from the packed file. One WAT
+  // line can stand for many instructions, especially for contracts and loops.
+  function disassemble({ packedWasm: wasm, sections, idxObj }) {
+    const code = sections.find(s => s.id === 10);
+    const names = ["env.print_i64", "env.print_f64", "env.trap", "env.alloc", ...idxObj.order];
+    const mnemonics = {
+      0x00: "unreachable", 0x02: "block", 0x03: "loop", 0x04: "if", 0x05: "else", 0x0b: "end",
+      0x0c: "br", 0x0d: "br_if", 0x0f: "return", 0x10: "call", 0x1a: "drop",
+      0x20: "local.get", 0x21: "local.set", 0x2b: "f64.load", 0x2d: "i32.load8_u",
+      0x39: "f64.store", 0x3a: "i32.store8", 0x41: "i32.const", 0x42: "i64.const", 0x44: "f64.const",
+      0x45: "i32.eqz", 0x46: "i32.eq", 0x47: "i32.ne", 0x49: "i32.lt_u", 0x4b: "i32.gt_u",
+      0x4d: "i32.le_u", 0x4f: "i32.ge_u", 0x51: "i64.eq", 0x52: "i64.ne", 0x53: "i64.lt_s",
+      0x55: "i64.gt_s", 0x57: "i64.le_s", 0x59: "i64.ge_s", 0x61: "f64.eq", 0x62: "f64.ne",
+      0x63: "f64.lt", 0x64: "f64.gt", 0x65: "f64.le", 0x66: "f64.ge", 0x6a: "i32.add",
+      0x71: "i32.and", 0x72: "i32.or", 0x74: "i32.shl", 0x7c: "i64.add", 0x7d: "i64.sub",
+      0x7e: "i64.mul", 0x7f: "i64.div_s", 0x81: "i64.rem_s", 0x9a: "f64.neg", 0xa0: "f64.add",
+      0xa1: "f64.sub", 0xa2: "f64.mul", 0xa3: "f64.div", 0xa7: "i32.wrap_i64",
+      0xad: "i64.extend_i32_u", 0xb0: "i64.trunc_f64_s", 0xb9: "f64.convert_i64_s",
+    };
+    const view = new DataView(wasm.buffer, wasm.byteOffset, wasm.byteLength);
+    const codeEnd = code.offset + code.totalBytes;
+    let pos = codeEnd - code.payloadBytes;
+    function readLeb(signed = false) {
+      let value = 0n, shift = 0n, b;
+      do {
+        b = view.getUint8(pos++);
+        value |= BigInt(b & 127) << shift;
+        shift += 7n;
+      } while (b & 128);
+      return signed ? (b & 64 ? value - (1n << shift) : value) : Number(value);
+    }
+    if (readLeb() !== idxObj.order.length) throw new Error("Function count differs from index");
+    return idxObj.order.map(name => {
+      const size = readLeb(), end = pos + size, rows = [];
+      if (end > codeEnd) throw new Error("Truncated Wasm body");
+      for (let groups = readLeb(); groups > 0; groups--) { readLeb(); pos++; } // local count and type
+      while (pos < end) {
+        const offset = pos, op = wasm[pos++];
+        let text = mnemonics[op];
+        if (!text) throw new Error(`Unsupported opcode at ${offset}`);
+        if (op >= 0x02 && op <= 0x04) {
+          const type = wasm[pos++];
+          if (type !== 0x40) text += ` (result ${WNAME[type]})`;
+        } else if (op === 0x10) text += ` $${names[readLeb()]}`;
+        else if ([0x0c, 0x0d, 0x20, 0x21].includes(op)) text += ` ${readLeb()}`;
+        else if ([0x2b, 0x2d, 0x39, 0x3a].includes(op)) {
+          const align = readLeb();
+          text += ` offset=${readLeb()} align=${2 ** align}`;
+        } else if (op === 0x41 || op === 0x42) text += ` ${readLeb(true)}`;
+        else if (op === 0x44) {
+          text += ` ${formatFloat(view.getFloat64(pos, true))}`;
+          pos += 8;
+        }
+        rows.push({ offset, bytes: wasm.slice(offset, pos), text });
+      }
+      if (pos !== end || wasm[end - 1] !== 0x0b) throw new Error("Invalid Wasm body boundary");
+      return { name, rows };
+    });
+  }
+
+  // Index-level checks only. No decompression, execution, or claim that the
+  // compressed AST contents match the indexed function hashes.
+  async function verifyBinary(packedWasm) {
+    const checks = { custom: false, merkle: false, sha256: false, partition: false };
+    if (!WebAssembly.validate(packedWasm)) return checks;
+    let index;
+    try { index = readIndexOnly(packedWasm); } catch { return checks; }
+    const { idx, prov, secs, byName } = index;
+    const required = ["karyon.idx", "karyon.ast", "karyon.prov"];
+    checks.custom = required.every(name => secs.filter(s => s.name === name).length === 1 &&
+      byName[name].id === 0 && !byName[name].runtimeLoaded);
+    if (!checks.custom) return checks;
+
+    const clean = new Uint8Array(packedWasm.length - required.reduce((n, name) => n + byName[name].totalBytes, 0));
+    clean.set(packedWasm.subarray(0, 8));
+    let pos = 8;
+    for (const s of secs) {
+      if (required.includes(s.name)) continue;
+      clean.set(s.rawSection, pos);
+      pos += s.totalBytes;
+    }
+    checks.sha256 = await sha256Hex(clean) === prov?.clean_wasm_sha256;
+    const fns = idx?.functions;
+    if (!Array.isArray(fns) || !fns.length || !fns.every(f => typeof f?.name === "string" &&
+      IDENT_RE.test(f.name) && typeof f.hash === "string" && /^[0-9a-f]{64}$/.test(f.hash))) return checks;
+    const input = [...fns].sort((a, b) => cmpCodepoint(a.name, b.name)).map(f => `${f.name}:${f.hash}`).join("\n");
+    const root = await sha256Hex(input);
+    checks.merkle = root === idx.merkle_root && root === prov?.merkle_root && new Set(fns.map(f => f.name)).size === fns.length;
+    let end = 0;
+    const astSize = byName["karyon.ast"].data.length;
+    checks.partition = [...fns].sort((a, b) => a.ast_offset - b.ast_offset).every(f => {
+      if (f.ast_offset !== end || !Number.isSafeInteger(f.ast_len) || f.ast_len <= 0) return false;
+      end += f.ast_len;
+      return end <= astSize;
+    }) && end === astSize && end === prov?.ast_compressed_bytes;
+    return checks;
+  }
+
   function findEntryStrict(idx, target) {
     const raw = String(target || "");
     const t = raw.replace(/^#/, "");
@@ -1210,5 +1308,5 @@
     },
   };
 
-  globalScope.KaryonPlayground = { buildAndRun, readIndexOnly, unfoldSingleFn, patchBinary, EXAMPLES };
+  globalScope.KaryonPlayground = { buildAndRun, readIndexOnly, unfoldSingleFn, patchBinary, EXAMPLES, disassemble, verifyBinary };
 })(typeof window !== "undefined" ? window : globalThis);

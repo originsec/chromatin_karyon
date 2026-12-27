@@ -1,560 +1,1093 @@
 #!/usr/bin/env python3
-"""
-Visual-First Minimal Explainer Video for Self-Carrying Chromatin Containers & Karyon.
-60 seconds, 1920x1080 @ 30fps, clean motion-graphics style with minimal text and bold diagrams.
+"""Rebuild with python render_explainer.py [--previews-only].
+
+Needs Python with numpy and pycairo, ffmpeg/ffprobe, uvx, and the families
+Liberation Serif, Noto Sans and JetBrainsMono Nerd Font. The human-edited
+EcoHuman pass is frozen in narration_script.json. Cached Edge speech allows
+exact offline re-renders. Remove the corresponding voice MP3 to resynthesize.
 """
 
-from __future__ import annotations
-
+import argparse
+import json
 import math
-import subprocess
+import os
+import re
+import subprocess as sp
+import time
+import wave
+from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
+from hashlib import sha256
+from math import cos, pi, sin, tau
 from pathlib import Path
-from PIL import Image, ImageDraw, ImageFont
 
-W, H = 1920, 1080
-FPS = 30
-OUT_MP4 = Path(__file__).parent / "karyon_explainer.mp4"
-PREVIEW_DIR = Path(__file__).parent / "previews"
+import cairo as cr
+import numpy as np
 
-# Clean studio palette (deep slate canvas + luminous editorial accents)
-BG = (13, 17, 26)
-CARD = (22, 28, 42)
-CARD_ALT = (30, 38, 56)
-LINE = (52, 65, 92)
-INK = (244, 247, 252)
-MUTED = (146, 160, 184)
-BLUE = (88, 166, 255)
-BLUE_DIM = (26, 52, 88)
-TEAL = (52, 211, 153)
-TEAL_DIM = (18, 66, 54)
-AMBER = (251, 191, 36)
-AMBER_DIM = (82, 58, 18)
-RED = (248, 113, 113)
-RED_DIM = (84, 28, 34)
-PURPLE = (192, 132, 252)
-PURPLE_DIM = (62, 34, 92)
-
-FONT_SANS = "/usr/share/fonts/noto/NotoSans-Regular.ttf"
-FONT_SANS_B = "/usr/share/fonts/noto/NotoSans-Bold.ttf"
-FONT_MONO = "/usr/share/fonts/TTF/JetBrainsMonoNerdFont-Regular.ttf"
-FONT_MONO_B = "/usr/share/fonts/TTF/JetBrainsMonoNerdFont-Bold.ttf"
-
-_FC: dict[tuple[str, int], ImageFont.FreeTypeFont] = {}
+ROOT = Path(__file__).resolve().parent
+os.chdir(ROOT)
+WORK = ROOT / ".work"
+for folder in [WORK / "tmp", ROOT / "voice", ROOT / "previews"]:
+    folder.mkdir(parents=True, exist_ok=True)
+os.environ.update(
+    TMPDIR=str(WORK / "tmp"),
+    UV_CACHE_DIR=str(WORK / "uv"),
+    XDG_CACHE_HOME=str(WORK / "cache"),
+    PYTHONDONTWRITEBYTECODE="1",
+)
+SCRIPT = json.loads(Path("narration_script.json").read_text())
+W, H, FPS, SR = 1920, 1080, 30, 48000
+SPF = SR // FPS
+PAUSE = 0.46
 
 
-def F(path: str, size: int) -> ImageFont.FreeTypeFont:
-    key = (path, size)
-    if key not in _FC:
-        _FC[key] = ImageFont.truetype(path, size)
-    return _FC[key]
-
-
-def clamp01(x: float) -> float:
-    return max(0.0, min(1.0, x))
-
-
-def ease(x: float) -> float:
-    t = clamp01(x)
-    return 1.0 - (1.0 - t) ** 3
-
-
-def lerp(a: float, b: float, t: float) -> float:
-    return a + (b - a) * clamp01(t)
-
-
-def mix(c1: tuple[int, int, int], c2: tuple[int, int, int], t: float) -> tuple[int, int, int]:
-    u = clamp01(t)
-    return (
-        int(c1[0] + (c2[0] - c1[0]) * u),
-        int(c1[1] + (c2[1] - c1[1]) * u),
-        int(c1[2] + (c2[2] - c1[2]) * u),
+def duration(path):
+    return float(
+        sp.check_output(
+            ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path]
+        )
     )
 
 
-def fade_c(col: tuple[int, int, int], a: float) -> tuple[int, int, int]:
-    return mix(BG, col, a)
-
-
-def centered(draw: ImageDraw.ImageDraw, cx: float, y: float, text: str, font: ImageFont.FreeTypeFont, fill: tuple[int, int, int]) -> None:
-    bb = draw.textbbox((0, 0), text, font=font)
-    tw = bb[2] - bb[0]
-    draw.text((cx - tw / 2, y), text, font=font, fill=fill)
-
-
-def draw_bg_grid(draw: ImageDraw.ImageDraw) -> None:
-    for x in range(96, W, 96):
-        draw.line([(x, 0), (x, H)], fill=(18, 24, 36), width=1)
-    for y in range(96, H, 96):
-        draw.line([(0, y), (W, y)], fill=(18, 24, 36), width=1)
-
-
-def draw_top_bar(draw: ImageDraw.ImageDraw, tag: str, title: str, step_idx: int, total_steps: int, fade: float) -> None:
-    # Minimal top tag + short punchy title + progress dots
-    draw.text((96, 56), tag, font=F(FONT_MONO_B, 20), fill=fade_c(AMBER, fade))
-    draw.text((96, 92), title, font=F(FONT_SANS_B, 52), fill=fade_c(INK, fade))
-    for i in range(total_steps):
-        cx = W - 96 - (total_steps - 1 - i) * 30
-        cy = 84
-        r = 7 if i == step_idx else 4
-        col = TEAL if i == step_idx else (LINE if i > step_idx else BLUE)
-        draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=fade_c(col, fade))
-
-
-def arrow(draw: ImageDraw.ImageDraw, x0: float, y0: float, x1: float, y1: float, col: tuple[int, int, int], width: int = 6) -> None:
-    draw.line([(x0, y0), (x1, y1)], fill=col, width=width)
-    ang = math.atan2(y1 - y0, x1 - x0)
-    hs = 18
-    p1 = (x1 - hs * math.cos(ang - 0.45), y1 - hs * math.sin(ang - 0.45))
-    p2 = (x1 - hs * math.cos(ang + 0.45), y1 - hs * math.sin(ang + 0.45))
-    draw.polygon([(x1, y1), p1, p2], fill=col)
-
-
-def draw_hexagon(draw: ImageDraw.ImageDraw, cx: float, cy: float, r: float, rot: float, fill, outline, width: int = 4) -> list[tuple[float, float]]:
-    pts = [(cx + r * math.cos(rot + k * math.pi / 3), cy + r * math.sin(rot + k * math.pi / 3)) for k in range(6)]
-    draw.polygon(pts, fill=fill, outline=outline)
-    for k in range(6):
-        draw.line([pts[k], pts[(k + 1) % 6]], fill=outline, width=width)
-    return pts
-
-
-def draw_gear(draw: ImageDraw.ImageDraw, cx: float, cy: float, r: float, rot: float, col: tuple[int, int, int], inner_col: tuple[int, int, int]) -> None:
-    teeth = 8
-    pts = []
-    for k in range(teeth * 2):
-        ang = rot + k * math.pi / teeth
-        rad = r * (1.18 if k % 2 == 0 else 0.88)
-        pts.append((cx + rad * math.cos(ang), cy + rad * math.sin(ang)))
-    draw.polygon(pts, fill=col)
-    draw.ellipse([cx - r * 0.42, cy - r * 0.42, cx + r * 0.42, cy + r * 0.42], fill=inner_col)
-
-
-# ---------------------------------------------------------------------------
-# Scene 1 (0–9s): The One-Way Compilation Cliff (Pure Visual Comparison)
-# ---------------------------------------------------------------------------
-def scene1_problem(draw: ImageDraw.ImageDraw, lt: float, dur: float) -> None:
-    fade = min(ease(lt / 0.6), ease((dur - lt) / 0.6))
-    draw_top_bar(draw, "01 · THE PROBLEM", "Binaries Forget Their Source", 0, 6, fade)
-
-    # Top flow: Source Card -> One-Way Compile -> Locked Binary
-    p1 = ease(lt / 0.9) * fade
-    # Source card with stylized code lines (no real text clutter!)
-    draw.rounded_rectangle([120, 240, 460, 490], radius=22, fill=fade_c(CARD, p1), outline=fade_c(TEAL, p1), width=3)
-    centered(draw, 290, 265, "SOURCE", F(FONT_MONO_B, 24), fade_c(TEAL, p1))
-    for i, w_bar in enumerate([220, 170, 250, 140, 210]):
-        y = 320 + i * 28
-        draw.rounded_rectangle([160, y, 160 + w_bar, y + 12], radius=6, fill=fade_c(TEAL_DIM if i % 2 else LINE, p1))
-
-    # One-way arrow
-    p2 = ease((lt - 0.8) / 0.9) * fade
-    if p2 > 0.01:
-        arrow(draw, 490, 365, 760, 365, fade_c(BLUE, p2), width=8)
-        centered(draw, 625, 315, "AOT COMPILE", F(FONT_MONO_B, 20), fade_c(BLUE, p2))
-        # Animated traveling dot
-        dot_x = lerp(500, 745, (lt * 0.9) % 1.0)
-        draw.ellipse([dot_x - 8, 357, dot_x + 8, 373], fill=fade_c(INK, p2))
-
-    # Locked ELF Binary box
-    p3 = ease((lt - 1.4) / 0.9) * fade
-    if p3 > 0.01:
-        draw.rounded_rectangle([790, 240, 1130, 490], radius=22, fill=fade_c(CARD_ALT, p3), outline=fade_c(RED, p3), width=3)
-        centered(draw, 960, 265, "ELF BINARY", F(FONT_MONO_B, 24), fade_c(INK, p3))
-        # Padlock icon
-        draw.arc([922, 312, 998, 392], start=180, end=360, fill=fade_c(RED, p3), width=8)
-        draw.rounded_rectangle([910, 352, 1010, 434], radius=14, fill=fade_c(RED_DIM, p3), outline=fade_c(RED, p3), width=4)
-        draw.ellipse([950, 382, 970, 402], fill=fade_c(RED, p3))
-
-    # Reverse arrow with big X (no going back)
-    p4 = ease((lt - 2.3) / 0.8) * fade
-    if p4 > 0.01:
-        arrow(draw, 1160, 365, 1430, 365, fade_c(RED, p4), width=8)
-        centered(draw, 1295, 315, "DISASSEMBLE?", F(FONT_MONO_B, 20), fade_c(RED, p4))
-        # AI Agent node
-        draw.rounded_rectangle([1460, 240, 1800, 490], radius=22, fill=fade_c(CARD, p4), outline=fade_c(AMBER, p4), width=3)
-        centered(draw, 1630, 270, "AI AGENT", F(FONT_MONO_B, 24), fade_c(AMBER, p4))
-        # Simple glowing robot/node emblem
-        draw.rounded_rectangle([1565, 326, 1695, 418], radius=18, fill=fade_c(AMBER_DIM, p4), outline=fade_c(AMBER, p4), width=4)
-        draw.ellipse([1595, 356, 1615, 376], fill=fade_c(AMBER, p4))
-        draw.ellipse([1645, 356, 1665, 376], fill=fade_c(AMBER, p4))
-        draw.line([(1605, 396), (1655, 396)], fill=fade_c(AMBER, p4), width=4)
-
-    # Bottom visual bar chart: 14,306 tokens vs 202 tokens (71x!)
-    p5 = ease((lt - 3.3) / 1.4) * fade
-    if p5 > 0.01:
-        draw.rounded_rectangle([120, 580, 1800, 960], radius=26, fill=fade_c(CARD, p5), outline=fade_c(LINE, p5), width=2)
-        draw.text((170, 622), "CONTEXT COST  (240x240 Matrix Multiply)", font=F(FONT_MONO_B, 22), fill=fade_c(MUTED, p5))
-
-        # Huge red bar
-        red_w = int(lerp(0, 1260, ease((lt - 3.6) / 1.3)))
-        draw.rounded_rectangle([170, 690, 170 + max(14, red_w), 770], radius=14, fill=fade_c(RED, p5))
-        draw.text((195, 714), "x86_64 DISASSEMBLY", font=F(FONT_SANS_B, 26), fill=fade_c(BG, p5))
-        draw.text((1460, 706), "14,306 tokens", font=F(FONT_MONO_B, 34), fill=fade_c(RED, p5))
-
-        # Tiny green bar
-        grn_w = int(lerp(0, 44, ease((lt - 4.4) / 0.8)))
-        draw.rounded_rectangle([170, 825, 170 + max(14, grn_w), 905], radius=14, fill=fade_c(TEAL, p5))
-        draw.text((240, 848), "CHROMATIN INDEX", font=F(FONT_SANS_B, 26), fill=fade_c(TEAL, p5))
-        draw.text((620, 840), "202 tokens", font=F(FONT_MONO_B, 34), fill=fade_c(TEAL, p5))
-
-        # Big 71x callout badge
-        p_badge = ease((lt - 5.2) / 0.8) * fade
-        if p_badge > 0.01:
-            draw.rounded_rectangle([1420, 808, 1730, 916], radius=20, fill=fade_c(TEAL_DIM, p_badge), outline=fade_c(TEAL, p_badge), width=3)
-            centered(draw, 1575, 834, "71x SMALLER", F(FONT_MONO_B, 34), fade_c(TEAL, p_badge))
-
-
-# ---------------------------------------------------------------------------
-# Scene 2 (9–20s): Biology — Cell Nucleus, Chromatin Folding, Unspool One Gene
-# ---------------------------------------------------------------------------
-def scene2_biology(draw: ImageDraw.ImageDraw, lt: float, dur: float) -> None:
-    fade = min(ease(lt / 0.6), ease((dur - lt) / 0.6))
-    draw_top_bar(draw, "02 · BIOLOGY", "Keep the Genome Inside. Unfold One Gene.", 1, 6, fade)
-
-    # Outer eukaryotic cell membrane (large glowing rounded oval on left-center)
-    cx, cy = 620, 600
-    draw.ellipse([cx - 460, cy - 350, cx + 460, cy + 350], fill=fade_c((17, 25, 39), fade), outline=fade_c(BLUE, fade * 0.6), width=4)
-    draw.text((210, 265), "CELL", font=F(FONT_MONO_B, 22), fill=fade_c(BLUE, fade * 0.8))
-
-    # Nucleus circle inside the cell
-    nx, ny, nr = 540, 600, 240
-    draw.ellipse([nx - nr, ny - nr, nx + nr, ny + nr], fill=fade_c(CARD, fade), outline=fade_c(AMBER, fade), width=5)
-    centered(draw, nx, ny - nr - 42, "NUCLEUS (CHROMATIN)", F(FONT_MONO_B, 22), fade_c(AMBER, fade))
-
-    # 6 histone spools arranged in a ring inside nucleus; 5 stay dim/coiled, spool #0 opens!
-    open_t = ease((lt - 2.2) / 1.8)
-    for k in range(6):
-        ang = -0.35 + k * (2 * math.pi / 6)
-        sx = nx + 135 * math.cos(ang)
-        sy = ny + 135 * math.sin(ang)
-        is_active = (k == 0)
-        if is_active:
-            col = mix(LINE, TEAL, open_t)
-            fill_c = mix(CARD_ALT, TEAL_DIM, open_t)
-            pulse = 1.0 + 0.12 * math.sin(lt * 6) * open_t
-            rad = int(38 * pulse)
-        else:
-            col = LINE
-            fill_c = CARD_ALT
-            rad = 34
-        draw.ellipse([sx - rad, sy - rad, sx + rad, sy + rad], fill=fade_c(fill_c, fade), outline=fade_c(col, fade), width=4)
-        # Coiled DNA ring around each histone
-        draw.arc([sx - rad - 10, sy - rad - 10, sx + rad + 10, sy + rad + 10], start=20, end=300, fill=fade_c(AMBER if is_active else MUTED, fade * (1.0 if is_active else 0.45)), width=4)
-
-    # Label on folded spools
-    centered(draw, nx - 20, ny + 16, "95% FOLDED", F(FONT_MONO_B, 22), fade_c(MUTED, fade))
-
-    # Unspooling glowing RNA/blueprint strand exiting nucleus -> Ribosome -> Protein Gear!
-    if open_t > 0.05:
-        start_x, start_y = nx + 160, ny - 55
-        end_x = lerp(start_x, 1210, open_t)
-        pts = []
-        steps = 48
-        for s in range(steps + 1):
-            u = s / steps
-            px = lerp(start_x, end_x, u)
-            py = lerp(start_y, 540, u) + math.sin(u * 14 - lt * 8) * 18 * open_t
-            pts.append((px, py))
-        if len(pts) >= 2:
-            draw.line(pts, fill=fade_c(TEAL, fade), width=7)
-        centered(draw, 990, 468, "1 GENE UNFOLDED", F(FONT_MONO_B, 22), fade_c(TEAL, open_t * fade))
-
-    # Right side: Ribosome -> Folded Native Machine (spinning gears!)
-    p_rib = ease((lt - 4.0) / 1.0) * fade
-    if p_rib > 0.01:
-        draw.rounded_rectangle([1210, 410, 1480, 670], radius=28, fill=fade_c(CARD, p_rib), outline=fade_c(AMBER, p_rib), width=3)
-        centered(draw, 1345, 442, "RIBOSOME", F(FONT_MONO_B, 22), fade_c(AMBER, p_rib))
-        centered(draw, 1345, 480, "(Compiler)", F(FONT_SANS, 22), fade_c(MUTED, p_rib))
-        draw_gear(draw, 1345, 582, 46, lt * 1.6, fade_c(AMBER, p_rib), fade_c(CARD, p_rib))
-
-        arrow(draw, 1495, 540, 1585, 540, fade_c(BLUE, p_rib), width=7)
-
-        draw.rounded_rectangle([1595, 410, 1840, 670], radius=28, fill=fade_c(BLUE_DIM, p_rib), outline=fade_c(BLUE, p_rib), width=4)
-        centered(draw, 1718, 442, "PROTEIN", F(FONT_MONO_B, 22), fade_c(INK, p_rib))
-        centered(draw, 1718, 480, "(Native Code)", F(FONT_SANS, 22), fade_c(BLUE, p_rib))
-        draw_gear(draw, 1685, 584, 38, -lt * 3.0, fade_c(BLUE, p_rib), fade_c(BLUE_DIM, p_rib))
-        draw_gear(draw, 1756, 560, 28, lt * 4.0, fade_c(TEAL, p_rib), fade_c(BLUE_DIM, p_rib))
-
-    # Minimal bottom key
-    p_bot = ease((lt - 5.5) / 0.8) * fade
-    if p_bot > 0.01:
-        centered(draw, W / 2, 985, "Don't reverse-engineer the machine. Carry the blueprint and rebuild fast.", F(FONT_SANS_B, 28), fade_c(INK, p_bot))
-
-
-# ---------------------------------------------------------------------------
-# Scene 3 (20–31s): Chemistry (Canonical Hash) + Coding Theory (Guardrails)
-# ---------------------------------------------------------------------------
-def scene3_chem_coding(draw: ImageDraw.ImageDraw, lt: float, dur: float) -> None:
-    fade = min(ease(lt / 0.6), ease((dur - lt) / 0.6))
-    draw_top_bar(draw, "03 · CHEMISTRY & CODING THEORY", "Canonical Identity & Error-Detecting Space", 2, 6, fade)
-
-    # LEFT CARD: Chemistry / InChI -> Two rotated molecules -> 1 identical hash!
-    draw.rounded_rectangle([96, 210, 924, 940], radius=26, fill=fade_c(CARD, fade), outline=fade_c(PURPLE, fade * 0.8), width=3)
-    centered(draw, 510, 244, "CANONICAL HASH  (InChI)", F(FONT_MONO_B, 24), fade_c(PURPLE, fade))
-
-    rot1 = 0.2 + math.sin(lt * 1.1) * 0.35
-    rot2 = 1.4 - math.sin(lt * 1.1) * 0.35
-    pts1 = draw_hexagon(draw, 310, 460, 95, rot1, fade_c(PURPLE_DIM, fade), fade_c(PURPLE, fade), 5)
-    pts2 = draw_hexagon(draw, 710, 460, 95, rot2, fade_c(PURPLE_DIM, fade), fade_c(BLUE, fade), 5)
-    # Highlight atom nodes with different variable names (x vs val)
-    for k, (px, py) in enumerate(pts1):
-        draw.ellipse([px - 12, py - 12, px + 12, py + 12], fill=fade_c(AMBER if k == 0 else PURPLE, fade))
-    for k, (px, py) in enumerate(pts2):
-        draw.ellipse([px - 12, py - 12, px + 12, py + 12], fill=fade_c(AMBER if k == 2 else BLUE, fade))
-    centered(draw, 310, 580, "fn(x)", F(FONT_MONO_B, 26), fade_c(MUTED, fade))
-    centered(draw, 710, 580, "fn(val)", F(FONT_MONO_B, 26), fade_c(MUTED, fade))
-
-    # Converging arrows to ONE shared 256-bit hash pill
-    p_conv = ease((lt - 1.6) / 1.0) * fade
-    if p_conv > 0.01:
-        arrow(draw, 350, 625, 470, 720, fade_c(PURPLE, p_conv), 6)
-        arrow(draw, 670, 625, 550, 720, fade_c(BLUE, p_conv), 6)
-        draw.rounded_rectangle([250, 735, 770, 835], radius=20, fill=fade_c(TEAL_DIM, p_conv), outline=fade_c(TEAL, p_conv), width=4)
-        centered(draw, 510, 764, "SAME HASH  #360017ce", F(FONT_MONO_B, 30), fade_c(TEAL, p_conv))
-        centered(draw, 510, 868, "Rename locals -> zero churn", F(FONT_SANS, 24), fade_c(MUTED, p_conv))
-
-    # RIGHT CARD: Coding Theory -> Spaced valid orbs + red rejection space!
-    draw.rounded_rectangle([996, 210, 1824, 940], radius=26, fill=fade_c(CARD, fade), outline=fade_c(TEAL, fade * 0.8), width=3)
-    centered(draw, 1410, 244, "STATIC GUARDRAILS  (Code Distance)", F(FONT_MONO_B, 24), fade_c(TEAL, fade))
-
-    orbs = [(1180, 440), (1410, 440), (1640, 440), (1295, 635), (1525, 635)]
-    for i, (ox, oy) in enumerate(orbs):
-        is_target = (i == 1)
-        draw.ellipse([ox - 66, oy - 66, ox + 66, oy + 66],
-                     fill=fade_c(TEAL_DIM if is_target else CARD_ALT, fade),
-                     outline=fade_c(TEAL if is_target else LINE, fade), width=4)
-        centered(draw, ox, oy - 14, "VALID" if is_target else f"P{i+1}", F(FONT_MONO_B, 20), fade_c(INK if is_target else MUTED, fade))
-
-    # Animated stochastic slip bouncing into the empty rejection gap between orbs!
-    slip_t = ease((lt - 2.0) / 1.8)
-    bx = lerp(1410, 1525, slip_t) + math.sin(lt * 10) * 5
-    by = lerp(440, 525, slip_t) + math.cos(lt * 9) * 5
-    hit = slip_t > 0.65
-    draw.ellipse([bx - 16, by - 16, bx + 16, by + 16], fill=fade_c(RED if hit else AMBER, fade))
-    if hit:
-        # Pulsing red rejection ring
-        rr = 28 + 14 * abs(math.sin(lt * 7))
-        draw.ellipse([bx - rr, by - rr, bx + rr, by + rr], outline=fade_c(RED, fade), width=4)
-
-    p_rej = ease((lt - 3.6) / 0.8) * fade
-    if p_rej > 0.01:
-        draw.rounded_rectangle([1070, 735, 1750, 835], radius=20, fill=fade_c(RED_DIM, p_rej), outline=fade_c(RED, p_rej), width=3)
-        centered(draw, 1410, 764, "CAUGHT STATICALLY  (0.24 ms)", F(FONT_MONO_B, 28), fade_c(INK, p_rej))
-        centered(draw, 1410, 868, "Types + effects + immutability -> JSON repair", F(FONT_SANS, 24), fade_c(MUTED, p_rej))
-
-
-# ---------------------------------------------------------------------------
-# Scene 4 (31–43s): Dual-Plane Self-Carrying Chromatin Container (ELF64)
-# ---------------------------------------------------------------------------
-def scene4_elf(draw: ImageDraw.ImageDraw, lt: float, dur: float) -> None:
-    fade = min(ease(lt / 0.6), ease((dur - lt) / 0.6))
-    draw_top_bar(draw, "04 · ARCHITECTURE", "Self-Carrying Chromatin Container (ELF64)", 3, 6, fade)
-
-    # Left: Bold ELF64 Container Block
-    draw.rounded_rectangle([96, 210, 680, 950], radius=26, fill=fade_c(CARD, fade), outline=fade_c(INK, fade * 0.5), width=4)
-    centered(draw, 388, 232, "ELF64 EXECUTABLE", F(FONT_MONO_B, 24), fade_c(INK, fade))
-
-    # PT_LOAD box
-    draw.rounded_rectangle([130, 290, 646, 480], radius=18, fill=fade_c(BLUE_DIM, fade), outline=fade_c(BLUE, fade), width=4)
-    centered(draw, 388, 314, "PT_LOAD  (SHF_ALLOC)", F(FONT_MONO_B, 20), fade_c(BLUE, fade))
-    for i, nm in enumerate([".text", ".rodata", ".data"]):
-        sx = 152 + i * 160
-        draw.rounded_rectangle([sx, 366, sx + 148, 452], radius=12, fill=fade_c(CARD, fade), outline=fade_c(BLUE, fade), width=2)
-        centered(draw, sx + 74, 394, nm, F(FONT_MONO_B, 22), fade_c(INK, fade))
-
-    # Non-ALLOC Chromatin Sections
-    draw.rounded_rectangle([130, 520, 646, 916], radius=18, fill=fade_c(AMBER_DIM, fade * 0.8), outline=fade_c(AMBER, fade), width=4)
-    centered(draw, 388, 540, "NON-ALLOC  (Addr 0x0)", F(FONT_MONO_B, 20), fade_c(AMBER, fade))
-    secs = [
-        (".karyon.idx", "Chromatin Index", AMBER),
-        (".karyon.ast", "Per-Fn Slices (zstd)", TEAL),
-        (".karyon.proof", "Proof Slices (AnTT)", PURPLE),
-        (".karyon.prov", "SHF_ALLOC SHA-256", BLUE),
-    ]
-    for i, (nm, sub, col) in enumerate(secs):
-        sy = 584 + i * 78
-        draw.rounded_rectangle([152, sy, 624, sy + 64], radius=12, fill=fade_c(CARD, fade), outline=fade_c(col, fade), width=3)
-        draw.text((174, sy + 16), nm, font=F(FONT_MONO_B, 22), fill=fade_c(col, fade))
-        draw.text((386, sy + 18), sub, font=F(FONT_SANS, 20), fill=fade_c(MUTED, fade))
-
-    # TOP RIGHT LANE: Runtime Execution (Kernel -> CPU -> 0 B RAM)
-    p_rt = ease((lt - 1.0) / 0.9) * fade
-    if p_rt > 0.01:
-        arrow(draw, 695, 385, 880, 385, fade_c(BLUE, p_rt), 8)
-        draw.rounded_rectangle([895, 290, 1290, 480], radius=22, fill=fade_c(CARD, p_rt), outline=fade_c(BLUE, p_rt), width=3)
-        centered(draw, 1092, 336, "OS KERNEL", F(FONT_MONO_B, 26), fade_c(BLUE, p_rt))
-        centered(draw, 1092, 392, "Loads PT_LOAD only", F(FONT_SANS, 24), fade_c(MUTED, p_rt))
-
-        arrow(draw, 1305, 385, 1410, 385, fade_c(BLUE, p_rt), 8)
-        draw.rounded_rectangle([1425, 290, 1824, 480], radius=22, fill=fade_c(TEAL_DIM, p_rt), outline=fade_c(TEAL, p_rt), width=4)
-        centered(draw, 1625, 332, "0 B EXTRA RAM", F(FONT_MONO_B, 30), fade_c(TEAL, p_rt))
-        centered(draw, 1625, 394, "Native AOT Speed", F(FONT_SANS_B, 24), fade_c(INK, p_rt))
-
-    # Subtle divider
-    draw.line([(720, 505), (1824, 505)], fill=fade_c(LINE, fade), width=2)
-
-    # BOTTOM RIGHT LANE: Agent Lazy Unfold (pread 1 slice -> Rebuild v2)
-    p_ag = ease((lt - 2.6) / 1.0) * fade
-    if p_ag > 0.01:
-        arrow(draw, 695, 690, 880, 690, fade_c(AMBER, p_ag), 8)
-        # Animated slice packet flying from .karyon.ast to Agent!
-        pkt_x = lerp(695, 875, (lt * 0.7) % 1.0)
-        draw.rounded_rectangle([pkt_x - 14, 676, pkt_x + 14, 704], radius=6, fill=fade_c(TEAL, p_ag))
-
-        draw.rounded_rectangle([895, 555, 1340, 870], radius=22, fill=fade_c(CARD, p_ag), outline=fade_c(AMBER, p_ag), width=3)
-        centered(draw, 1118, 590, "AI AGENT", F(FONT_MONO_B, 28), fade_c(AMBER, p_ag))
-        # Visual slice bar showing 1 slice lit out of 4
-        for s in range(4):
-            bx = 948 + s * 88
-            lit = (s == 1)
-            draw.rounded_rectangle([bx, 660, bx + 72, 728], radius=10,
-                                   fill=fade_c(TEAL if lit else CARD_ALT, p_ag),
-                                   outline=fade_c(TEAL if lit else LINE, p_ag), width=3)
-        centered(draw, 1118, 760, "UNFOLD 1 SLICE", F(FONT_MONO_B, 24), fade_c(TEAL, p_ag))
-        centered(draw, 1118, 804, "74 / 321 B  ·  0.04 ms pread", F(FONT_MONO, 20), fade_c(MUTED, p_ag))
-
-        arrow(draw, 1355, 712, 1445, 712, fade_c(TEAL, p_ag), 8)
-        draw.rounded_rectangle([1460, 555, 1824, 870], radius=22, fill=fade_c(AMBER_DIM, p_ag * 0.8), outline=fade_c(AMBER, p_ag), width=4)
-        centered(draw, 1642, 608, "REBUILD", F(FONT_MONO_B, 30), fade_c(INK, p_ag))
-        draw_gear(draw, 1642, 720, 48, lt * 2.2, fade_c(AMBER, p_ag), fade_c(CARD, p_ag))
-        centered(draw, 1642, 804, "ELF v1  ->  ELF v2", F(FONT_MONO_B, 22), fade_c(TEAL, p_ag))
-
-
-# ---------------------------------------------------------------------------
-# Scene 5 (43–53s): Language-Agnostic — Karyon, Rust, Rattle + AnTT
-# ---------------------------------------------------------------------------
-def scene5_languages(draw: ImageDraw.ImageDraw, lt: float, dur: float) -> None:
-    fade = min(ease(lt / 0.6), ease((dur - lt) / 0.6))
-    draw_top_bar(draw, "05 · WORKS ACROSS LANGUAGES", "Agents Patch in the Binary's Native Language", 4, 6, fade)
-
-    cards = [
-        (96, "KARYON", "Reference Toy", BLUE, BLUE_DIM, "1.01x C Speed", "15.8x–70.8x < Disasm", 0.3),
-        (686, "RUST", "Memory-Safe", TEAL, TEAL_DIM, "+0.05% Disk", "110 -> 385 (0 .rs files)", 1.5),
-        (1276, "RATTLE + AnTT", "Proof-Carrying", PURPLE, PURPLE_DIM, "+0.06% Disk", "Live Proof-Gated Patch", 2.7),
-    ]
-    cw = 548
-    for idx, (x0, title, sub, col, dim, stat1, stat2, delay) in enumerate(cards):
-        p = ease((lt - delay) / 0.9) * fade
-        if p <= 0.01:
-            continue
-        cx = x0 + cw / 2
-        draw.rounded_rectangle([x0, 230, x0 + cw, 920], radius=28, fill=fade_c(CARD, p), outline=fade_c(col, p), width=4)
-        centered(draw, cx, 272, title, F(FONT_MONO_B, 34), fade_c(col, p))
-        centered(draw, cx, 326, sub, F(FONT_SANS, 26), fade_c(MUTED, p))
-
-        # Big central custom graphic per card!
-        gy = 510
-        if idx == 0:
-            # Speedometer gauge
-            draw.arc([cx - 110, gy - 110, cx + 110, gy + 110], start=150, end=390, fill=fade_c(LINE, p), width=14)
-            draw.arc([cx - 110, gy - 110, cx + 110, gy + 110], start=150, end=360, fill=fade_c(BLUE, p), width=14)
-            ang = math.radians(lerp(160, 340, ease((lt - 0.8) / 1.4)))
-            draw.line([(cx, gy), (cx + 84 * math.cos(ang), gy + 84 * math.sin(ang))], fill=fade_c(AMBER, p), width=7)
-            draw.ellipse([cx - 12, gy - 12, cx + 12, gy + 12], fill=fade_c(INK, p))
-        elif idx == 1:
-            # Memory-safety shield emblem
-            spts = [(cx, gy - 108), (cx + 96, gy - 66), (cx + 82, gy + 36), (cx, gy + 108), (cx - 82, gy + 36), (cx - 96, gy - 66)]
-            draw.polygon(spts, fill=fade_c(TEAL_DIM, p), outline=fade_c(TEAL, p))
-            for k in range(len(spts)):
-                draw.line([spts[k], spts[(k + 1) % len(spts)]], fill=fade_c(TEAL, p), width=5)
-            # Checkmark inside shield
-            draw.line([(cx - 36, gy + 2), (cx - 8, gy + 34), (cx + 44, gy - 30)], fill=fade_c(TEAL, p), width=10)
-        else:
-            # Animated Proof Gate: red X (bad patch blocked) -> green Check (proved rebuild!)
-            proved = lt > 6.2
-            gcol = TEAL if proved else RED
-            gdim = TEAL_DIM if proved else RED_DIM
-            draw.ellipse([cx - 100, gy - 100, cx + 100, gy + 100], fill=fade_c(gdim, p), outline=fade_c(gcol, p), width=6)
-            if not proved:
-                draw.line([(cx - 42, gy - 42), (cx + 42, gy + 42)], fill=fade_c(RED, p), width=12)
-                draw.line([(cx + 42, gy - 42), (cx - 42, gy + 42)], fill=fade_c(RED, p), width=12)
-                centered(draw, cx, gy + 116, "BAD PATCH BLOCKED", F(FONT_MONO_B, 22), fade_c(RED, p))
-            else:
-                draw.line([(cx - 44, gy + 4), (cx - 10, gy + 40), (cx + 48, gy - 34)], fill=fade_c(TEAL, p), width=12)
-                centered(draw, cx, gy + 116, "AnTT PROVED (271 ms)", F(FONT_MONO_B, 22), fade_c(TEAL, p))
-
-        # Two crisp hero stats at bottom
-        draw.rounded_rectangle([x0 + 44, 710, x0 + cw - 44, 786], radius=16, fill=fade_c(dim, p), outline=fade_c(col, p), width=2)
-        centered(draw, cx, 732, stat1, F(FONT_MONO_B, 30), fade_c(INK, p))
-        centered(draw, cx, 822, stat2, F(FONT_SANS_B, 24), fade_c(col, p))
-
-
-# ---------------------------------------------------------------------------
-# Scene 6 (53–60s): Clean Minimal Outro Emblem
-# ---------------------------------------------------------------------------
-def scene6_outro(draw: ImageDraw.ImageDraw, lt: float, dur: float) -> None:
-    fade = min(ease(lt / 0.8), ease((dur - lt) / 0.8))
-    cx, cy = W / 2, 360
-
-    # Glowing ELF hexagon containing luminous chromatin helix!
-    draw_hexagon(draw, cx, cy, 175, math.pi / 6 + math.sin(lt * 0.8) * 0.06, fade_c(CARD, fade), fade_c(BLUE, fade), 6)
-    draw.ellipse([cx - 98, cy - 98, cx + 98, cy + 98], fill=fade_c(TEAL_DIM, fade), outline=fade_c(TEAL, fade), width=5)
-    # Helix waves inside nucleus
-    for phase, col in [(0.0, TEAL), (math.pi, AMBER)]:
-        pts = [(cx - 64 + s * 4, cy + math.sin(s * 0.35 + lt * 3.5 + phase) * 32) for s in range(33)]
-        draw.line(pts, fill=fade_c(col, fade), width=6)
-
-    centered(draw, cx, 590, "Self-Carrying Chromatin Containers", F(FONT_SANS_B, 64), fade_c(INK, fade))
-    centered(draw, cx, 682, "Beyond Human Ergonomics: Programming Languages in the Era of AI", F(FONT_SANS, 34), fade_c(MUTED, fade))
-
-    p_url = ease((lt - 1.2) / 0.8) * fade
-    if p_url > 0.01:
-        draw.rounded_rectangle([cx - 310, 775, cx + 310, 855], radius=20, fill=fade_c(CARD, p_url), outline=fade_c(TEAL, p_url), width=3)
-        centered(draw, cx, 798, "github.com/originsec/karyon", F(FONT_MONO_B, 30), fade_c(TEAL, p_url))
-
-
-SCENES = [
-    (0.0, 9.0, scene1_problem),
-    (9.0, 20.0, scene2_biology),
-    (20.0, 31.0, scene3_chem_coding),
-    (31.0, 43.0, scene4_elf),
-    (43.0, 53.0, scene5_languages),
-    (53.0, 60.0, scene6_outro),
-]
-TOTAL_DUR = 60.0
-TOTAL_FRAMES = int(TOTAL_DUR * FPS)
-
-
-def render_frame(t: float) -> Image.Image:
-    img = Image.new("RGB", (W, H), BG)
-    draw = ImageDraw.Draw(img)
-    draw_bg_grid(draw)
-    for t0, t1, fn in SCENES:
-        if t0 <= t < t1 or (t1 == TOTAL_DUR and t >= t1):
-            fn(draw, t - t0, t1 - t0)
+def speak(i):
+    text = SCRIPT["scenes"][i]
+    for original, spoken in SCRIPT["pronunciation"].items():
+        text = text.replace(original, spoken)
+    args = ["-v", SCRIPT["voice"], "--rate=" + SCRIPT["rate"], "-t", text]
+    key = sha256(repr(args).encode()).hexdigest()[:10]
+    mp3 = Path(f"voice/scene_{i + 1}_{key}.mp3")
+    sub = mp3.with_suffix(".srt")
+    for attempt in range(6):
+        if mp3.exists() and mp3.stat().st_size > 5000 and sub.exists() and sub.stat().st_size:
             break
-    # Clean bottom progress hairline
-    pw = int(W * clamp01(t / TOTAL_DUR))
-    draw.rectangle([0, H - 6, pw, H], fill=TEAL)
-    return img
+        result = sp.run(
+            ["uvx", "edge-tts@7.4.3", *args, "--write-media", mp3, "--write-subtitles", sub],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode == 0:
+            break
+        mp3.unlink(missing_ok=True)
+        if attempt == 5:
+            raise RuntimeError(result.stderr)
+        time.sleep(2 + attempt)
+    raw_duration = duration(mp3)
+    data = sp.check_output(
+        ["ffmpeg", "-loglevel", "error", "-i", mp3, "-ac", "1", "-ar", str(SR), "-f", "s16le", "-"]
+    )
+    pcm = np.frombuffer(data, dtype="<i2")
+    # Reject an interrupted stream, even if the client wrote an MP3.
+    stamps = re.findall(r"--> (\d+):(\d+):(\d+),(\d+)", sub.read_text())
+    if not stamps:
+        raise ValueError(f"No sentence markers for {mp3}")
+    hh, mm, ss, ms = map(int, stamps[-1])
+    if abs(hh * 3600 + mm * 60 + ss + ms / 1000 - raw_duration) > 0.35:
+        raise ValueError(f"Check incomplete audio for {mp3}")
+    # Preserve soft consonants while removing the variable Edge leader/tail.
+    active = np.flatnonzero(np.abs(pcm.astype(float)) > 65)
+    a, b = max(0, active[0] - 1920), active[-1] + 1920
+    wav = WORK / f"voice_{i + 1}.wav"
+    with wave.open(str(wav), "wb") as out:
+        out.setparams((1, 2, SR, 0, "NONE", "NONE"))
+        out.writeframes(pcm[a:b].tobytes())
+    length = duration(wav)
+    print(f"{mp3}: raw {raw_duration:.3f}s, trimmed {length:.6f}s", flush=True)
+    return {"source": str(mp3), "raw": raw_duration, "trim": a / SR, "seconds": length}
 
 
-def main() -> None:
-    PREVIEW_DIR.mkdir(parents=True, exist_ok=True)
-    # Save 6 visual inspection keyframes (middle of each scene)
-    for idx, (t0, t1, _) in enumerate(SCENES, 1):
-        t_mid = t0 + (t1 - t0) * 0.68
-        render_frame(t_mid).save(PREVIEW_DIR / f"scene_{idx}.png")
+def voices():
+    with ThreadPoolExecutor(2) as pool:
+        shots = list(pool.map(speak, range(6)))
+    t = 0.36
+    for shot in shots:
+        shot["start"] = t
+        t += shot["seconds"] + PAUSE
+    frames = math.ceil((t + 0.85) * FPS)
+    print("Total", frames / FPS, flush=True)
+    (WORK / "timing.json").write_text(json.dumps(shots, indent=2))
+    return shots, frames
 
-    cmd = [
-        "ffmpeg", "-y",
-        "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS),
-        "-i", "-",
-        "-c:v", "libx264", "-preset", "medium", "-crf", "20",
-        "-pix_fmt", "yuv420p", "-movflags", "+faststart",
-        str(OUT_MP4),
+
+def rms(x):
+    return float(np.sqrt(np.mean(x * x)))
+
+
+def score(n):
+    """Original 6/8 miniature. Crossfading voicings, damped wooden mallets."""
+    rng = np.random.default_rng(435)
+    pad = np.zeros((n, 2), dtype=np.float32)
+    mallet = np.zeros_like(pad)
+    chords = [
+        (38, 50, 57, 61, 64, 66),
+        (35, 50, 57, 59, 62, 66),
+        (43, 50, 54, 59, 62, 69),
+        (40, 52, 55, 59, 62, 66),
+        (45, 52, 55, 59, 62, 64),
+        (42, 49, 57, 61, 64, 69),
+        (43, 50, 54, 57, 59, 62),
+        (38, 50, 57, 61, 64, 66),
     ]
-    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.DEVNULL)
-    assert proc.stdin is not None
-    for fidx in range(TOTAL_FRAMES):
-        if fidx % 300 == 0:
-            print(f"Rendered {fidx}/{TOTAL_FRAMES} frames ({fidx/FPS:.1f}s)...", flush=True)
-        img = render_frame(fidx / FPS)
-        proc.stdin.write(img.tobytes())
-    proc.stdin.close()
-    rc = proc.wait()
-    if rc != 0:
-        raise RuntimeError(f"ffmpeg exited with {rc}")
-    print(f"DONE -> {OUT_MP4} ({OUT_MP4.stat().st_size:,} bytes)")
+    sequence = [0, 1, 2, 3, 4, 5, 2, 0, 1, 5, 2, 3, 4, 2, 7]
+    bar = n / SR / len(sequence)
+    for j, c in enumerate(sequence):
+        chord = chords[c]
+        for k, note in enumerate(chord):
+            start = int(SR * (bar * j + rng.uniform(0, 0.19)))
+            t = np.arange(min(n - start, int((bar + 1.8) * SR))) / SR
+            x = 440 * tau * 2 ** ((note - 69) / 12) * t
+            env = (
+                np.sin(np.minimum(1, t / 1.35) * pi / 2) ** 2
+                * np.cos(np.clip((t - bar + 0.28) / 2, 0, 1) * pi / 2) ** 2
+            )
+            for side in range(2):
+                phase = x * (1 + (0.00085 if side else -0.00085)) + rng.uniform(-0.4, 0.4)
+                note_wave = np.sin(phase) + 0.18 * np.sin(phase * 2) + 0.055 * np.sin(phase * 3)
+                pad[start : start + len(t), side] += env * note_wave * (0.9 if k < 3 else 0.54)
+        pattern = [(0, 3), (2, 5), (4.5, 4)] if j % 2 == 0 else [(1, 4), (3, 2)]
+        if j % 4 == 3:
+            pattern = [(0, 5), (3.5, 3)]
+        if j == len(sequence) - 1:
+            pattern = [(0, 4), (1, 5), (2, 1)]
+        for beat, idx in pattern:
+            start = int((bar * (j + beat / 6) + 0.3 + rng.uniform(-0.024, 0.024)) * SR)
+            t = np.arange(min(n - start, int(3.6 * SR))) / SR
+            f = 440 * 2 ** ((chord[idx] - 69) / 12)
+            x = tau * f * t
+            y = (1 - np.exp(-t * 110)) * (
+                np.sin(x) * np.exp(-3.2 * t)
+                + 0.18 * np.sin(2.01 * x) * np.exp(-6 * t)
+                + 0.095 * np.sin(4.02 * x) * np.exp(-12 * t)
+            )
+            pan = rng.uniform(0.27, 0.73)
+            mallet[start : start + len(t)] += y[:, None] * np.sqrt([pan, 1 - pan])
+    # Diffuse low-level early reflections, alternating sides.
+    for delay, gain in [(0.049, 0.22), (0.083, 0.18), (0.152, 0.21), (0.262, 0.14), (0.437, 0.09)]:
+        d = round(delay * SR)
+        mallet[d:] += gain * mallet[:-d, ::-1]
+    return pad / rms(pad) + 0.52 * mallet / rms(mallet)
+
+
+def audio(shots, frames):
+    n = frames * SPF
+    vo = np.zeros(n, dtype=np.float32)
+    for i, shot in enumerate(shots):
+        buf = sp.check_output(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-i",
+                WORK / f"voice_{i + 1}.wav",
+                "-af",
+                "highpass=f=76,acompressor=threshold=0.065:ratio=2.6:attack=6:release=115",
+                "-f",
+                "f32le",
+                "-",
+            ]
+        )
+        s = np.frombuffer(buf, np.float32)
+        start = round(shot["start"] * SR)
+        vo[start : start + len(s)] = s / rms(s)
+    music = score(n)
+    # Look ahead 125 ms. Long release avoids pumping between syllables.
+    levels = np.sqrt(np.mean(vo.reshape(frames, SPF) ** 2, axis=1))
+    env = np.minimum(levels * 7, 1)
+    for i in range(frames - 2, -1, -1):
+        env[i] = max(env[i], env[i + 1] - 0.155)
+    for i in range(1, frames):
+        env[i] = max(env[i], env[i - 1] - 0.045)
+    t = np.arange(n) / SR
+    duck = np.interp(t, np.arange(frames) / FPS, env)
+    fade = (
+        np.sin(np.clip(t / 1.65, 0, 1) * pi / 2) ** 2
+        * np.sin(np.clip((n / SR - t) / 2.2, 0, 1) * pi / 2) ** 2
+    )
+    music *= (fade * 10 ** ((-15.5 - duck * 4.2) / 20))[:, None] * (rms(vo) / rms(music))
+    print("Music dB relative to speech", round(20 * math.log10(rms(music) / rms(vo)), 2))
+    mix = (vo[:, None] + music) * 0.155
+    inp = ["ffmpeg", "-hide_banner", "-y", "-f", "f32le", "-ar", str(SR), "-ac", "2", "-i", "-"]
+    filt = "alimiter=limit=0.79:attack=5:release=85:level=false:latency=true"
+    # Measure the actual gated stereo result before the final gain stage.
+    report = sp.run(
+        inp + ["-af", filt + ",ebur128", "-f", "null", "-"],
+        input=mix.tobytes(),
+        stderr=sp.PIPE,
+        check=True,
+    ).stderr.decode()
+    gain = -14.25 - float(re.findall(r"I:\s+(-?[\d.]+) LUFS", report)[-1])
+    sp.run(
+        inp
+        + [
+            "-loglevel",
+            "error",
+            "-af",
+            f"volume={gain}dB," + filt,
+            "-c:a",
+            "pcm_s24le",
+            WORK / "mix.wav",
+        ],
+        input=mix.tobytes(),
+        check=True,
+    )
+
+
+# Vector ink and paper. All positions are in full HD pixels.
+PAPER, INK, GREEN, GOLD, RED, VIOLET = ("fff8f2", "1f2421", "1f6f5c", "c97a1b", "b83b3b", "6b4c8a")
+SAGE, SAND, LILAC, BLUSH = "b9d9c7", "f6d298", "d8c8e5", "f5c9b9"
+GREY, HAIR, WHITE, DARK = "635c52", "bbab95", "fffdf6", "124336"
+SERIF, SANS, MONO = "Liberation Serif", "Noto Sans", "JetBrainsMono Nerd Font"
+ITAL, BOLD = cr.FONT_SLANT_ITALIC, cr.FONT_WEIGHT_BOLD
+C = None
+
+
+def clamp(x):
+    return min(1.0, max(0.0, x))
+
+
+def ease(t, start=0, span=1):
+    u = clamp((t - start) / span)
+    return u * u * (3 - 2 * u)
+
+
+def mix(a, b, u):
+    return a + (b - a) * u
+
+
+@lru_cache(None)
+def rgb(color):
+    return tuple(x / 255 for x in bytes.fromhex(color))
+
+
+def ink(color, alpha=1):
+    if isinstance(color, str):
+        C.set_source_rgba(*rgb(color), alpha)
+    else:
+        C.set_source(color)
+
+
+def gradient(x, y, u, v, *colors):
+    g = cr.LinearGradient(x, y, u, v)
+    for i, c in enumerate(colors):
+        g.add_color_stop_rgb(i / (len(colors) - 1), *rgb(c))
+    return g
+
+
+def paint(fill, stroke, width):
+    if fill:
+        ink(fill)
+        C.fill_preserve()
+    if stroke:
+        ink(stroke)
+        C.set_line_width(width)
+        C.stroke()
+    C.new_path()
+
+
+def box(x, y, w, h, fill=None, stroke=INK, lw=3, r=0):
+    if r:
+        for i, (a, b) in enumerate(
+            [(x + w - r, y + r), (x + w - r, y + h - r), (x + r, y + h - r), (x + r, y + r)]
+        ):
+            C.arc(a, b, r, (i - 1) * pi / 2, i * pi / 2)
+        C.close_path()
+    else:
+        C.rectangle(x, y, w, h)
+    paint(fill, stroke, lw)
+
+
+def oval(x, y, rx, ry, fill=None, stroke=INK, lw=3):
+    C.save()
+    C.translate(x, y)
+    C.scale(rx, ry)
+    C.arc(0, 0, 1, 0, tau)
+    C.restore()
+    paint(fill, stroke, lw)
+
+
+def dot(x, y, r, fill, stroke=INK, lw=3):
+    oval(x, y, r, r, fill, stroke, lw)
+
+
+def path(pts, fill=None, stroke=INK, lw=3, closed=False):
+    C.move_to(*pts[0])
+    for pt in pts[1:]:
+        (C.line_to if len(pt) == 2 else C.curve_to)(*pt)
+    if closed:
+        C.close_path()
+    paint(fill, stroke, lw)
+
+
+def line(pts, color=INK, lw=3, dash=()):
+    C.set_dash(dash)
+    path(pts, None, color, lw)
+    C.set_dash([])
+
+
+def poly(pts, fill, stroke=INK, lw=3):
+    path(pts, fill, stroke, lw, True)
+
+
+def arrow(pts, color=INK, lw=3):
+    line(pts, color, lw)
+    x, y = pts[-1][-2:]
+    a, b = pts[-1][-4:-2] if len(pts[-1]) == 6 else pts[-2][-2:]
+    d = math.atan2(y - b, x - a)
+    poly(
+        [(x + 3 * cos(d), y + 3 * sin(d))]
+        + [(x - 19 * cos(d + i), y - 19 * sin(d + i)) for i in [-0.39, 0.39]],
+        color,
+        None,
+    )
+
+
+def text(x, y, s, size=36, color=INK, font=SANS, align="c", bold=False, italic=False, tracking=0):
+    C.select_font_face(font, ITAL if italic else 0, BOLD if bold else 0)
+    C.set_font_size(size)
+    length = C.text_extents(s).x_advance + tracking * (len(s) - 1)
+    left = x - {"c": 0.5, "r": 1, "l": 0}[align] * length
+    C.new_path()
+    C.move_to(left, y)
+    ink(color)
+    if tracking:
+        for glyph in s:
+            C.show_text(glyph)
+            C.rel_move_to(tracking, 0)
+    else:
+        C.show_text(s)
+    C.new_path()
+
+
+def label(x, y, s, color=GREY, align="c", size=23):
+    text(x, y, s, size, color, SANS, align, True, tracking=3)
+
+
+def local(x, y, angle=0, scale=1):
+    C.save()
+    C.translate(x, y)
+    C.rotate(angle)
+    C.scale(scale, scale)
+
+
+def hatch(x, y, w, h, color, spacing=10, alpha=0.27):
+    C.save()
+    C.rectangle(x, y, w, h)
+    C.clip()
+    ink(color, alpha)
+    C.set_line_width(1.6)
+    for i in range(0, int(w + h), spacing):
+        C.move_to(x + i, y)
+        C.line_to(x + i - h, y + h)
+    C.stroke()
+    C.restore()
+
+
+def shadow(x, y, rx, ry):
+    local(x, y)
+    C.scale(rx, ry)
+    g = cr.RadialGradient(0, 0, 0, 0, 0, 1)
+    for p, a in [(0, 0.21), (0.7, 0.075), (1, 0)]:
+        g.add_color_stop_rgba(p, 0.35, 0.22, 0.1, a)
+    dot(0, 0, 1, g, None)
+    C.restore()
+
+
+def leader(x, y, dx, dy, s, col=INK, align="l"):
+    end = x + dx
+    direction = 1 if align == "l" else -1
+    line([(x, y), (end - 32 * direction, y + dy), (end, y + dy)], GREY, 2)
+    dot(x, y, 5, col, None)
+    text(end + 12 * direction, y + dy + 10, s, 31, col, SANS, align)
+
+
+def rosette(x, y, t, r=25):
+    local(x, y, t * 0.075, r / 25)
+    for i in range(9):
+        C.rotate(tau / 9)
+        oval(0, -12, 6.5, 13, None, GREEN, 2.8)
+    dot(0, 0, 5, GOLD, None)
+    C.restore()
+
+
+def masthead(t):
+    rosette(116, 85, t)
+    label(160, 94, "ORIGIN TECHNOLOGY", GREEN, "l", 23)
+    line([(510, 85), (1595, 85)], HAIR, 1.6)
+    text(1820, 96, "David Kaplan", 34, INK, SERIF, "r", italic=True)
+
+
+def title(s, t):
+    text(960, 220 + 13 * (1 - ease(t, -0.1, 0.75)), s, 83, INK, SERIF)
+
+
+def check(x, y, r, ok=True):
+    col = GREEN if ok else RED
+    dot(x, y, r, col, INK, 3)
+    dot(x, y, r * 0.83, None, SAGE if ok else BLUSH, 1.8)
+    if ok:
+        line(
+            [(x - 0.45 * r, y), (x - 0.12 * r, y + 0.32 * r), (x + 0.46 * r, y - 0.36 * r)],
+            WHITE,
+            r * 0.14,
+        )
+    else:
+        for d in [1, -1]:
+            line([(x - 0.32 * r, y - 0.32 * r * d), (x + 0.32 * r, y + 0.32 * r * d)], WHITE, r * 0.14)
+
+
+@lru_cache(1)
+def paper():
+    rng = np.random.default_rng(292)
+    grain = rng.normal(-0.3, 1.75, (H, W, 1)).astype(np.int16)
+    pixels = np.empty((H, W, 4), np.uint8)
+    pixels[:, :, :3] = np.clip(grain + np.array([242, 248, 255]), 0, 255)
+    pixels[:, :, 3] = 255
+    return cr.ImageSurface.create_for_data(pixels, cr.FORMAT_RGB24, W, H)
+
+
+def grid(x, y, w, h):
+    for i in range(x, x + w, 22):
+        for j in range(y, y + h, 22):
+            C.rectangle(i, j, 1.8, 1.8)
+    ink("ae916e", 0.32)
+    C.fill()
+
+
+def enter(progress, rise=18):
+    """Reveal a piece of a diagram as the speaker introduces it."""
+    C.save()
+    C.push_group()
+    C.translate(0, rise * (1 - progress))
+
+
+def finish(progress):
+    C.pop_group_to_source()
+    C.paint_with_alpha(progress)
+    C.restore()
+
+
+def intro(t):
+    text(115, 305, "Can an AI read", 108, INK, SERIF, "l")
+    text(115, 420, "machine code?", 119, GREEN, SERIF, "l", italic=True)
+    label(120, 530, "240 × 240   MATRIX MULTIPLY", GREY, "l")
+    line([(120, 570), (830, 570)], HAIR, 2)
+    # A fan of assembly listings expands from a single matrix.
+    grid(975, 200, 845, 726)
+    opened = ease(t, 1.35, 3.8) * (1 - ease(t, 8.65, 1.75))
+    shadow(1400, 866, 390, 63)
+    for i in range(9):
+        u = i / 8
+        f = ease(t, 1.6 + 0.19 * i, 1.9) * (1 - ease(t, 8.65, 1.65))
+        local(
+            1385 + (u - 0.5) * 365 * f,
+            525 + 75 * f * (u - 0.5) ** 2 + 6 * sin(t + i * 0.07),
+            (0.57 * u - 0.285) * f,
+        )
+        box(-192, -265, 384, 530, ("e4cba8", SAND, WHITE)[i % 3], INK, 3, 13)
+        if i == 8:
+            line([(-160, -208), (160, -208)], GREY, 2)
+            text(-155, -224, "x86_64", 22, INK, MONO, "l", True)
+            for j in range(22):
+                x = -153 + 16 * (j % 3)
+                for k in range(4):
+                    size = 25 + (j * 17 + k * 23) % 51
+                    if x + size > 166:
+                        break
+                    y = -182 + j * 19
+                    line([(x, y), (x + size, y)], [GREEN, INK, GOLD, GREY][(k + j // 3) % 4], 7)
+                    x += size + 14
+        C.restore()
+    local(1385 - 260 * opened, 522 + 125 * opened + 6 * sin(t), -0.18 * opened, 1.17 - 0.19 * opened)
+    box(-145, -145, 300, 300, "dac29e", INK, 3, 16)
+    box(-151, -151, 300, 300, WHITE, INK, 3, 16)
+    for i in range(9):
+        for j in range(9):
+            col = [SAGE, "75a895", GREEN, SAND, GOLD, DARK][(i * j + 2 * i + 3 * j + i * i) % 6]
+            if abs(i + j - 18 * ((t * 0.37) % 1)) < 0.75:
+                col = "f7b34b"
+            box(i * 29 - 130, j * 29 - 130, 25, 25, col, None, r=4)
+    C.restore()
+    # Reveal only the measured counts, never invented intermediate values.
+    for x, number, s, col, at in [
+        (116, "14,306", "Disassembly", RED, 2.25),
+        (559, "202", "Folded index", GREEN, 4.25),
+    ]:
+        u = ease(t, at, 0.78)
+        if u:
+            C.push_group()
+            text(x, 710 + 32 * (1 - u), number, 121, col, SERIF, "l", True)
+            text(x + 5, 774, s, 34, INK, SANS, "l")
+            C.pop_group_to_source()
+            C.paint_with_alpha(u)
+    if t > 2.25:
+        label(121, 846, "BPE TOKENS", GREY, "l")
+    if t > 5.8:
+        for i, s in enumerate(["Types", "Effects", "Contracts"]):
+            x = 1105 + 265 * i
+            u = ease(t, 5.8 + 0.48 * i, 0.55)
+            if u:
+                text(x, 977, s, 37, GREY, SERIF, italic=True)
+                extent = [58, 70, 95][i]
+                line([(x - extent, 972), (x - extent + 2 * extent * u, 972 - 17 * u)], RED, 4)
+
+
+def strand(points, color, width=14):
+    line(points, INK, width + 5)
+    line(points, color, width)
+    line([(x, y - width * 0.22) for x, y in points], WHITE, 1.45)
+
+
+def cell(t):
+    title("How a cell reads a gene", t)
+    # Double membrane and the chromatin spools in the nucleus.
+    y = 620
+    for radius, fill in [
+        (340, "f8e4c9"),
+        (330, gradient(146, 350, 762, 925, WHITE, "f8e3c3")),
+        (255, "d3b794"),
+        (244, "fff7e7"),
+    ]:
+        dot(486, y, radius, fill, INK, 2.6)
+    for i in range(72):
+        a = i * tau / 72
+        line(
+            [
+                (486 + 331 * cos(a), y + 331 * sin(a)),
+                (486 + 339 * cos(a + 0.012), y + 339 * sin(a + 0.012)),
+            ],
+            GREY,
+            1.1,
+        )
+    for i, (x0, y0, angle) in enumerate(
+        [
+            (410, 486, -0.6),
+            (550, 465, 0.32),
+            (345, 627, 1.16),
+            (461, 605, -1.12),
+            (424, 770, 0.68),
+            (589, 765, -0.63),
+        ]
+    ):
+        local(x0, y0, angle + 0.06 * sin(1.6 * t + i))
+        for j in range(8):
+            x = (j - 3.5) * (8 + 1.7 * cos(t + i))
+            oval(
+                x, 0, 32, 46, gradient(x - 40, -36, x + 24, 34, "ede3d0", "c4a887", "997e67"), INK, 2.4
+            )
+            oval(x, 0, 25, 39, None, WHITE, 1.3)
+        oval(x, 0, 20, 30, None, GREY, 2)
+        C.restore()
+    leader(300, 455, -78, -114, "Nucleus", INK, "r")
+    leader(555, 435, 160, -120, "Chromatin")
+    # Local unwinding, followed by an RNA strand leaving the nuclear pore.
+    u = ease(t, 4.75, 2.35)
+    local(615, 600)
+    for j in range(5):
+        oval(j * 6 - 14, 0, 43, 57, SAND, GOLD, 4)
+    unfolding = ease(t, 4.9, 1.5)
+    C.scale(0.6 + 0.4 * unfolding, 0.74 + 0.26 * unfolding)
+    for x in range(0, 114, 9):
+        a = 0.084 * x + t * 1.65
+        line([(x, 34 * sin(a)), (x, -34 * sin(a))], GOLD, 4)
+    for q in [-1, 1]:
+        strand([(x, 34 * q * sin(0.084 * x + t * 1.65)) for x in range(114)], "e9a037", 8)
+    C.restore()
+    show = 0.83 + 0.17 * ease(t, 4.65, 1.1)
+    enter(show, 0)
+    leader(653, 552, 213, -114, "Open gene", "a25c0e")
+    finish(show)
+    rib = 1310
+
+    def ry(x):
+        return 626 + 35 * sin((x - 770) * 0.015 - 0.86 * t)
+
+    pts = [(x, ry(x)) for x in range(730, 1515, 2)]
+    show = 0.82 + 0.18 * ease(t, 5.5, 1.2)
+    enter(show, 0)
+    for j in range(26):
+        x = 761 + int((j * 28 + t * 59) % 728)
+        line([(x, ry(x)), (x + 6, ry(x) + 21)], [GREEN, GOLD, VIOLET][j % 3], 5)
+    strand(pts, GREEN)
+    end = 3 + int((len(pts) - 4) * u)
+    if u > 0:
+        strand(pts[:end], "50a082", 12)
+        dot(*pts[end - 1], 10, SAND, INK, 2)
+    leader(991, ry(991), 76, 188, "mRNA", GREEN)
+    finish(show)
+    local(rib, ry(rib))
+    for dy, sy in [(25, 1), (-23, -1)]:
+        local(0, dy)
+        C.scale(1, sy)
+        poly(
+            [
+                (-110, 3),
+                (-137, 46, -112, 87, -51, 88),
+                (20, 90, 94, 115, 113, 57),
+                (125, 16, 100, -7, 69, -4),
+                (3, -2, -91, -30, -110, 3),
+            ],
+            gradient(-90, 0, 80, 95, "ffd999", "df8f34", "b85e1b"),
+            INK,
+            3.5,
+        )
+        line([(-102, 26), (-113, 78, -47, 76, -6, 76)], SAND, 4)
+        C.restore()
+    C.restore()
+    leader(1303, ry(1303) - 78, 65, -159, "Ribosome")
+    # Folded peptide ribbon, drawn in crossing segments.
+    coil = [(1410, ry(rib) - 47), (1483, 462, 1536, 554, 1565, 604)]
+    line(coil, INK, 19)
+    line(coil, VIOLET, 13)
+    local(1650, 605, 0.07 * sin(t))
+    # Continuous trefoil projection, with an alternating over-under weave.
+    peptide = []
+    for a in range(361):
+        v = tau * a / 360 + 0.17
+        r = 45 * (2 + 0.86 * cos(3 * v))
+        peptide.append((r * cos(2 * v), r * sin(2 * v)))
+    for k in range(0, 360, 60):
+        strand(peptide[k : k + 61], ["9677b0", "ad93c7", "795699"][k // 60 % 3], 25)
+    for j in (30, 150, 270):
+        strand(peptide[j - 18 : j + 19], "9677b0", 25)
+    C.restore()
+    leader(1638, 739, -32, 135, "Protein", VIOLET, "r")
+
+
+def chemistry(t):
+    title("What changed, and what stayed the same?", t)
+    line([(955, 303), (955, 965)], HAIR, 1.8)
+    label(505, 343, "CANONICAL GRAPH HASH", GREEN)
+    label(1430, 343, "STATIC CHECKS", RED)
+    for i, x in enumerate([309, 714]):
+        local(x, 523)
+        angle = pi / 6 * i * (1 - ease(t, 3, 2.7))
+        rings = [(103 * cos(tau * k / 6 + angle), 103 * sin(tau * k / 6 + angle)) for k in range(6)]
+        poly(rings, None, INK, 5)
+        for k, (a, b) in enumerate(rings):
+            col = [GREEN, GOLD, VIOLET, INK, SAGE, GOLD][k]
+            dot(a, b, 20, col, INK, 3)
+            dot(a - 5, b - 6, 4, WHITE, None)
+        C.restore()
+        s = "x" if i == 0 or t < 4.85 else "value"
+        text(x, 537, s, 39, GREEN, MONO, bold=True)
+        d = 1 if i == 0 else -1
+        arrow([(x, 668), (x, 723, x + 46 * d, 750, x + 78 * d, 765)], GREY)
+    # A fingerprint seal shared by both graphs.
+    local(510, 829, 0, 0.78 + 0.22 * ease(t, 2.1, 1.5))
+    shadow(4, 95, 162, 52)
+    dot(0, 0, 132, DARK)
+    dot(0, 0, 123, GREEN, SAGE, 2)
+    for j in range(10):
+        a = -0.85 + j * 0.52 + 0.22 * sin(t)
+        C.arc(0, 0, 12 + j * 10.9, a, a + 5.6)
+        paint(None, SAGE, 3.1)
+    box(-129, -31, 258, 62, DARK, INK, 2, 9)
+    text(0, 12, "#360017ce", 36, WHITE, MONO)
+    C.restore()
+    # The hatched area is the rejection region. An invalid literal stops here.
+    show = 0.78 + 0.22 * ease(t, 6.9, 0.9)
+    enter(show, 0)
+    box(1067, 416, 710, 324, "fbecdf", None, r=18)
+    hatch(1075, 424, 694, 308, RED, 13, 0.23)
+    box(1067, 416, 710, 324, None, "ce9b81", 2, 18)
+    for x, y in [(1155, 510), (1165, 646), (1677, 506), (1660, 650)]:
+        dot(x, y, 43, SAGE, GREEN, 3)
+        line([(x - 15, y), (x - 4, y + 10), (x + 15, y - 12)], GREEN, 4)
+    u = ease(t, 7.5, 1.15)
+    xx = 1320 + 113 * u
+    line([(1320, 592), (1362, 514, 1406, 514, 1452, 576)], GOLD, 5, (4, 11))
+    dot(xx, 592 - sin(u * pi) * 57, 64, WHITE, RED if u > 0.3 else GREEN, 4)
+    text(
+        xx,
+        606 - sin(u * pi) * 57,
+        "1.0" if u > 0.3 else "1",
+        43,
+        RED if u > 0.3 else GREEN,
+        MONO,
+        bold=True,
+    )
+    text(1425, 690, "expected i64", 27, INK, MONO)
+    if t > 8:
+        local(1495, 513, 0, 0.01 + 0.99 * ease(t, 8, 0.6))
+        check(0, 0, 36, False)
+        C.restore()
+    finish(show)
+    show = ease(t, 4.95, 0.73)
+    enter(show)
+    text(1430, 835, "77 of 132", 85, RED, SERIF, bold=True)
+    text(1430, 899, "test mutations rejected", 35)
+    finish(show)
+
+
+def slab(x, y, w, d, h, top, left, right):
+    """Diamond plate with two visible edges and engraved hatching."""
+    poly([(x - w, y), (x, y + d), (x, y + d + h), (x - w, y + h)], left)
+    poly([(x, y + d), (x + w, y), (x + w, y + h), (x, y + d + h)], right)
+    for i in range(1, int(w / 12)):
+        a = 12 * i
+        b = d * (1 - a / w)
+        line([(x + a, y + b + 4), (x + a - 4, y + b + h - 3)], INK, 1)
+    poly([(x - w, y), (x, y - d), (x + w, y), (x, y + d)], top)
+    line([(x - w + 13, y), (x, y + d - 6), (x + w - 13, y)], WHITE, 1.6)
+
+
+def chip(x, y):
+    local(x, y)
+    slab(0, 0, 274, 108, 37, "398879", GREEN, DARK)
+    for side in [-1, 1]:
+        for j in range(11):
+            a = side * (28 + j * 21)
+            b = 108 - abs(a) * 108 / 274 + 18
+            coords = [(a, b), (a + side * 22, b + 9), (a + side * 22, b + 28), (a + side * 39, b + 35)]
+            line(coords, INK, 10)
+            line(coords, SAND, 5)
+    slab(0, -16, 185, 73, 13, "fce6c5", SAND, GOLD)
+    text(0, -4, ".text", 40, DARK, MONO, bold=True)
+    C.restore()
+
+
+def container(t):
+    title("Self-Carrying Chromatin Containers", t)
+    grid(112, 312, 913, 630)
+    x = 715
+    shadow(x, 923, 318, 65)
+    spread = ease(t, 0.35, 2.35)
+    focus = ease(t, 10.3, 1.4)
+    # The proof layer belongs only to the Rattle experiment.
+    for i, (s, c, l, r) in enumerate(
+        [
+            ("prov", "e2d3bf", "c5a688", "a98e71"),
+            ("proof", LILAC, "aa87c4", VIOLET),
+            ("ast", SAND, "e8aa57", GOLD),
+            ("idx", SAGE, "72a994", GREEN),
+        ]
+    ):
+        y = 815 - i * (34 + 46 * spread) + focus * 10
+        slab(x, y, 260, 93, 29, c, l, r)
+        if s == "ast":
+            for j in range(1, 6):
+                v = j / 6
+                line([(x - 260 + 260 * v, y + 93 * v), (x + 260 * v, y - 93 + 93 * v)], INK, 2.4)
+        if spread > 0.84:
+            line([(395, y + 15), (x - 261, y + 15)], GREY, 2)
+            dot(395, y + 15, 5, INK, None)
+            text(370, y + 26, ".karyon." + s, 33, VIOLET if i == 1 else INK, MONO, "r")
+    cy = 658 - 253 * spread - 22 * focus + 4 * sin(t * 1.8)
+    chip(x, cy)
+    if spread > 0.84:
+        text(375, cy + 13, "Loadable code", 32, GREEN, SANS, "r", True)
+        line([(396, cy), (436, cy)], GREEN, 2)
+        label(123, 535, "DISK ONLY", GREY, "l")
+        text(120, 961, "Optional proof module", 28, VIOLET, SERIF, "l", italic=True)
+    line([(1055, 307), (1055, 951)], HAIR, 2)
+    show = ease(t, 2, 1.1)
+    enter(show)
+    label(1150, 340, "EXECUTABLE FORMATS", GREEN, "l")
+    for i, (s, osname, start) in enumerate(
+        [
+            ("ELF", "Linux", 4.5),
+            ("PE/COFF", "Windows", 6.8),
+            ("Mach-O", "macOS", 7.8),
+            ("WebAssembly", "Browsers", 8.8),
+        ]
+    ):
+        y = 425 + i * 82
+        pick = ease(t, start, 0.5)
+        dot(1160, y - 12, 8 + 4 * pick, GREEN if i == 0 else SAND if pick else PAPER, INK, 2)
+        text(1196, y, s, 39, GREEN if i == 0 else INK, SANS, "l", i == 0)
+        text(1803, y, osname, 35, GREY, SERIF, "r", italic=True)
+        line([(1149, y + 27), (1805, y + 27)], HAIR, 1.6)
+        if pick and i:
+            line([(1149, y + 27), (1149 + 656 * pick, y + 27)], GOLD, 2.5)
+    text(1150, 746, "Linux ELF is the reference build.", 30, GREY, SERIF, "l", italic=True)
+    finish(show)
+    u = ease(t, 12.2, 1.6)
+    show = ease(t, 5.9, 1.25)
+    enter(show)
+    text(1140, 910, "0 B", 118 + 26 * u, GREEN, SERIF, "l", True)
+    text(1430, 900, "extra runtime RAM", 35, INK, SANS, "l")
+    finish(show)
+    if u:
+        line([(1148, 945), (1148 + 650 * u, 945 - 6 * u)], GREEN, 4)
+
+
+def patch(t):
+    title("One edit, no source checkout", t)
+    label(396, 358, "FUNCTION INDEX", GREEN)
+    label(978, 358, "KARYON SOURCE", GREEN)
+    label(1547, 358, "REBUILT BINARY", GREEN)
+    # Index cards slide out of an expanding file. Only one is selected.
+    grid(110, 408, 1660, 398)
+    shadow(375, 808, 310, 43)
+    poly(
+        [
+            (159, 761),
+            (159, 453),
+            (159, 430, 165, 419, 185, 419),
+            (294, 419),
+            (329, 451),
+            (569, 451),
+            (591, 451, 598, 463, 598, 483),
+            (598, 761),
+        ],
+        SAND,
+    )
+    hatch(173, 470, 405, 255, GOLD)
+    opened = ease(t, 1, 1.7)
+    chosen = ease(t, 2.55, 1.25)
+    for i, s in enumerate(["clamp", "score_item", "sum_window", "main"]):
+        y = 643 + (i - 3) * (58 + 5 * opened)
+        x = 204 + (25 if i % 2 else 0) + 25 * (opened - 1) + (58 * chosen if i == 1 else 0)
+        selected = i == 1 and t > 2.5
+        box(x, y, 351, 77, GREEN if selected else WHITE, INK, 3, 8)
+        dot(x + 28, y + 30, 7, SAND if selected else HAIR, INK, 2)
+        text(x + 55, y + 40, s, 30, WHITE if selected else INK, MONO, "l")
+    poly(
+        [
+            (159, 771),
+            (181, 719),
+            (190, 706, 192, 705, 210, 705),
+            (618, 705),
+            (634, 705, 639, 715, 635, 730),
+            (609, 796),
+            (599, 810, 590, 811, 569, 811),
+            (184, 811),
+            (159, 811, 150, 792, 159, 771),
+        ],
+        gradient(160, 705, 170, 814, "ffe3b0", "e2a254"),
+    )
+    text(396, 774, "metrics_bin", 32, INK, MONO)
+    text(391, 910, "Claude", 47, INK, SERIF, italic=True)
+    show = ease(t, 2.65, 1.07)
+    enter(show)
+    arrow([(649, 586), (747, 586)], GREEN)
+    # Unfold the compressed source as a concertina.
+    u = ease(t, 3, 1.8)
+    local(979, 605, 0, 0.67 + 0.33 * u)
+    shadow(0, 150, 273, 47)
+    for i in range(4):
+        x = -198 + i * 99
+        a = (1 - 2 * (i % 2)) * (26 - 13 * u)
+        poly(
+            [(x, -124 + a), (x + 99, -124 - a), (x + 99, 124 - a), (x, 124 + a)],
+            WHITE if i % 2 else "f7e5c9",
+        )
+    box(-175, -72, 350, 140, WHITE, INK, 3, 7)
+    text(0, -20, "score_item", 32, GREY, MONO)
+    changed = ease(t, 8.05, 0.78)
+    text(-29, 39, "(* x", 44, INK, MONO)
+    text(49, 39, "x" if changed > 0.45 else "2", 44, GREEN if changed > 0.45 else RED, MONO, bold=True)
+    text(76, 39, ")", 44, INK, MONO)
+    line([(35, 52), (62, 52)], GREEN if changed > 0.45 else RED, 4)
+    C.restore()
+    text(982, 880, "74 of 321 B", 62, GREEN, SERIF, bold=True)
+    text(982, 932, "compressed source", 31)
+    finish(show)
+    show = 0.79 + 0.21 * ease(t, 7.65, 1.5)
+    enter(show, 0)
+    arrow([(1217, 586), (1305, 586)], GREEN)
+    shadow(1545, 814, 242, 49)
+    u = ease(t, 8.4, 1.5)
+    for i, (a, b, c) in enumerate(
+        [(SAGE, GREEN, DARK), (SAND, "eaa647", "ad5a17"), (SAGE, "438876", GREEN)]
+    ):
+        slab(1547, 634 - i * (78 - 11 * u), 187, 89, 66, a, b, c)
+    if t > 9.3:
+        local(1704, 484, 0, 0.01 + 0.99 * ease(t, 9.3, 0.63))
+        check(0, 0, 65)
+        C.restore()
+    finish(show)
+    show = 0.87 * ease(t, 4.5, 0.9) + 0.13 * ease(t, 8.4, 0.88)
+    enter(show)
+    text(1450, 909, "110", 58, GREY, SERIF)
+    arrow([(1515, 891), (1581, 891)], GREEN)
+    text(1660, 910, "385", 61, GREEN, SERIF, bold=True)
+    finish(show)
+
+
+def shield(x, y, t):
+    local(x, y, -0.04 + 0.05 * sin(t))
+    shape = [(0, -145), (135, -94), (136, 59, 104, 108, 0, 171), (-104, 108, -136, 59, -135, -94)]
+    poly(shape, gradient(-135, -120, 136, 168, "8bc1aa", GREEN, DARK), INK, 5)
+    local(0, 0, 0, 0.86)
+    poly(shape, None, SAGE, 3)
+    C.restore()
+    poly([(0, -123), (112, -81), (112, 36, 77, 93, 0, 143)], DARK, None)
+    line([(-55, 1), (-11, 44), (65, -42)], WHITE, 16)
+    C.restore()
+
+
+def proof(t):
+    title("A patch in the program’s own language", t)
+    line([(846, 313), (846, 969)], HAIR, 1.8)
+    label(465, 341, "MEMORY-SAFE RUST", GREEN)
+    label(1362, 341, "ANTHROPIC’S RATTLE  +  AnTT", VIOLET)
+    shadow(468, 783, 250, 46)
+    for i, (a, b, c) in enumerate(
+        [(SAGE, "53937e", GREEN), (SAND, "df9c48", GOLD), ("fbebd5", SAND, GOLD)]
+    ):
+        slab(465, 696 - 48 * i, 195, 78, 33, a, b, c)
+    shield(467, 508 + 41 * (1 - ease(t, 1.25, 1.1)) + 5 * sin(1.65 * t), t)
+    show = ease(t, 2.9, 0.78)
+    enter(show)
+    text(338, 853, "x * 2", 41, INK, MONO)
+    arrow([(425, 838), (502, 838)], GREEN)
+    text(605, 853, "x * x", 41, GREEN, MONO, bold=True)
+    finish(show)
+    text(465, 934, "<0.05% extra disk space", 40, GREEN, SERIF, italic=True)
+    text(465, 984, "4.35–4.38 MB Rust benchmarks", 27, GREY)
+    # A proof gate fails on the old theorem, then admits the corrected one.
+    fits = ease(t, 9.65, 0.88)
+    show = 0.45 + 0.55 * ease(t, 4.3, 1.2)
+    enter(show)
+    shadow(1369, 752, 369, 50)
+    grid(970, 409, 790, 350)
+    local(1370, 693)
+    arch = [
+        (-140, 30),
+        (-140, -146),
+        (-140, -337, 140, -337, 140, -146),
+        (140, 30),
+        (81, 30),
+        (81, -146),
+        (81, -253, -81, -253, -81, -146),
+        (-81, 30),
+    ]
+    local(14, -13)
+    poly(arch, VIOLET)
+    C.restore()
+    poly(arch, gradient(-120, -281, 121, -2, "efdcf6", "bba4d3", "936dae"), INK, 4)
+    for side in [-1, 1]:
+        hatch(side * 111 - 26, -134, 51, 159, VIOLET, 10, 0.45)
+        box(side * 111 - 39, 6, 78, 28, LILAC, INK, 3, 4)
+        box(side * 111 - 36, -152, 72, 20, LILAC, INK, 3, 4)
+    poly([(-35, -294), (35, -294), (22, -235), (-22, -235)], SAND)
+    text(0, -122, "AnTT", 40, VIOLET, SERIF, bold=True)
+    C.restore()
+    x = 1030 + 102 * ease(t, 6.3, 1.3) + 557 * fits
+    y = 637 + 6 * sin(2 * t)
+    col = GREEN if fits > 0.45 else RED
+    poly([(x, y - 55), (x + 58, y), (x, y + 55), (x - 58, y)], SAGE if fits > 0.45 else BLUSH)
+    poly([(x, y - 55), (x + 58, y), (x, y + 55)], col)
+    line([(x - 58, y), (x, y + 17), (x + 58, y)], INK, 2)
+    if t > 7.1:
+        local(1482, 479, 0, 0.01 + 0.99 * ease(t, 7.1, 0.65))
+        check(0, 0, 50, fits > 0.45)
+        C.restore()
+    text(1367, 848, "sum_window 10 ≡ " + ("385" if fits > 0.45 else "110"), 39, col, MONO)
+    s = "Proof accepted" if fits > 0.45 else ("Rebuild blocked" if t > 7.1 else "Embedded theorem")
+    text(1367, 937, s, 46, col if t > 7.1 else INK, SERIF, italic=True)
+    finish(show)
+
+
+ART = [intro, cell, chemistry, container, patch, proof]
+# Anchor hand-choreographed motion to these recorded performances.
+REFERENCE = [11.080104, 9.737792, 11.979833, 15.895250, 11.721188, 11.398375]
+
+
+def frame(i, t, secs):
+    global C
+    surf = cr.ImageSurface(cr.FORMAT_RGB24, W, H)
+    C = cr.Context(surf)
+    C.set_antialias(cr.ANTIALIAS_BEST)
+    C.set_line_join(cr.LINE_JOIN_ROUND)
+    C.set_line_cap(cr.LINE_CAP_ROUND)
+    C.set_source_surface(paper(), 0, 0)
+    C.paint()
+    masthead(t)
+    ART[i](max(0, t) * REFERENCE[i] / secs)
+    assert C.get_group_target() == surf, "Unbalanced diagram group"
+    return surf
+
+
+def previews(shots):
+    for i, shot in enumerate(shots):
+        s = shot["seconds"]
+        frame(i, s / 2, s).write_to_png(f"previews/scene_{i + 1}.png")
+
+
+def movie(shots, frames):
+    output = WORK / "render.mp4"
+    args = [
+        "ffmpeg",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-y",
+        "-f",
+        "rawvideo",
+        "-pix_fmt",
+        "bgra",
+        "-s",
+        f"{W}x{H}",
+        "-framerate",
+        str(FPS),
+        "-i",
+        "-",
+        "-i",
+        WORK / "mix.wav",
+        "-map",
+        "0:v:0",
+        "-map",
+        "1:a:0",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "fast",
+        "-crf",
+        "16",
+        "-vf",
+        "scale=out_color_matrix=bt709,format=yuv420p",
+        "-colorspace",
+        "bt709",
+        "-color_trc",
+        "bt709",
+        "-color_primaries",
+        "bt709",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "224k",
+        "-ar",
+        str(SR),
+        "-ac",
+        "2",
+        "-movflags",
+        "+faststart",
+        "-metadata",
+        "title=" + SCRIPT["title"],
+        "-metadata",
+        "artist=" + SCRIPT["author"],
+        output,
+    ]
+    with sp.Popen(args, stdin=sp.PIPE) as enc:
+        for number in range(frames):
+            now = number / FPS
+            i = max([0] + [k for k, shot in enumerate(shots) if shot["start"] - PAUSE / 2 <= now])
+            s = shots[i]["seconds"]
+            t = now - shots[i]["start"]
+            surf = frame(i, t, s)
+            opacity = min(
+                ease(t, -0.24, 0.40),
+                1 - ease(t, s - 0.16, 0.39) if i < 5 else 1 - ease(t, s + 0.57, 0.73),
+            )
+            if opacity < 1:
+                ink(PAPER, 1 - opacity)
+                C.paint()
+            enc.stdin.write(surf.get_data())
+            if number % 150 == 0:
+                print(f"{number}/{frames}", flush=True)
+    if enc.returncode:
+        raise RuntimeError("Encoding failed")
+    output.replace(ROOT / "karyon_explainer.mp4")
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--previews-only", action="store_true")
+    args = parser.parse_args()
+    shots, frames = voices()
+    previews(shots)
+    if not args.previews_only:
+        audio(shots, frames)
+        movie(shots, frames)

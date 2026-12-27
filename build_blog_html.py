@@ -3,12 +3,13 @@
 with expandable <details> explainers and the real browser Karyon -> WebAssembly playground."""
 
 import html
+import os
 import re
 from pathlib import Path
 
 D = Path(__file__).resolve().parent
 IN_MD = D / "blog_humanized.md"
-OUT_HTML = D / "blog.html"
+OUT_HTML = Path(os.environ.get("KARYON_BLOG_OUTPUT", D / "blog.html"))
 
 
 def inline_md(text: str) -> str:
@@ -146,336 +147,742 @@ def main() -> None:
     article_html = md_to_html(body)
     pg_js = (D / "playground.js").read_text(encoding="utf-8")
 
-    playground_widget = """
-<section class="playground" id="karyon-playground">
-  <div class="pg-head">
-    <div class="pg-title">Try Karyon Live in Your Browser (Karyon &rarr; Self-Carrying .wasm Compiler)</div>
-    <div class="pg-sub">Separate client-side JS &rarr; WebAssembly compiler mirroring Karyon semantics + custom <code>karyon.*</code> sections with lazy per-function unfolding. Browser sandbox uses a 32 MiB bump arena (<code>free</code> is a no-op) and runs synchronously on the page thread.</div>
-  </div>
-  <div class="pg-presets" id="pg-presets"></div>
-  <p class="pg-desc" id="pg-desc"></p>
-  <textarea class="pg-editor" id="pg-editor" spellcheck="false"></textarea>
-  <div class="pg-bar">
-    <button class="pg-btn" id="pg-run">Compile &amp; Run (.wasm)</button>
-    <select class="pg-select" id="pg-tier">
-      <option value="fast">Tier 0: fast (runtime contract traps ON)</option>
-      <option value="release">Tier 1: release (contracts cleanly elided)</option>
-    </select>
-    <button class="pg-btn sec" id="pg-dl">Download .wasm</button>
-  </div>
-  <div class="pg-metrics" id="pg-metrics">Click <b>Compile &amp; Run (.wasm)</b> to build and inspect a self-carrying WebAssembly binary.</div>
-  <div class="pg-tabs" id="pg-tabs">
-    <button class="pg-tab active" data-tab="out">Output &amp; Diagnostics</button>
-    <button class="pg-tab" data-tab="bin">Binary Sections &amp; Hex</button>
-    <button class="pg-tab" data-tab="idx">Chromatin Index (.karyon.idx)</button>
-    <button class="pg-tab" data-tab="view">Human View (karyon view)</button>
-    <button class="pg-tab" data-tab="wat">Generated WAT Preview</button>
-    <button class="pg-tab" data-tab="patch">Binary-to-Binary Patcher</button>
-  </div>
-  <div class="pg-panel active" data-panel="out"><div id="pg-out"></div></div>
-  <div class="pg-panel" data-panel="bin"><div id="pg-bin"></div></div>
-  <div class="pg-panel" data-panel="idx"><div id="pg-idx"></div></div>
-  <div class="pg-panel" data-panel="view"><pre class="pg-pre" id="pg-view"></pre></div>
-  <div class="pg-panel" data-panel="wat"><pre class="pg-pre" id="pg-wat"></pre></div>
-  <div class="pg-panel" data-panel="patch">
-    <p class="pg-desc">Edit a single function directly inside the compiled <code>.wasm</code> binary (reconstructed from its custom sections) and rebuild:</p>
-    <div class="pg-bar" style="margin-top:0;">
-      <select class="pg-select" id="pg-patch-fn"></select>
-      <button class="pg-btn" id="pg-patch-go">Rebuild Patched Binary</button>
-    </div>
-    <textarea class="pg-editor" id="pg-patch-editor" style="min-height:150px;" spellcheck="false"></textarea>
-    <div id="pg-patch-status" style="margin-top:10px;"></div>
-  </div>
-</section>
-"""
+    playground_widget = '<section class="kdbg" id="karyon-playground" aria-label="Karyon binary debugger"></section>'
     anchor = "<h2>The Empirical Numbers</h2>"
     if anchor in article_html:
         article_html = article_html.replace(anchor, playground_widget + "\n" + anchor, 1)
     else:
         article_html += playground_widget
 
-    pg_boot = f"""<script>
-{pg_js}
-</script>
+    pg_boot = "<script>\n" + pg_js + "\n</script>" + r"""
 <script>
-(function() {{
-  const KP = window.KaryonPlayground;
-  const presetsEl = document.getElementById("pg-presets");
-  const descEl = document.getElementById("pg-desc");
-  const edEl = document.getElementById("pg-editor");
-  const tierEl = document.getElementById("pg-tier");
-  const dlBtn = document.getElementById("pg-dl");
-  const patchGoBtn = document.getElementById("pg-patch-go");
-  const metricsEl = document.getElementById("pg-metrics");
-  const outEl = document.getElementById("pg-out");
-  const binEl = document.getElementById("pg-bin");
-  const idxEl = document.getElementById("pg-idx");
-  const viewEl = document.getElementById("pg-view");
-  const watEl = document.getElementById("pg-wat");
-  const patchSel = document.getElementById("pg-patch-fn");
-  const patchEd = document.getElementById("pg-patch-editor");
-  const patchStat = document.getElementById("pg-patch-status");
-
-  let lastResult = null;
-  let selectedSecIdx = 0;
-  let compileSeq = 0;
-
-  function esc(s) {{
-    return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
-  }}
-
-  function hexDump(bytes, baseOff) {{
-    const maxBytes = Math.min(bytes.length, 512);
-    const lines = [];
-    for (let i = 0; i < maxBytes; i += 16) {{
-      const slice = bytes.slice(i, Math.min(i + 16, maxBytes));
-      const off = (baseOff + i).toString(16).padStart(6, "0");
-      const hex = Array.from(slice).map(b => b.toString(16).padStart(2, "0")).join(" ").padEnd(47, " ");
-      const asc = Array.from(slice).map(b => (b >= 32 && b <= 126) ? String.fromCharCode(b) : ".").join("");
-      lines.push(`${{off}}  ${{hex}}  |${{asc}}|`);
-    }}
-    if (bytes.length > maxBytes) lines.push(`... (${{bytes.length - maxBytes}} more bytes)`);
-    return lines.join("\\n");
-  }}
-
-  function renderBin(res) {{
-    const total = res.packedWasm.length;
-    const colors = {{ type:"#2563eb", import:"#3b82f6", function:"#1d4ed8", export:"#60a5fa", code:"#1e40af", "karyon.idx":"#d97706", "karyon.ast":"#ea580c", "karyon.prov":"#b45309" }};
-    const bar = res.sections.map((s, i) => {{
-      const pct = Math.max(4, (s.totalBytes / total) * 100);
-      const col = colors[s.name] || (s.runtimeLoaded ? "#3b82f6" : "#d97706");
-      return `<div class="pg-sec-seg" data-sidx="${{i}}" style="width:${{pct}}%;background:${{col}}" title="${{s.name}}: ${{s.totalBytes}} B">${{s.name}}</div>`;
-    }}).join("");
-
-    const rows = res.sections.map((s, i) => `
-      <tr data-sidx="${{i}}" class="${{i === selectedSecIdx ? "sel" : ""}}">
-        <td><b>${{esc(s.name)}}</b></td>
-        <td>0x${{s.id.toString(16).padStart(2,"0")}}</td>
-        <td>0x${{s.offset.toString(16).padStart(4,"0")}}</td>
-        <td>${{s.totalBytes}} B</td>
-        <td><span class="pg-badge ${{s.runtimeLoaded ? "load" : "nonload"}}">${{s.runtimeLoaded ? "VM Loaded" : "Custom Section"}}</span></td>
-      </tr>`).join("");
-
-    const sel = res.sections[selectedSecIdx] || res.sections[0];
-    binEl.innerHTML = `
-      <div class="pg-sec-bar">${{bar}}</div>
-      <table class="pg-sec-table">
-        <thead><tr><th>Section</th><th>ID</th><th>Offset</th><th>Size</th><th>Section Type</th></tr></thead>
-        <tbody>${{rows}}</tbody>
-      </table>
-      <div style="font-size:12px;color:var(--muted);margin-bottom:6px;">Hex dump of <code>${{esc(sel.name)}}</code> (${{sel.totalBytes}} bytes at file offset 0x${{sel.offset.toString(16)}}):</div>
-      <pre class="pg-pre">${{esc(hexDump(sel.rawSection, sel.offset))}}</pre>
-    `;
-    binEl.querySelectorAll("[data-sidx]").forEach(el => {{
-      el.addEventListener("click", () => {{ selectedSecIdx = Number(el.dataset.sidx); renderBin(res); }});
-    }});
-  }}
-
-  async function renderIdx(res) {{
-    const {{ idx, prov }} = KP.readIndexOnly(res.packedWasm);
-    const cards = idx.functions.map(f => {{
-      const ps = f.params.map(([p,t]) => `${{p}}: ${{t}}`).join(", ");
-      const eff = f.effects.length ? f.effects.join(" ") : "pure";
-      const contracts = [...f.pre.map(x => `pre:${{x}}`), ...f.post.map(x => `post:${{x}}`)].join(" | ");
-      return `<div class="pg-fn-card">
-        <div class="pg-fn-top">
-          <span><b>${{esc(f.name)}}</b>(${{esc(ps)}}) &rarr; <code>${{esc(f.ret)}}</code> &nbsp;<span style="color:var(--accent)">#${{esc(f.hash.slice(0,12))}}</span> &nbsp;<code>[${{esc(eff)}}]</code></span>
-          <span>
-            <button class="pg-mini-btn" data-unfold="${{esc(f.name)}}">Unfold (${{f.ast_len}} B)</button>
-            <button class="pg-mini-btn" data-pickpatch="${{esc(f.name)}}">Patch Fn</button>
-          </span>
-        </div>
-        ${{contracts ? `<div style="font-size:12px;color:var(--muted);margin-top:4px;font-family:ui-monospace,monospace;">${{esc(contracts)}}</div>` : ""}}
-        <pre class="pg-pre" id="unfold-${{esc(f.name)}}" style="display:none;margin-top:8px;"></pre>
-      </div>`;
-    }}).join("");
-
-    idxEl.innerHTML = `
-      <div style="font-size:12.5px;color:var(--muted);margin-bottom:8px;">
-        Read directly from <code>karyon.idx</code> without decompressing any function bodies (<code>${{prov.ast_compression}}</code> slices, ${{prov.ast_compressed_bytes}} B total AST).
-        Merkle root: <code>#${{esc(prov.merkle_root.slice(0,16))}}...</code> | Clean Wasm SHA-256: <code>${{esc(prov.clean_wasm_sha256.slice(0,16))}}...</code>
+(() => {
+"use strict";
+const debuggerWindow = `
+<style>
+.kdbg {
+  --bg:#0e1117; --bar:#151a23; --line:#1c2330; --edge:#303a49; --fg:#e6edf3;
+  --dim:#8b949e; --blue:#58a6ff; --amber:#e3a857; --green:#3fb950; --purple:#bc8cff; --red:#f85149;
+  display:block; container-type:inline-size; color-scheme:dark; isolation:isolate;
+  min-width:0; margin:28px auto; border:1px solid #374253; border-radius:5px;
+  background:var(--bg); color:var(--fg); overflow:hidden; text-align:left;
+  font:11.5px/1.35 'JetBrains Mono','Cascadia Mono','SF Mono','Consolas','Liberation Mono',monospace;
+  font-variant-numeric:tabular-nums; font-variant-ligatures:none; letter-spacing:0;
+}
+.kdbg * { box-sizing:border-box; scrollbar-width:thin; scrollbar-color:#344156 var(--bg) }
+.kdbg [hidden] { display:none!important }
+.kdbg ::selection { background:#25558a; color:white }
+.kdbg :is(button,select,input,textarea) {
+  color:inherit; font:inherit; letter-spacing:inherit; border:0; margin:0; padding:0;
+  background:transparent; border-radius:0; outline:none; text-transform:none;
+}
+.kdbg :is(button,select) {
+  cursor:pointer; white-space:nowrap; padding:4px 7px; background:#1a222e;
+  border:1px solid var(--edge); border-radius:3px; vertical-align:middle;
+}
+.kdbg button:not([data-jump]):hover:enabled, .kdbg select:hover { color:white; background:#26354b; border-color:#526278 }
+.kdbg :focus-visible { outline:1px solid var(--blue); outline-offset:-1px }
+.kdbg :disabled { opacity:.48; cursor:default }
+.kdbg input::placeholder,.kdbg textarea::placeholder { color:var(--dim) }
+.kdbg svg { display:inline-block; width:13px; height:13px; vertical-align:-2px; margin-right:5px; fill:none; stroke:currentColor; stroke-width:1.6 }
+.kdbg .dim { color:var(--dim) }
+.kdbg .runtime { color:var(--blue) }
+.kdbg .idx { color:var(--amber) }
+.kdbg .ast { color:var(--green) }
+.kdbg .prov { color:var(--purple) }
+.kdbg .error { color:var(--red) }
+.kdbg .row { display:flex; align-items:center; flex-wrap:wrap; gap:6px }
+.kdbg .push { margin-left:auto }
+.kdbg .root:empty { display:none }
+.kdbg .title,.kdbg .tools,.kdbg .foot { background:var(--bar); padding:7px 9px; border-bottom:1px solid var(--edge) }
+.kdbg .title { gap:5px 6px; background:#11161e; font-size:11px; letter-spacing:-.24px }
+.kdbg .title .time { margin-left:auto }
+.kdbg .title b { font-size:12px; color:white }
+.kdbg .title svg { color:var(--blue); width:17px; height:17px; vertical-align:-4px }
+.kdbg .badge { border:1px solid currentColor; border-radius:3px; padding:1px 5px; font-weight:600; white-space:nowrap }
+.kdbg .root { background:#242e3e; border-radius:10px; padding:2px 7px; color:#c9d9f1 }
+.kdbg .tools { gap:6px 9px }
+.kdbg .tier { display:flex }
+.kdbg .tier button { border-radius:0; color:#aeb9c9 }
+.kdbg .tier button[aria-pressed=true] { background:#183354; border-color:#345e88; color:#91caff }
+.kdbg .run { border-color:#296841; background:#163923; color:#71de8c; font-weight:600 }
+.kdbg .run svg { fill:currentColor; stroke:none }
+.kdbg .grid { display:grid; grid-template-columns:minmax(0,46fr) minmax(0,54fr); gap:1px; background:var(--edge) }
+.kdbg .pane { display:flex; flex-direction:column; min-width:0; height:303px; background:var(--bg); overflow:hidden }
+.kdbg .bottom { height:278px }
+.kdbg .tabs { flex:none; display:flex; align-items:center; min-height:30px; background:var(--bar); border-bottom:1px solid var(--edge); padding-right:7px; overflow-x:auto; white-space:nowrap }
+.kdbg .tabs button { padding:7px 10px; border:none; border-radius:0; background:none; color:#aeb9c9 }
+.kdbg .tabs [aria-pressed=true] { color:white; background:var(--bg); box-shadow:inset 0 2px var(--blue) }
+.kdbg .tabs .caption { padding:0 9px; color:var(--fg) }
+.kdbg .scroll { min-height:0; flex:1; overflow:auto; overscroll-behavior:contain; position:relative }
+.kdbg .editor { position:relative; display:flex; min-height:0; flex:1; font-size:12px }
+.kdbg .gutter { padding:8px 8px 8px 2px; min-width:4.5ch; background:#11161e; color:#728197; text-align:right; white-space:pre; user-select:none; overflow:hidden; border-right:1px solid var(--line) }
+.kdbg .edit { flex:1; position:relative; overflow:hidden }
+.kdbg .edit textarea,.kdbg .ink { position:absolute; inset:0; width:100%; height:100%; overflow:auto; padding:8px; white-space:pre; tab-size:2; resize:none; overflow-wrap:normal }
+.kdbg .ink { pointer-events:none; overflow:hidden; color:#d2deed }
+.kdbg .edit textarea { color:transparent; caret-color:white; background:transparent }
+.kdbg .edit textarea::selection { background:#438af755; color:transparent }
+@media (forced-colors:active) { .kdbg .ink { display:none } .kdbg .edit textarea { color:CanvasText } }
+.kdbg .listing { white-space:pre; padding:5px 0 }
+.kdbg .listing > div { padding:1px 8px; width:max-content; min-width:100% }
+.kdbg .listing > div:hover,.kdbg .symbol:hover { background:#161f2c }
+.kdbg .label { background:#141e2b; color:#91caff; font-weight:600 }
+.kdbg .listing .selected,.kdbg .selected { background:#183354; box-shadow:inset 2px 0 var(--blue) }
+.kdbg .map { padding:9px; border-bottom:1px solid var(--line); font-size:11px }
+.kdbg .section:hover,.kdbg .jumps button:hover { background:#202c3e }
+.kdbg .bar { height:8px; display:flex; gap:2px; margin-bottom:7px }
+.kdbg .bar button { background:currentColor; padding:0; border:0; border-radius:1px }
+.kdbg .bar button:hover:enabled { background:currentColor; filter:brightness(1.3) }
+.kdbg .legend { justify-content:space-between; gap:2px 5px; letter-spacing:-.25px }
+.kdbg .legend span::before { content:""; display:inline-block; width:6px; height:6px; margin-right:4px; background:currentColor }
+.kdbg .legend b { font-weight:400; color:#cdd7e4 }
+.kdbg .symbol { padding:7px 9px; border-bottom:1px solid var(--line) }
+.kdbg .symbol .name { background:none; padding:0; color:#a5d2ff; font-weight:600; border:none; white-space:normal; overflow-wrap:anywhere; text-align:left; font-size:12px }
+.kdbg .symbol .detail { cursor:pointer }
+.kdbg .mini button,.kdbg .symbol button:not(.name) { font-size:11px; padding:2px 5px }
+.kdbg .detail { font-size:11px; gap:10px; margin-top:3px }
+.kdbg .fold { border-radius:2px; background:#34291c; padding:0 3px }
+.kdbg .fold.ast { background:#132e22 }
+.kdbg .slice,.kdbg .diff { white-space:pre-wrap; overflow-wrap:anywhere; padding:6px 0 1px; font-size:11px }
+.kdbg .sections { min-width:420px; font-size:11px }
+.kdbg .section { width:100%; display:grid; grid-template-columns:3ch 1.2fr 9ch 9ch 6ch 11ch; text-align:left; padding:4px 7px; border:0; border-bottom:1px solid var(--line); background:none; border-radius:0 }
+.kdbg .log { padding:8px 10px; line-height:1.48; white-space:pre-wrap; overflow-wrap:anywhere }
+.kdbg .log .dump { font-size:11px; white-space:pre }
+.kdbg .chips,.kdbg .jumps { gap:4px; padding:5px 7px; border-top:1px solid var(--line) }
+.kdbg .chips button,.kdbg .jumps button { padding:2px 4px }
+.kdbg .prompt { padding:6px 9px; border-top:1px solid var(--edge); background:#111824; color:#90c8ff }
+.kdbg .prompt input { flex:1; min-width:0; color:white; padding:1px 4px }
+.kdbg .jumps { border-top:0; border-bottom:1px solid var(--line) }
+.kdbg .hex { font-size:11px; padding:5px 6px; white-space:pre; line-height:1.5; letter-spacing:-.25px }
+.kdbg .hex :is(.byte,.col-byte) { display:inline-block; width:2.78ch; text-align:center }
+.kdbg .hex :is(.byte,.col-byte):nth-child(9) { margin-right:.6ch }
+.kdbg .hex .active { background:#275437; color:#d7ffe1 }
+.kdbg .hex .cursor { box-shadow:inset 0 -2px var(--blue); background:#1c3652; color:white }
+.kdbg .hex .ruler { min-width:100%; position:sticky; top:-5px; background:var(--bg); width:max-content; color:var(--dim); border-bottom:1px solid var(--line); padding-bottom:2px; margin-bottom:2px }
+.kdbg .hex :is(.address,.column) { display:inline-block; width:9ch }
+.kdbg .hex .ascii { margin-left:1ch; color:#a9b7cb }
+.kdbg .patch { padding:8px; display:flex; flex-direction:column; gap:7px }
+.kdbg .patch textarea { flex:1; min-height:74px; width:100%; border:1px solid var(--edge); padding:6px; resize:none; color:#d8e6fa; background:#0b0e13 }
+.kdbg .patch select { max-width:100% }
+.kdbg .foot { border:0; border-top:1px solid var(--edge); font-size:11px; padding:5px 9px }
+@container (max-width:775px) {
+  .kdbg .grid { grid-template-columns:minmax(0,1fr) }
+  .kdbg .pane { height:275px }
+  .kdbg .title .push,.kdbg .tools .push,.kdbg .title .time { margin-left:0 }
+  .kdbg .title { justify-content:flex-start }
+}
+@container (max-width:520px) {
+  .kdbg .title,.kdbg .tools { gap:5px }
+  .kdbg .tabs button { padding:7px 6px }
+  .kdbg .tabs,.kdbg .tools { font-size:11px }
+  .kdbg .compact { display:none }
+  .kdbg .symbol { padding:6px }
+  .kdbg .prompt,.kdbg .editor,.kdbg .patch textarea { font-size:12px }
+  .kdbg .tools button { padding:5px }
+  .kdbg .legend { display:grid; grid-template-columns:1fr 1fr }
+  .kdbg .hex :is(.byte,.col-byte) { width:2.4ch }
+  .kdbg .hex :is(.address,.column) { width:8.6ch }
+  .kdbg .jumps button { padding:3px 2px }
+  .kdbg .jumps { padding:5px 4px; gap:3px }
+  .kdbg .foot .push { margin-left:0 }
+  .kdbg .bottom { height:292px }
+}
+@container (max-width:315px) {
+  .kdbg .tabs .ram { font-size:0 }
+  .kdbg .tabs .ram::after { content:"0 B RAM"; font-size:11px }
+  .kdbg .symbol .row { gap:3px; font-size:11px }
+  .kdbg .symbol .name { font-size:11px }
+  .kdbg .tools { display:grid; grid-template-columns:1fr 1fr; padding:6px; gap:4px }
+  .kdbg .tools .tier { grid-column:1/-1; grid-row:2 }
+  .kdbg .tools .tier button { flex:1 }
+  .kdbg .tools .push { grid-column:2; grid-row:1 }
+  .kdbg .tools select { min-width:0; padding:5px 2px; width:100% }
+  .kdbg .tools button { padding:5px 1px; min-width:0; overflow:hidden; text-overflow:ellipsis }
+  .kdbg .tools svg { display:none }
+  .kdbg .jumps button { padding:4px 2px }
+  .kdbg .jumps button:first-child { font-size:0 }
+  .kdbg .jumps button:first-child::after { content:"@hdr"; font-size:11px }
+}
+</style>
+<div class="title row">
+  <b><svg viewBox="0 0 18 18" aria-hidden="true"><rect x="1" y="2" width="16" height="14" rx="2"/><path d="m4 6 3 3-3 3m5 0h5"/></svg>KaryonDbg</b>
+  <span>— Self-Carrying Binary Inspector</span><span class="dim">[wasm32 • chromatin 2.1]</span>
+  <span class="push badge" data-el="status" role="status">READY</span>
+  <span class="root" data-el="root"></span><span class="dim time" data-el="time"></span>
+</div>
+<div class="tools row">
+  <select data-el="preset" aria-label="Preset"></select>
+  <div class="tier"><button data-tier="fast">T0:Contracts</button><button data-tier="release">T1:Elided</button></div>
+  <button class="run" data-cmd="g"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 1v14l12-7z"/></svg>F5 Build &amp; Run</button>
+  <button data-cmd="!verify" data-binary><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m8 1 6 2v5q0 4-6 7-6-3-6-7V3zM5 8l2 2 4-5"/></svg>Verify (!verify)</button>
+  <button class="push" data-el="download" data-binary><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1v9m-4-4 4 4 4-4M2 10v4h12v-4"/></svg>Download .wasm</button>
+</div>
+<div class="grid">
+  <div class="pane">
+    <div class="tabs">
+      <button data-tab="source">Source</button><button data-tab="disasm">Disasm (u)</button><button data-tab="pseudo">Pseudo (!view)</button>
+      <span class="dim push compact" data-el="position"></span>
+    </div>
+    <div class="editor" data-panel="source">
+      <div class="gutter" data-el="lines" aria-hidden="true"></div>
+      <div class="edit">
+        <div class="ink" data-el="ink" aria-hidden="true"></div>
+        <textarea data-el="source" aria-label="Karyon source editor" wrap="off" spellcheck="false" autocapitalize="off" autocomplete="off"></textarea>
       </div>
-      ${{cards}}
-    `;
-    idxEl.querySelectorAll("[data-unfold]").forEach(btn => {{
-      btn.addEventListener("click", async () => {{
-        const gen = compileSeq;
-        const fn = btn.dataset.unfold;
-        const pre = document.getElementById("unfold-" + fn);
-        if (pre.style.display === "none") {{
-          const u = await KP.unfoldSingleFn(res.packedWasm, fn);
-          if (gen !== compileSeq) return;
-          pre.textContent = `// Lazily decompressed ${{u.bytesRead}} of ${{u.totalAstBytes}} compressed bytes\\n${{u.src}}`;
-          pre.style.display = "block";
-          btn.textContent = "Fold";
-        }} else {{
-          pre.style.display = "none";
-          const entry = idx.functions.find(x => x.name === fn);
-          btn.textContent = `Unfold (${{entry ? entry.ast_len : "?"}} B)`;
-        }}
-      }});
-    }});
-    idxEl.querySelectorAll("[data-pickpatch]").forEach(btn => {{
-      btn.addEventListener("click", async () => {{
-        const gen = compileSeq;
-        const fn = btn.dataset.pickpatch;
-        patchSel.value = fn;
-        const u = await KP.unfoldSingleFn(res.packedWasm, fn);
-        if (gen !== compileSeq) return;
-        patchEd.value = u.src;
-        switchTab("patch");
-      }});
-    }});
-
-    patchSel.innerHTML = '<option value="">-- Choose a function to unfold --</option>' + idx.functions.map(f => `<option value="${{esc(f.name)}}">${{esc(f.name)}} (#${{esc(f.hash.slice(0,12))}})</option>`).join("");
-    patchEd.value = "";
-    patchEd.placeholder = "Choose a function above (or click 'Patch Fn' in the Chromatin Index) to lazily unfold it from karyon.ast.";
-    patchSel.onchange = async () => {{
-      const gen = compileSeq;
-      if (!lastResult || !patchSel.value) {{ patchEd.value = ""; return; }}
-      const u = await KP.unfoldSingleFn(lastResult.packedWasm, patchSel.value);
-      if (gen !== compileSeq) return;
-      patchEd.value = u.src;
-    }};
-  }}
-
-  function switchTab(name) {{
-    document.querySelectorAll(".pg-tab").forEach(t => t.classList.toggle("active", t.dataset.tab === name));
-    document.querySelectorAll(".pg-panel").forEach(p => p.classList.toggle("active", p.dataset.panel === name));
-  }}
-
-  document.getElementById("pg-tabs").addEventListener("click", (e) => {{
-    if (e.target.dataset && e.target.dataset.tab) switchTab(e.target.dataset.tab);
-  }});
-
-  function clearStaleState() {{
-    lastResult = null;
-    dlBtn.disabled = true;
-    patchGoBtn.disabled = true;
-    patchSel.innerHTML = "";
-    patchEd.value = "";
-    binEl.innerHTML = '<div style="font-size:13px;color:var(--muted);">No compiled binary (fix error first).</div>';
-    idxEl.innerHTML = '<div style="font-size:13px;color:var(--muted);">No compiled binary (fix error first).</div>';
-    viewEl.textContent = "";
-    watEl.textContent = "";
-  }}
-
-  function renderRunOutput(res) {{
-    if (res.trapError) {{
-      return `<div class="pg-err"><b>Tier-0 Contract Trap Triggered (exit 101):</b><pre class="pg-pre" style="margin-top:8px;">${{esc(JSON.stringify(res.trapError, null, 2))}}</pre></div>`;
-    }}
-    if (res.runtimeError) {{
-      return `<div class="pg-err"><b>WebAssembly Runtime Error:</b><pre class="pg-pre" style="margin-top:8px;">${{esc(res.runtimeError)}}</pre></div>`;
-    }}
-    const outTxt = res.stdout.length ? res.stdout.join("\\n") : "(no stdout)";
-    const exitNote = String(res.exitCode) !== String(res.posixExitCode) ? `${{esc(String(res.exitCode))}} (POSIX 8-bit: ${{res.posixExitCode}})` : esc(String(res.exitCode));
-    return `<div style="font-size:12.5px;color:var(--muted);margin-bottom:6px;">Executed self-carrying <code>.wasm</code> binary in browser WebAssembly VM (main return: ${{exitNote}}):</div><pre class="pg-pre">${{esc(outTxt)}}</pre>`;
-  }}
-
-  async function runSource(src) {{
-    const seq = ++compileSeq;
-    patchStat.innerHTML = "";
-    try {{
-      const res = await KP.buildAndRun(src, tierEl.value);
-      if (seq !== compileSeq) return;
-      lastResult = res;
-      dlBtn.disabled = false;
-      patchGoBtn.disabled = false;
-      const astSec = res.sections.find(s => s.name === "karyon.ast");
-      const codeSec = res.sections.find(s => s.name === "code");
-      metricsEl.innerHTML = `
-        <span>Check: <b>${{res.timings.checkMs}} ms</b></span>
-        <span>Build .wasm: <b>${{res.timings.buildMs}} ms</b></span>
-        <span>Wasm Run: <b>${{res.timings.runMs}} ms</b></span>
-        <span>Binary: <b>${{res.packedWasm.length}} B</b> (code ${{codeSec.totalBytes}} B, ast ${{astSec.data.length}} B)</span>
-        <span>Merkle: <b>#${{res.mod.merkleRoot.slice(0,12)}}</b></span>
-      `;
-      outEl.innerHTML = renderRunOutput(res);
-      selectedSecIdx = res.sections.findIndex(s => s.name === "karyon.ast");
-      if (selectedSecIdx < 0) selectedSecIdx = 0;
-      renderBin(res);
-      await renderIdx(res);
-      viewEl.textContent = res.pseudo;
-      watEl.textContent = res.wat;
-    }} catch (err) {{
-      if (seq !== compileSeq) return;
-      clearStaleState();
-      const isStatic = Boolean(err && err.diagnostics);
-      const diags = isStatic ? err.diagnostics : [{{ code: "E_RUNTIME", message: String(err) }}];
-      metricsEl.innerHTML = `<span style="color:#ef4444;"><b>${{isStatic ? "Compilation rejected statically" : "WebAssembly build/runtime error"}}</b> (${{diags.length}} diagnostic${{diags.length > 1 ? "s" : ""}})</span>`;
-      outEl.innerHTML = `<div class="pg-err"><b>${{isStatic ? "Static Checker Output (JSON):" : "Runtime / Emitter Error:"}}</b><pre class="pg-pre" style="margin-top:8px;">${{esc(JSON.stringify({{ ok: false, errors: diags }}, null, 2))}}</pre></div>`;
-      switchTab("out");
-    }}
-  }}
-
-  const keys = Object.keys(KP.EXAMPLES);
-  presetsEl.innerHTML = keys.map((k, i) => `<button class="pg-pill ${{i===0?"active":""}}" data-preset="${{k}}">${{esc(KP.EXAMPLES[k].label)}}</button>`).join("");
-  function loadPreset(k) {{
-    document.querySelectorAll(".pg-pill").forEach(p => p.classList.toggle("active", p.dataset.preset === k));
-    descEl.textContent = KP.EXAMPLES[k].desc;
-    edEl.value = KP.EXAMPLES[k].code;
-    runSource(edEl.value);
-  }}
-  presetsEl.addEventListener("click", (e) => {{
-    if (e.target.dataset && e.target.dataset.preset) loadPreset(e.target.dataset.preset);
-  }});
-
-  document.getElementById("pg-run").addEventListener("click", () => runSource(edEl.value));
-  tierEl.addEventListener("change", () => runSource(edEl.value));
-
-  dlBtn.addEventListener("click", () => {{
-    if (!lastResult) return;
-    const blob = new Blob([lastResult.packedWasm], {{ type: "application/wasm" }});
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${{lastResult.mod.name}}.karyon.wasm`;
-    a.click();
-    URL.revokeObjectURL(url);
-  }});
-
-  patchGoBtn.addEventListener("click", async () => {{
-    if (!lastResult || !patchSel.value) return;
-    const seq = ++compileSeq;
-    const prevHash = lastResult.mod.merkleRoot;
-    const targetWasm = lastResult.packedWasm;
-    const targetFn = patchSel.value;
-    const targetSrc = patchEd.value;
-    try {{
-      const patched = await KP.patchBinary(targetWasm, targetFn, targetSrc, tierEl.value);
-      if (seq !== compileSeq) return;
-      lastResult = patched;
-      edEl.value = patched.canonSrc;
-      const astSec = patched.sections.find(s => s.name === "karyon.ast");
-      const codeSec = patched.sections.find(s => s.name === "code");
-      metricsEl.innerHTML = `
-        <span>Rebuilt: <b>${{patched.timings.buildMs}} ms</b></span>
-        <span>Wasm Run: <b>${{patched.timings.runMs}} ms</b></span>
-        <span>Binary: <b>${{patched.packedWasm.length}} B</b> (code ${{codeSec.totalBytes}} B, ast ${{astSec.data.length}} B)</span>
-        <span>Merkle: <b>#${{patched.mod.merkleRoot.slice(0,12)}}</b></span>
-      `;
-      if (patched.trapError || patched.runtimeError) {{
-        patchStat.innerHTML = renderRunOutput(patched);
-      }} else {{
-        patchStat.innerHTML = `<div style="font-size:13px;padding:10px 12px;border-radius:8px;background:var(--accent-soft);border:1px solid var(--accent);">
-          <b>Binary-to-binary rebuild succeeded!</b> Merkle root updated: <code>#${{prevHash.slice(0,12)}}</code> &rarr; <code>#${{patched.mod.merkleRoot.slice(0,12)}}</code>.
-          New stdout: <code>${{esc(patched.stdout.join(" ") || "(no stdout)")}}</code>
-        </div>`;
-      }}
-      renderBin(patched);
-      await renderIdx(patched);
-      viewEl.textContent = patched.pseudo;
-      watEl.textContent = patched.wat;
-      outEl.innerHTML = renderRunOutput(patched);
-    }} catch (err) {{
-      if (seq !== compileSeq) return;
-      const diags = err && err.diagnostics ? err.diagnostics : [{{ code: "E_PATCH", message: String(err) }}];
-      patchStat.innerHTML = `<div class="pg-err"><b>Patch rejected:</b><pre class="pg-pre" style="margin-top:6px;">${{esc(JSON.stringify({{ ok: false, errors: diags }}, null, 2))}}</pre></div>`;
-    }}
-  }});
-
-  loadPreset("sieve");
-}})();
+    </div>
+    <div class="scroll listing" data-panel="disasm"></div>
+    <div class="scroll listing" data-panel="pseudo"></div>
+  </div>
+  <div class="pane">
+    <div class="tabs">
+      <button data-tab="symbols">!chromatin</button><button data-tab="sections">Sections (lm)</button>
+      <span class="push ast ram" title="Wasm custom sections occupy no linear memory">0 B runtime RAM</span>
+    </div>
+    <div class="map" data-el="map"></div>
+    <div class="scroll" data-panel="symbols"></div>
+    <div class="scroll" data-panel="sections"></div>
+  </div>
+  <div class="pane bottom">
+    <div class="tabs"><span class="caption"><span class="runtime">&gt;_</span> Command</span><button class="push" data-cmd="help">? Help</button><button data-cmd="cls">Clear</button></div>
+    <div class="scroll log" data-el="log" role="log" aria-label="Command output"></div>
+    <div class="chips mini row">
+      <button data-cmd="!chromatin">!chromatin</button><button data-cmd="lm">lm</button><button data-cmd="!verify">!verify</button><button data-cmd="u">u</button><button data-cmd="db 0">db 0</button><button data-el="quick">!unfold &lt;fn&gt;</button><button data-cmd="g">g</button>
+    </div>
+    <label class="prompt row">0:000&gt;<input data-el="command" aria-label="Debugger command" placeholder="Enter command or ? for help" spellcheck="false" autocomplete="off" autocapitalize="off"></label>
+  </div>
+  <div class="pane bottom">
+    <div class="tabs">
+      <button data-tab="hex">Hex Dump (db)</button><button data-tab="patch">Live Patcher (!patch)</button>
+      <span class="dim push compact" data-el="offset"></span>
+    </div>
+    <div data-panel="hex" style="display:flex;flex-direction:column;min-height:0;flex:1">
+      <div class="jumps row mini">
+        <button data-jump="hdr" class="runtime">@0x0000 hdr</button><button data-jump="code" class="runtime">@code</button><button class="idx" data-jump="karyon.idx">@idx</button><button class="ast" data-jump="karyon.ast">@ast</button><button class="prov" data-jump="karyon.prov">@prov</button>
+        <button class="push" data-el="prev" aria-label="Previous hex page">◀</button><button data-el="next" aria-label="Next hex page">▶</button>
+      </div>
+      <div data-el="hex" class="scroll hex" tabindex="0" aria-label="Wasm hex and ASCII"></div>
+    </div>
+    <div data-panel="patch" class="scroll patch">
+      <div class="row"><select data-el="target" aria-label="Patch function"></select><button data-el="load" data-binary>Unfold Slice into Editor</button></div>
+      <textarea data-el="replacement" aria-label="Patch source" spellcheck="false" placeholder="Select a function and explicitly unfold its slice." disabled></textarea>
+      <div><button class="run" data-el="apply" disabled>Apply Offline Patch &amp; Rebuild</button></div>
+      <div class="diff" data-el="diff" role="status"></div>
+    </div>
+  </div>
+</div>
+<div class="foot row dim">
+  <span data-el="file" class="runtime"></span>
+  <span class="push">Browser Wasm · synchronous · 32 MiB arena · free is a no-op</span>
+</div>`;
+function mountDebugger(root, api, compileSeqRef) {
+    root.innerHTML = debuggerWindow;
+    const el = (key) => root.querySelector(`[data-el="${key}"]`);
+    const panel = (key) => root.querySelector(`[data-panel="${key}"]`);
+    const preset = el('preset');
+    const source = el('source');
+    const prompt = el('command');
+    const target = el('target');
+    const replacement = el('replacement');
+    const apply = el('apply');
+    const log = el('log');
+    const dump = el('hex');
+    const history = [];
+    const opened = new Map();
+    let historyIndex = 0;
+    let draft = '';
+    let tier = 'fast';
+    let result = null;
+    let selected = '';
+    let range = null;
+    let page = 0;
+    const pageSize = 256;
+    const hex = (n, digits = 8) => n.toString(16).padStart(digits, '0');
+    const byte = (n) => hex(n, 2);
+    const ascii = (n) => n >= 32 && n < 127 ? String.fromCharCode(n) : '.';
+    const color = (s) => !s || s.runtimeLoaded ? 'runtime' : s.name.slice(7);
+    const section = (name) => result.sections.find(s => s.name === name);
+    // Escape user input before adding markup for lexical tokens. Identifiers in
+    // the binary are restricted to ASCII letters, digits and underscores.
+    const escape = (s) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+    function highlight(text) {
+        return text.replace(/[&<>]|\/\/.*|;[^\n]*|\b(?:mod|fn|pre|post|let|mut|set|if|else|while|for|in|step|do|ret|return|requires|ensures|i64|f64|bool|u8|buf_u8|buf_f64|void|true|false|io|alloc|write|print_i64|print_f64|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\b/g, token => {
+            if (/^[&<>]/.test(token))
+                return escape(token);
+            const cls = /^[;/]/.test(token) ? 'dim' : /^\d/.test(token) ? 'idx'
+                : /^(i64|f64|bool|u8|buf_|void|true|false)/.test(token) ? 'ast'
+                    : /^(io|alloc|write|print_)/.test(token) ? 'runtime' : 'prov';
+            return `<span class="${cls}">${escape(token)}</span>`;
+        });
+    }
+    function write(message, cls = '') {
+        const line = document.createElement('div');
+        line.className = cls;
+        line.textContent = message;
+        log.append(line);
+        while (log.childElementCount > 500)
+            log.firstElementChild.remove();
+        log.scrollTop = log.scrollHeight;
+    }
+    function status(message, cls) {
+        el('status').className = 'push badge ' + cls;
+        el('status').textContent = message;
+    }
+    function show(key) {
+        const pane = panel(key).parentElement;
+        pane.querySelectorAll('[data-panel]').forEach(p => { p.hidden = p.dataset.panel !== key; });
+        pane.querySelectorAll('button[data-tab]').forEach(b => b.setAttribute('aria-pressed', String(b.getAttribute('data-tab') === key)));
+        el('position').hidden = panel('source').hidden;
+        el('offset').hidden = panel('hex').hidden;
+        if (key === 'source')
+            syncEditor();
+    }
+    function syncEditor() {
+        el('lines').scrollTop = el('ink').scrollTop = source.scrollTop;
+        el('ink').scrollLeft = source.scrollLeft;
+        const before = source.value.slice(0, source.selectionStart);
+        el('position').textContent = `Ln ${before.split('\n').length}, Col ${before.length - before.lastIndexOf('\n')}`;
+    }
+    function paintEditor() {
+        el('lines').textContent = source.value.split('\n').map((_, i) => i + 1).join('\n');
+        el('ink').innerHTML = highlight(source.value) + '\n';
+        syncEditor();
+    }
+    function setSource(code) {
+        source.value = code;
+        source.setSelectionRange(0, 0);
+        source.scrollTop = source.scrollLeft = 0;
+        show('source');
+        paintEditor();
+    }
+    function listing(key, fn = '') {
+        show(key);
+        const view = panel(key);
+        if (!result)
+            return;
+        if (!view.childElementCount) {
+            if (key === 'pseudo') {
+                view.innerHTML = result.pseudo.split('\n').map(line => {
+                    const name = /^fn (\w+)\(/.exec(line)?.[1];
+                    return `<div${name ? ` data-fn="${name}" class="label"` : ''}>${highlight(line) || ' '}</div>`;
+                }).join('');
+            }
+            else {
+                const moduleName = result.idxObj.module;
+                view.innerHTML = api.disassemble(result).map(({ name, rows }) => `<div data-fn="${name}" class="label">${escape(moduleName)}!${name}:</div>` +
+                    rows.map(({ offset, bytes, text }) => {
+                        const [op, ...args] = text.split(' ');
+                        const cls = op === 'unreachable' ? 'error' : /^(call|br|br_if|return|loop|block|if|end|else)$/.test(op) ? 'prov' : 'runtime';
+                        return `<div><span class="dim">${hex(offset)}</span>  ${Array.from(bytes, byte).join(' ').padEnd(12)} <span class="${cls}">${op}</span> <span class="idx">${escape(args.join(' '))}</span></div>`;
+                    }).join('')).join('');
+            }
+        }
+        for (const label of view.querySelectorAll('[data-fn]')) {
+            label.classList.toggle('selected', label.dataset.fn === fn);
+            if (label.dataset.fn === fn)
+                view.scrollTo(0, label.offsetTop);
+        }
+    }
+    function renderMap(r) {
+        const runtimeSize = 8 + r.sections.reduce((n, s) => n + (s.runtimeLoaded ? s.totalBytes : 0), 0);
+        const groups = [{ name: 'hdr', label: 'Runtime', size: runtimeSize },
+            ...r.sections.filter(s => !s.runtimeLoaded).map(s => ({ name: s.name, label: s.name, size: s.totalBytes }))];
+        el('map').innerHTML = '<div class="bar">' + groups.map(({ name, label, size }) => `<button class="${color(section(name))}" style="flex:${size}" data-jump="${name}" title="${label} • ${size} B" aria-label="Jump to ${label}"></button>`).join('') + '</div><div class="row legend">' + groups.map(({ name, label, size }) => `<span class="${color(section(name))}">${label} <b>${size} B</b></span>`).join('') + '</div>';
+        panel('sections').innerHTML = `<div class="sections"><div class="section dim"><span>ID</span><span>Name</span><span>Start</span><span title="Exclusive end offset">End</span><span>Bytes</span><span>Loader</span></div>` +
+            r.sections.map(s => `<button class="section" data-jump="${s.name}"><span>${s.id}</span><span class="${color(s)}">${s.name}</span><span class="dim">${hex(s.offset)}</span><span class="dim">${hex(s.offset + s.totalBytes)}</span><span>${s.totalBytes}</span><span>${s.runtimeLoaded ? 'MAPPED' : 'NON-LOADED'}</span></button>`).join('') + '</div>';
+    }
+    function renderSymbols() {
+        if (!result)
+            return;
+        panel('symbols').innerHTML = result.idxObj.functions.map(f => {
+            const src = opened.get(f.name);
+            return `<div class="symbol${f.name === selected ? ' selected' : ''}">
+        <div class="row"><button class="name" data-cmd="u ${f.name}" title="Disassemble ${f.name}">${f.name}</button><span class="dim">(${f.effects.join(' ')})</span>
+        <span class="row push"><button data-cmd="!unfold ${f.name}">Unfold</button><button data-cmd="!patch ${f.name}">Patch</button></span></div>
+        <div class="row detail" data-symbol="${f.name}"><span class="fold ${src ? 'ast' : 'idx'}">[${src ? 'UNFOLDED' : 'FOLDED'}]</span>
+        <span title="${f.hash}">#${f.hash.slice(0, 8)}</span><span class="dim">+${f.ast_offset}[${f.ast_len} B]</span></div>
+        ${src ? `<div class="slice">${highlight(src)}</div>` : ''}
+      </div>`;
+        }).join('');
+    }
+    function jump(offset, reveal = true) {
+        if (!result)
+            return;
+        if (reveal)
+            show('hex');
+        const { packedWasm, sections } = result;
+        page = offset;
+        const end = Math.min(offset + pageSize, packedWasm.length);
+        el('offset').textContent = '0x' + hex(offset, 4);
+        el('prev').disabled = offset === 0;
+        el('next').disabled = end === packedWasm.length;
+        const columns = Array.from({ length: 16 }, (_, i) => `<span class="col-byte">${byte(i)}</span>`).join('');
+        const lines = [`<div class="ruler" aria-hidden="true"><span class="column">Offset</span>${columns}<span class="ascii">ASCII</span></div>`];
+        for (let pos = page; pos < end; pos += 16) {
+            let bytes = '', chars = '';
+            for (let i = pos; i < pos + 16; i++) {
+                if (i >= end) {
+                    bytes += '<span class="byte">  </span>';
+                    continue;
+                }
+                const s = sections.find(s => i >= s.offset && i < s.offset + s.totalBytes);
+                const state = range && i >= range.start && i < range.end ? 'active' : i === offset ? 'cursor' : '';
+                bytes += `<span class="byte ${color(s)} ${state}" title="${s?.name ?? 'header'} @ 0x${hex(i)}">${byte(packedWasm[i])}</span>`;
+                chars += `<span class="${state}">${escape(ascii(packedWasm[i]))}</span>`;
+            }
+            lines.push(`<div><span class="dim address">${hex(pos)}</span>${bytes}<span class="ascii">${chars}</span></div>`);
+        }
+        dump.innerHTML = lines.join('');
+        dump.scrollTo(0, 0);
+    }
+    function resetPatch(name) {
+        target.value = name;
+        replacement.value = opened.get(name) ?? '';
+        replacement.disabled = !replacement.value;
+        apply.disabled = replacement.disabled;
+        el('diff').textContent = '';
+    }
+    function clearBinary() {
+        result = null;
+        opened.clear();
+        selected = '';
+        range = null;
+        for (const key of ['disasm', 'pseudo', 'symbols', 'sections'])
+            panel(key).textContent = 'Build a module first.';
+        for (const key of ['time', 'root', 'file', 'hex', 'offset', 'map', 'target'])
+            el(key).replaceChildren();
+        el('root').title = '';
+        resetPatch('');
+        root.querySelectorAll('[data-binary],[data-jump],[data-tab]:not([data-tab="source"]),[data-el="prev"],[data-el="next"],[data-el="quick"]').forEach(b => { b.disabled = true; });
+        show('source');
+        show('symbols');
+        show('hex');
+    }
+    function display(r) {
+        result = r;
+        opened.clear();
+        selected = '';
+        range = null;
+        root.querySelectorAll('button').forEach(b => { b.disabled = false; });
+        const { checkMs, buildMs, runMs } = r.timings;
+        el('root').textContent = '#' + r.idxObj.merkle_root.slice(0, 8);
+        el('root').title = r.idxObj.merkle_root;
+        el('time').textContent = `chk ${checkMs} · bld ${buildMs} · run ${runMs} ms`;
+        el('file').textContent = `${r.idxObj.module}.wasm · ${r.packedWasm.length} B · ${r.idxObj.format}`;
+        target.replaceChildren(...r.idxObj.functions.map(f => new Option(f.name, f.name)));
+        resetPatch(target.value);
+        for (const key of ['disasm', 'pseudo']) {
+            panel(key).replaceChildren();
+            if (!panel(key).hidden)
+                listing(key);
+        }
+        renderMap(r);
+        renderSymbols();
+        jump(0, false);
+        write(`Loaded ${r.idxObj.module}.wasm  ${r.packedWasm.length} B  #${r.idxObj.merkle_root.slice(0, 8)}`, 'runtime');
+        write(`${r.idxObj.functions.length} folded symbols · ${r.provObj.ast_compression} · 0 B runtime RAM for custom sections`, 'dim');
+        if (r.stdout.length)
+            write('stdout  ' + r.stdout.join('\nstdout  '));
+        if (r.trapError)
+            write(`${r.trapError.fn}! ${r.trapError.contract_violation}`, 'error');
+        if (r.runtimeError)
+            write(r.runtimeError, 'error');
+        const failed = r.trapError || r.runtimeError;
+        const low = BigInt.asUintN(8, BigInt(r.exitCode)).toString();
+        write('EXIT ' + r.exitCode + (low === r.exitCode ? '' : `  (POSIX 8-bit: ${low})`), failed ? 'error' : 'ast');
+        status(r.trapError ? 'BREAK: TRAP 101' : r.runtimeError ? 'BREAK: RUNTIME' : 'READY', failed ? 'error' : 'ast');
+    }
+    function report(error) {
+        const details = error?.diagnostics;
+        const errors = details?.length ? details : [{ code: 'E_DEBUG', message: String(error) }];
+        for (const d of errors) {
+            write([d.code, d.fn, d.message, d.node, d.expected && `expected ${d.expected}, got ${d.actual}`].filter(Boolean).join('  '), 'error');
+        }
+        return errors[0];
+    }
+    let building = false;
+    function lockPatch(lock) {
+        building = lock;
+        target.disabled = lock || !result;
+        replacement.disabled = lock || !opened.has(target.value);
+        apply.disabled = replacement.disabled || !replacement.value.trim();
+        el('load').disabled = lock || !result;
+    }
+    async function build(patch = false) {
+        const seq = ++compileSeqRef.current;
+        const prior = patch ? result : null;
+        const name = target.value;
+        const edit = replacement.value;
+        status('RUNNING', 'idx');
+        lockPatch(true);
+        el('diff').textContent = '';
+        write(`${prior ? 'Rebuilding ' + name : 'Compiling'} · ${tier === 'fast' ? 'T0 contracts' : 'T1 elided'}`, 'dim');
+        try {
+            const next = prior
+                ? await api.patchBinary(prior.packedWasm, name, edit, tier)
+                : await api.buildAndRun(source.value, tier);
+            if (seq !== compileSeqRef.current)
+                return;
+            if (prior) {
+                // Add whitespace only. Embedded source is canonical and has no newlines.
+                setSource(next.canonSrc.replace(/ \(fn /g, '\n  (fn ').replace(/ \((pre|post|let|mut|while|for|print_i64|print_f64) /g, '\n    ($1 '));
+            }
+            display(next);
+            if (prior) {
+                const summary = (r) => `#${r.idxObj.merkle_root.slice(0, 12)}  stdout ${r.stdout.join(' / ') || '(empty)'}  EXIT ${r.exitCode}`;
+                const diff = `− ${summary(prior)}\n+ ${summary(next)}`;
+                resetPatch(next.idxObj.order[prior.idxObj.order.indexOf(name)] ?? target.value);
+                el('diff').textContent = diff;
+                write(diff, 'ast');
+            }
+        }
+        catch (error) {
+            if (seq !== compileSeqRef.current)
+                return;
+            const diagnostic = report(error);
+            status(diagnostic.code, 'error');
+            if (prior)
+                el('diff').textContent = `${diagnostic.code} • ${diagnostic.message}`;
+            else
+                clearBinary();
+        }
+        finally {
+            if (seq === compileSeqRef.current)
+                lockPatch(false);
+        }
+    }
+    function choosePatch(name) {
+        // Selection is index-only. Reuse explicitly opened text, never fetch here.
+        compileSeqRef.current++;
+        if (target.value !== name)
+            resetPatch(name);
+        show('patch');
+    }
+    async function unfold(name, loadEditor = false) {
+        if (!result || building)
+            return;
+        const seq = ++compileSeqRef.current;
+        try {
+            const { entry, src, bytesRead, totalAstBytes } = await api.unfoldSingleFn(result.packedWasm, name);
+            if (seq !== compileSeqRef.current)
+                return;
+            const ast = section('karyon.ast');
+            const start = ast.offset + ast.totalBytes - ast.data.length + entry.ast_offset;
+            range = { start, end: start + bytesRead };
+            selected = entry.name;
+            opened.set(selected, src);
+            renderSymbols();
+            if (loadEditor || target.value !== selected || replacement.disabled)
+                resetPatch(selected);
+            if (!loadEditor)
+                show('symbols');
+            jump(start, !loadEditor);
+            write(`os.pread(fd, ${bytesRead}, 0x${hex(start)})  ${selected}\nkaryon.ast +${entry.ast_offset}[${bytesRead} B] / ${totalAstBytes} B`, 'ast');
+            if (!loadEditor)
+                write(src);
+        }
+        catch (error) {
+            if (seq === compileSeqRef.current)
+                report(error);
+        }
+    }
+    function dumpBytes(r, address = '0', length = '64') {
+        const offset = Number.parseInt(address, 16);
+        const count = Number(length);
+        if (!/^(?:0x)?[0-9a-f]+$/i.test(address) || offset >= r.packedWasm.length ||
+            !Number.isSafeInteger(count) || count <= 0) {
+            write('db [hex offset] [positive byte count] • offset must be inside the file', 'error');
+            return;
+        }
+        jump(offset);
+        const end = Math.min(r.packedWasm.length, offset + count);
+        const lines = [];
+        for (let pos = offset; pos < end; pos += 16) {
+            const row = r.packedWasm.subarray(pos, Math.min(end, pos + 16));
+            lines.push(`${hex(pos)}  ${Array.from(row, byte).join(' ').padEnd(47)}  |${Array.from(row, ascii).join('')}|`);
+        }
+        write(lines.join('\n'), 'dump');
+    }
+    async function verify(r) {
+        const seq = compileSeqRef.current;
+        try {
+            const checks = await api.verifyBinary(r.packedWasm);
+            if (seq !== compileSeqRef.current)
+                return;
+            const labels = { custom: 'Unique NON-LOADED custom sections', merkle: 'Index Merkle root vs provenance', sha256: 'Clean Wasm SHA-256', partition: 'Contiguous AST slice partition' };
+            for (const key of Object.keys(labels)) {
+                write(`${checks[key] ? 'PASS' : 'FAIL'}  ${labels[key]}`, checks[key] ? 'ast' : 'error');
+            }
+        }
+        catch (error) {
+            if (seq === compileSeqRef.current)
+                report(error);
+        }
+    }
+    function command(input) {
+        const line = input.trim();
+        if (!line)
+            return;
+        history.push(line);
+        historyIndex = history.length;
+        draft = '';
+        write('0:000> ' + line, 'runtime');
+        const [op, arg, length] = line.split(/\s+/);
+        if (op === 'cls')
+            return log.replaceChildren();
+        if (op === 'g')
+            return void build();
+        if (op === '?' || op === 'help')
+            return write('g / F5             Build & run\nlm                 Section map\n!chromatin / x     Interface index\n!unfold fn|#hash   Read one AST slice\n!view [fn]         Pseudocode\n!verify            Check binary and index\nu [fn]             Disassemble Wasm\ndb [hex] [len]     Dump bytes (decimal length)\n!patch fn          Open patcher\ncls                Clear log\n? / help           Commands');
+        if (building)
+            return write('Build in progress.', 'idx');
+        if (!result)
+            return write('Build a module first (g).', 'idx');
+        const r = result;
+        const functions = r.idxObj.functions;
+        switch (op) {
+            case 'lm':
+                show('sections');
+                for (const s of r.sections)
+                    write(`${hex(s.offset)}–${hex(s.offset + s.totalBytes)} ${s.name.padEnd(12)} ${s.runtimeLoaded ? 'MAPPED' : 'NON-LOADED'} ${s.totalBytes} B`, color(s));
+                break;
+            case 'x':
+            case '!chromatin':
+                show('symbols');
+                for (const f of functions)
+                    write(`#${f.hash.slice(0, 8)} ${f.name}(${f.params.map(([p, t]) => p + ': ' + t).join(', ')}) → ${f.ret} (${f.effects.join(' ')}) +${f.ast_offset}[${f.ast_len} B]`, 'idx');
+                break;
+            case 'db':
+                dumpBytes(r, arg, length);
+                break;
+            case '!verify':
+                void verify(r);
+                break;
+            case '!unfold':
+                if (arg)
+                    void unfold(arg);
+                else
+                    write('Usage: !unfold <fn or #hash>', 'idx');
+                break;
+            case 'u':
+            case '!view':
+            case '!patch': {
+                if ((arg || op === '!patch') && !functions.some(f => f.name === arg)) {
+                    write(arg ? 'Unknown function: ' + arg : 'Usage: !patch <fn>', 'error');
+                    break;
+                }
+                selected = arg ?? '';
+                renderSymbols();
+                if (op === '!patch')
+                    choosePatch(arg);
+                else
+                    listing(op === 'u' ? 'disasm' : 'pseudo', arg);
+                break;
+            }
+            default: write('Unknown command. Type ? for help.', 'error');
+        }
+    }
+    function loadPreset() {
+        const example = api.EXAMPLES[preset.value];
+        preset.title = example.desc;
+        setSource(example.code);
+        show('symbols');
+        show('hex');
+        write(example.desc, 'dim');
+        void build();
+    }
+    function setTier(value) {
+        tier = value;
+        root.querySelectorAll('[data-tier]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.tier === tier)));
+    }
+    // Bind to the window's own nodes so multiple article embeds stay independent.
+    const frame = root.querySelector('.grid');
+    function onClick(event) {
+        const element = event.target;
+        const symbol = element.closest('[data-symbol]')?.dataset.symbol;
+        if (symbol)
+            command('u ' + symbol);
+        const button = element.closest('button');
+        if (!button)
+            return;
+        const { cmd, tab, jump: name, tier: value } = button.dataset;
+        if (cmd)
+            command(cmd);
+        if (tab === 'disasm' || tab === 'pseudo')
+            listing(tab, selected);
+        else if (tab)
+            show(tab);
+        if (name && result)
+            jump(section(name)?.offset ?? 0);
+        if (value) {
+            setTier(value);
+            void build();
+        }
+    }
+    frame.onclick = onClick;
+    root.querySelector('.tools').onclick = onClick;
+    source.onscroll = source.onkeyup = source.onclick = source.onselect = syncEditor;
+    source.oninput = () => {
+        compileSeqRef.current++;
+        if (result || building)
+            clearBinary();
+        lockPatch(false);
+        status('EDITED', 'idx');
+        paintEditor();
+    };
+    preset.onchange = loadPreset;
+    target.onchange = () => {
+        compileSeqRef.current++;
+        resetPatch(target.value);
+    };
+    replacement.oninput = () => {
+        compileSeqRef.current++;
+        apply.disabled = !replacement.value.trim();
+    };
+    el('load').onclick = () => void unfold(target.value, true);
+    apply.onclick = () => void build(true);
+    el('quick').onclick = () => command('!unfold ' + (selected || target.value));
+    el('prev').onclick = () => jump(Math.max(0, page - pageSize));
+    el('next').onclick = () => jump(page + pageSize);
+    el('download').onclick = () => {
+        if (!result)
+            return;
+        const a = document.createElement('a');
+        a.href = URL.createObjectURL(new Blob([new Uint8Array(result.packedWasm)], { type: 'application/wasm' }));
+        a.download = result.idxObj.module + '.karyon.wasm';
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+    };
+    prompt.onkeydown = event => {
+        if (event.key === 'Enter' && !event.metaKey && !event.ctrlKey) {
+            command(prompt.value);
+            prompt.value = '';
+        }
+        else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+            event.preventDefault();
+            if (historyIndex === history.length)
+                draft = prompt.value;
+            historyIndex = Math.min(history.length, Math.max(0, historyIndex + (event.key === 'ArrowUp' ? -1 : 1)));
+            prompt.value = history[historyIndex] ?? draft;
+            prompt.setSelectionRange(prompt.value.length, prompt.value.length);
+        }
+    };
+    function shortcut(event) {
+        if (event.key === 'F5' || (event.key === 'Enter' && (event.ctrlKey || event.metaKey))) {
+            event.preventDefault();
+            command('g');
+        }
+    }
+    frame.onkeydown = shortcut;
+    root.querySelector('.tools').onkeydown = shortcut;
+    for (const key of Object.keys(api.EXAMPLES))
+        preset.add(new Option(key, key));
+    preset.value = 'sieve';
+    setTier('fast');
+    clearBinary();
+    loadPreset();
+}
+mountDebugger(document.getElementById('karyon-playground'), window.KaryonPlayground, { current: 0 });
+})();
 </script>"""
 
     page = f"""<!doctype html>
@@ -679,95 +1086,10 @@ def main() -> None:
     font-size: 14px;
     color: var(--muted);
   }}
-  /* Interactive Karyon -> Wasm Playground */
-  .playground {{
-    margin: 32px -24px;
-    padding: 22px;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 14px;
-    box-shadow: 0 8px 30px rgba(0,0,0,0.05);
+  .page .kdbg {{
+    width: min(1040px, 100vw - 48px);
+    margin-inline: calc(50% - min(520px, 50vw - 24px));
   }}
-  @media (max-width: 820px) {{ .playground {{ margin: 28px 0; padding: 16px; }} }}
-  .pg-head {{ display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }}
-  .pg-title {{ font-size: 1.08rem; font-weight: 750; letter-spacing: -0.01em; }}
-  .pg-sub {{ font-size: 13px; color: var(--muted); }}
-  .pg-presets {{ display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }}
-  .pg-pill {{
-    font-size: 12.5px; padding: 5px 10px; border-radius: 999px; cursor: pointer;
-    border: 1px solid var(--border); background: var(--bg); color: var(--ink);
-    font-family: inherit; transition: all 0.12s;
-  }}
-  .pg-pill:hover {{ border-color: var(--accent); color: var(--accent); }}
-  .pg-pill.active {{ background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }}
-  .pg-desc {{ font-size: 13px; color: var(--muted); margin: 0 0 10px; }}
-  .pg-editor {{
-    width: 100%; min-height: 250px; padding: 14px 16px; border-radius: 10px;
-    border: 1px solid var(--border); background: var(--code-bg); color: var(--code-ink);
-    font-family: "JetBrains Mono", "Fira Code", ui-monospace, monospace; font-variant-ligatures: none;
-    font-size: 13.5px; line-height: 1.5; resize: vertical; tab-size: 2;
-  }}
-  .pg-bar {{ display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 12px 0; }}
-  .pg-btn {{
-    padding: 8px 16px; border-radius: 8px; border: 1px solid var(--accent);
-    background: var(--accent); color: #fff; font-weight: 650; font-size: 13.5px;
-    cursor: pointer; font-family: inherit;
-  }}
-  .pg-btn:disabled {{ opacity: 0.45; cursor: not-allowed; }}
-  .pg-btn:hover:not(:disabled) {{ filter: brightness(1.08); }}
-  .pg-btn.sec {{ background: var(--bg); color: var(--ink); border-color: var(--border); font-weight: 500; }}
-  .pg-btn.sec:hover:not(:disabled) {{ border-color: var(--accent); color: var(--accent); }}
-  .pg-select {{
-    padding: 7px 10px; border-radius: 8px; border: 1px solid var(--border);
-    background: var(--bg); color: var(--ink); font-size: 13px; font-family: inherit;
-  }}
-  .pg-metrics {{
-    display: flex; flex-wrap: wrap; gap: 14px; font-size: 12.5px; color: var(--muted);
-    padding: 9px 12px; border-radius: 8px; background: var(--bg); border: 1px solid var(--border);
-    margin-bottom: 12px; font-family: ui-monospace, monospace;
-  }}
-  .pg-metrics b {{ color: var(--ink); }}
-  .pg-tabs {{ display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin-bottom: 12px; flex-wrap: wrap; }}
-  .pg-tab {{
-    background: transparent; border: none; border-bottom: 2px solid transparent;
-    padding: 8px 12px; font-size: 13px; font-weight: 600; color: var(--muted);
-    cursor: pointer; font-family: inherit;
-  }}
-  .pg-tab.active {{ color: var(--accent); border-bottom-color: var(--accent); }}
-  .pg-panel {{ display: none; }}
-  .pg-panel.active {{ display: block; }}
-  .pg-pre {{
-    margin: 0; padding: 14px 16px; border-radius: 8px; overflow-x: auto;
-    background: var(--code-bg); color: var(--code-ink); font-size: 13px; line-height: 1.48;
-    font-family: "JetBrains Mono", "Fira Code", ui-monospace, monospace; font-variant-ligatures: none;
-  }}
-  .pg-err {{
-    padding: 12px 14px; border-radius: 8px; border: 1px solid #ef4444;
-    background: color-mix(in srgb, #ef4444 9%, var(--surface)); font-size: 13.5px;
-  }}
-  .pg-sec-bar {{ display: flex; height: 26px; border-radius: 7px; overflow: hidden; margin-bottom: 12px; gap: 2px; }}
-  .pg-sec-seg {{
-    display: flex; align-items: center; justify-content: center; color: #fff;
-    font-size: 11px; font-weight: 650; font-family: ui-monospace, monospace;
-    cursor: pointer; overflow: hidden; white-space: nowrap; padding: 0 4px;
-  }}
-  .pg-sec-table {{ width: 100%; border-collapse: collapse; font-size: 13px; margin-bottom: 12px; }}
-  .pg-sec-table th, .pg-sec-table td {{ padding: 7px 10px; border-bottom: 1px solid var(--border); text-align: left; }}
-  .pg-sec-table tr {{ cursor: pointer; }}
-  .pg-sec-table tr.sel {{ background: var(--accent-soft); }}
-  .pg-badge {{ font-size: 11px; padding: 2px 7px; border-radius: 999px; font-weight: 600; }}
-  .pg-badge.load {{ background: #dbeafe; color: #1e40af; }}
-  .pg-badge.nonload {{ background: #ffedd5; color: #9a3412; }}
-  .pg-fn-card {{
-    padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px;
-    margin-bottom: 8px; background: var(--bg); font-size: 13.5px;
-  }}
-  .pg-fn-top {{ display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }}
-  .pg-mini-btn {{
-    font-size: 12px; padding: 4px 9px; border-radius: 6px; border: 1px solid var(--border);
-    background: var(--surface); color: var(--ink); cursor: pointer; font-family: inherit;
-  }}
-  .pg-mini-btn:hover {{ border-color: var(--accent); color: var(--accent); }}
 </style>
 </head>
 <body>

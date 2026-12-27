@@ -15,3 +15,8 @@ paper/*.blg
 paper/*.log
 paper/*.out
 video/previews/
+video/.work/
+video/voice/
+agent_demo/spec_only_stream.jsonl
+agent_demo/spec_only.err
+agent_demo/spec_only_artifacts/
