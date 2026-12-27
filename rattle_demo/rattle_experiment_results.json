@@ -1,0 +1,31 @@
+{
+  "v1_stdout": "110",
+  "v2_stdout": "385",
+  "v1_ast_merkle": "34a53fd90ecd7f40e30930eeb26dedc5b4897e51a1b78b946f46783697e04f2d",
+  "v2_ast_merkle": "9892c22cda11a090380f9b5d7dff69f423436530544df8498f5a39efc9062abc",
+  "v1_proof_merkle": "a02916624003ee6fee1f149a23c8994c9b763cc820ef38082ebb83f766902a2a",
+  "v2_proof_merkle": "99bcfcf7f8cb87e1e3b20f45c8ae943f048ed47f8b4e6e22d8d319b8ecb44be6",
+  "agent_view": "(idx-rattle metrics #ast:34a53fd90ecd #proof:a02916624003\n  (sig clamp (x: u64, lo: u64, hi: u64) -> u64 #[total] (requires {lo \u2264 hi}) (ensures {lo \u2264 result \u00d7 result \u2264 hi}) (panics_only_if {\u22a5}) #6cce54a7)\n  (sig score_item (x: u64) -> u64 #[total] (ensures {result \u2261 specs.score_item x}) (panics_only_if {\u22a5}) #1af23fdb)\n  (sig sum_window (n: u64) -> u64 #[total] (ensures {result \u2261 specs.sum_window n}) (panics_only_if {\u22a5}) #8c085194)\n  (sig main () -> () #5b0f94c0)\n  (proof Lib.antt 310B #3869e1e3))",
+  "inspect_pread_ms": 0.144,
+  "unfold_fn_bytes": 123,
+  "total_ast_bytes": 636,
+  "unfold_proof_bytes": 310,
+  "total_proof_bytes": 310,
+  "sizes": {
+    "clean_elf_bytes": 4353656,
+    "final_elf_bytes": 4356384,
+    "disk_delta_bytes": 2728,
+    "idx_bytes": 1530,
+    "ast_zstd_bytes": 636,
+    "proof_zstd_bytes": 310,
+    "prov_bytes": 785,
+    "all_4_sections_bytes": 3261
+  },
+  "v1_antt_ms": 273.27,
+  "v1_recheck_ms": 264.57,
+  "v2_antt_ms": 270.79,
+  "v2_recheck_ms": 273.38,
+  "bad_proof_rejected": true,
+  "bad_proof_diagnostic": "AnTT proof check FAILED (exit 1):\nsrc/Lib.antt:21:17: TypeMismatch: in `sum_window_10`: expected type `sum_window 10 \u2261 110`, but this has type `sum_window 10 \u2261 sum_window 10`\n  computed as far as they go, the two types are `Path \u2115 385 110` (expected) and `Path \u2115 385 385` (found)\nsrc/Lib.antt: 3 declaration(s) admitted, 1 rejected, 0 with holes\nantt-project.json: library `karyon_rattle_proofs`: 1 module(s) (1 with errors), 3 declaration(s) admitted, 1 not, with 7 module(s) of its dependencies (7 ",
+  "agent_bpe_tokens": 229
+}

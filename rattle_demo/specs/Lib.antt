@@ -1,0 +1,21 @@
+-- AnTT specification and machine-checked proofs for `rattle_demo/metrics.rt` (v1: doubling).
+
+from std.Nat use zero, suc, ℕ, ◌+◌, ◌*◌
+from std.Path use refl, ◌≡◌
+
+pub score_item : ℕ → ℕ
+score_item x = x * 2
+
+pub sum_window : ℕ → ℕ
+sum_window zero = zero
+sum_window (suc n) = sum_window n + score_item (suc n)
+
+-- Machine-checked theorem: score_item 0 ≡ 0
+pub score_zero : score_item zero ≡ zero
+unfolding score_item
+score_zero = refl
+
+-- Machine-checked theorem: sum_window 10 ≡ 110
+pub sum_window_10 : sum_window 10 ≡ 110
+unfolding sum_window score_item
+sum_window_10 = refl

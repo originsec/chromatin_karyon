@@ -1,0 +1,42 @@
+//! Rattle-syntax metrics module paired with AnTT formal specifications (`specs/Metrics.antt`).
+
+#[total]
+pub fn clamp(x: u64, lo: u64, hi: u64) -> u64
+    requires { lo ≤ hi }
+    ensures { lo ≤ result × result ≤ hi }
+    panics_only_if { ⊥ }
+{
+    if x < lo {
+        lo
+    } else if x > hi {
+        hi
+    } else {
+        x
+    }
+}
+
+#[total]
+pub fn score_item(x: u64) -> u64
+    ensures { result ≡ specs.score_item x }
+    panics_only_if { ⊥ }
+{
+    x * 2
+}
+
+#[total]
+pub fn sum_window(n: u64) -> u64
+    ensures { result ≡ specs.sum_window n }
+    panics_only_if { ⊥ }
+{
+    let mut total: u64 = 0;
+    let mut i: u64 = 1;
+    while i <= n {
+        total += score_item(clamp(i, 0, n));
+        i += 1;
+    }
+    total
+}
+
+fn main() {
+    println!("{}", sum_window(10));
+}

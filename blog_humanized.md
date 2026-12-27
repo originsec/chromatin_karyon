@@ -385,7 +385,7 @@ Unfolding `score_item` read just **51 of 327 compressed bytes**, patching `x * 2
 
 On a `4.35–4.38 MB` statically linked Rust executable, the entire self-carrying container adds **less than 0.05%** to disk size, reads the chromatin index in `0.045–0.058 ms` without touching `.text`, and preserves Rust's full borrow-checker memory safety. There is an honest trade-off compared to Karyon the language: `karyon_rs.py`'s effect tags (`alloc`, `write`, `io`, `unsafe`) are local heuristic scans rather than compiler-enforced transitive effect subtyping, its per-function hashes are whitespace-normalized SHA-256 rather than alpha-normalized SCC dependency hashes, and the prototype handles single-file `rustc` programs rather than multi-crate `Cargo.toml` dependency graphs (which would need bundled crate sources or a `snapshot_uri`). Still, it demonstrates that self-carrying chromatin containers are immediately practical for real Rust binaries.
 
-### 3. Where Anthropic's Rattle Fits In
+### 3. Where Anthropic's Rattle Fits In (and a Live Karyon + AnTT Prototype)
 
 Speaking of Rust-inspired AI-era languages: on December 17, 2026, Anthropic open-sourced [Rattle](https://github.com/anthropics/rattle) (an unmaintained Apache-2.0 research preview). Rattle is a three-layer verification stack—a Rust-inspired, dependently typed systems language (`rattle/`) with `requires`/`ensures` contracts, a custom predicative Cartesian cubical proof assistant (`antt/`, Anthropic Type Theory), and a formal `x86-64` Linux processor model (`x86-model/`)—where a normal build fails unless a machine-checked proof guarantees the compiled code satisfies its contracts all the way down to machine-code bytes.
 
@@ -394,7 +394,26 @@ Rattle and Karyon turn out to be **complementary halves of the same AI-software 
 - **Rattle** attacks **build-time formal verification**: when AI agents generate thousands of lines of code faster than humans can audit them, Rattle shifts oversight from line-by-line review to reviewing high-level mathematical contracts and letting `AnTT` prove the implementation matches.
 - **Karyon** attacks **deployed-binary lifecycle and navigation**: once a fast native executable is compiled and deployed, how does an agent inspect its interfaces, lazily unfold a single function, verify integrity against `.text`, and evolve it without hunting down an external source tree?
 
-Put those two ideas together and you can see a compelling destination: a formally verified, memory-safe systems language (in the spirit of Rust or Rattle) that emits a Karyon-style self-carrying ELF64 container—carrying its proven contracts and content hashes in `.karyon.idx`, its lazily unfoldable source slices in `.karyon.ast`, and its machine-checkable proof object alongside `SHF_ALLOC` digests in `.karyon.prov`.
+To see how those two halves compose in practice, I compiled Anthropic's real `antt` proof assistant from `anthropics/rattle` and extended Karyon's container in `rattle_demo/karyon_rattle.py` with a fourth non-`ALLOC` ELF section—**`.karyon.proof`**—carrying `zstd`-compressed `.antt` specification and proof modules alongside `.karyon.idx`, `.karyon.ast`, and `.karyon.prov`. (Because bootstrapping Rattle's full 5-stage self-hosted compiler takes 4–6 hours on 32 GiB RAM, this prototype runs Anthropic's real `antt check` kernel for proof gating and re-checking while lowering contract-stripped `.rt` bodies through `rustc -O3`—so `.antt` theorems are genuinely machine-checked, whereas MIR-to-`x86_64` lowering refinement requires the full bootstrapped Rattle backend.)
+
+Inspecting the resulting 4-section binary (`metrics_rattle_v1`, `+2,728 B` / `0.06%` disk overhead on a `4.35 MB` executable) via unbuffered `os.pread` takes `0.144 ms` and **229 BPE tokens**:
+
+```bash
+$ python3 rattle_demo/karyon_rattle.py inspect --agent ./metrics_rattle_v1
+(idx-rattle metrics #ast:34a53fd90ecd #proof:a02916624003
+  (sig clamp (x: u64, lo: u64, hi: u64) -> u64 #[total] (requires {lo ≤ hi}) (ensures {lo ≤ result × result ≤ hi}) (panics_only_if {⊥}) #6cce54a7)
+  (sig score_item (x: u64) -> u64 #[total] (ensures {result ≡ specs.score_item x}) (panics_only_if {⊥}) #1af23fdb)
+  (sig sum_window (n: u64) -> u64 #[total] (ensures {result ≡ specs.sum_window n}) (panics_only_if {⊥}) #8c085194)
+  (sig main () -> () #5b0f94c0)
+  (proof Lib.antt 310B #3869e1e3))
+```
+
+Two details stood out immediately in the live run:
+
+1. **Standalone proof re-verification directly from the binary:** Running `verify --recheck-proofs` with zero source files on disk unpacked `.karyon.proof` (`310 B` compressed) and re-ran Anthropic's real `antt` kernel in **`264.57 ms`** (`"ok": true`).
+2. **Proof-gated binary patching:** When I tried to patch `score_item` from `x * 2` to `x * x` while leaving the embedded theorem `sum_window 10 ≡ 110` untouched, Anthropic's `antt` kernel blocked the rebuild loudly (`TypeMismatch: expected Path ℕ 385 110, found Path ℕ 385 385`). Updating the theorem to `sum_window 10 ≡ 385` passed `antt check` in **`270.79 ms`**, rebuilt and verified `metrics_rattle_v2` (`recheck: 273.38 ms`), and printed **`385`**.
+
+That points directly toward a compelling end-state: a formally verified, memory-safe systems language (in the spirit of Rust or Rattle) that emits a Karyon-style self-carrying ELF64 container—carrying its proven contracts and content hashes in `.karyon.idx`, its lazily unfoldable source slices in `.karyon.ast`, and its machine-checkable proof modules in `.karyon.proof` alongside `SHF_ALLOC` digests in `.karyon.prov`.
 
 ## Closing Thoughts: Why Cross-Disciplinary Thinking Excites Me
 
