@@ -62,31 +62,32 @@ def tokenize(src: str) -> list[tuple[str, Any]]:
             toks.append((c, c))
             i += 1
         elif c == '"':
-            i += 1
-            buf = []
-            while i < n and src[i] != '"':
-                if src[i] == "\\" and i + 1 < n:
-                    esc = src[i + 1]
-                    if esc == "u" and i + 5 < n:
-                        buf.append(chr(int(src[i + 2 : i + 6], 16)))
-                        i += 6
-                    else:
-                        buf.append({"n": "\n", "r": "\r", "t": "\t", '"': '"', "\\": "\\"}.get(esc, esc))
-                        i += 2
+            j = i + 1
+            while j < n and src[j] != '"':
+                if src[j] == "\\":
+                    j += 2
                 else:
-                    buf.append(src[i])
-                    i += 1
-            if i >= n:
+                    j += 1
+            if j >= n:
                 raise FfiError("Unterminated string literal")
-            i += 1
-            toks.append(("STR", "".join(buf)))
+            raw_lit = src[i : j + 1]
+            try:
+                val = json.loads(raw_lit)
+                val.encode("utf-8")
+            except Exception as exc:
+                raise FfiError(f"Invalid string literal {raw_lit}: {exc}") from exc
+            toks.append(("STR", val))
+            i = j + 1
         else:
             j = i
             while j < n and not src[j].isspace() and src[j] not in "();\"":
                 j += 1
             word = src[i:j]
             if re.fullmatch(r"-?\d+", word):
-                toks.append(("INT", int(word)))
+                iv = int(word)
+                if iv < -(1 << 63) or iv > (1 << 63) - 1:
+                    raise FfiError(f"i64 literal out of range: {word}")
+                toks.append(("INT", iv))
             elif word in ("true", "false"):
                 toks.append(("BOOL", word == "true"))
             else:
@@ -224,6 +225,8 @@ def parse_module(src: str) -> FfiModule:
             params = parse_params(ps, nm.name)
             if rt.name not in VALID_TYPES:
                 raise FfiError(f"{nm.name}: invalid return type {rt.name}")
+            if nm.name == "main" and (params or rt.name != "i64"):
+                raise FfiError("Entrypoint 'main' must take () and return i64")
             effects = sorted(e.name for e in efs)
             for ef in effects:
                 if ef not in VALID_EFFECTS:
@@ -234,6 +237,8 @@ def parse_module(src: str) -> FfiModule:
                 if isinstance(expr, list) and expr and isinstance(expr[0], Sym) and expr[0].name in ("pre", "post"):
                     if seen_body:
                         raise FfiError(f"{nm.name}: contracts must precede body expressions")
+                    if len(expr) != 2:
+                        raise FfiError(f"{nm.name}: {expr[0].name} expects exactly 1 expression")
                     if expr[0].name == "pre":
                         pres.append(expr[1])
                     else:
@@ -326,6 +331,13 @@ def check_and_hash(mod: FfiModule) -> None:
             t1 = check_expr(args[1], dict(env), effs, ret_ty, fn_name, in_contract)
             if len(args) == 3:
                 t2 = check_expr(args[2], dict(env), effs, ret_ty, fn_name, in_contract)
+                r1, r2 = _always_returns(args[1]), _always_returns(args[2])
+                if r1 and r2:
+                    return ret_ty
+                if r1:
+                    return t2
+                if r2:
+                    return t1
                 return t1 if t1 == t2 else "void"
             return "void"
         if op == "while":
@@ -407,6 +419,25 @@ def check_and_hash(mod: FfiModule) -> None:
     mod.merkle_root = hashlib.sha256(json.dumps({"externs": ext_pairs, "fns": pairs}).encode("utf-8")).hexdigest()
 
 
+def _always_returns(e: Any) -> bool:
+    if not isinstance(e, list) or not e or not isinstance(e[0], Sym):
+        return False
+    op = e[0].name
+    if op == "ret":
+        return True
+    if op == "do":
+        return any(_always_returns(x) for x in e[1:])
+    if op == "if" and len(e) == 4:
+        return _always_returns(e[2]) and _always_returns(e[3])
+    return False
+
+
+def _ffi_abi_ty(ty: str) -> str:
+    if ty in ("u8", "bool"):
+        return f"zeroext {LLVM_TY[ty]}"
+    return LLVM_TY[ty]
+
+
 def emit_llvm_ir(mod: FfiModule) -> str:
     globals_ir: list[str] = [
         '@.fmt_i64 = private unnamed_addr constant [6 x i8] c"%lld\\0A\\00"',
@@ -417,8 +448,8 @@ def emit_llvm_ir(mod: FfiModule) -> str:
     extern_map = {e.name: e for e in mod.externs}
     fn_map = {f.name: f for f in mod.fns}
     for e in mod.externs:
-        pts = ", ".join(LLVM_TY[t] for _, t in e.params)
-        globals_ir.append(f"declare {LLVM_TY[e.ret]} @{e.c_sym}({pts})")
+        pts = ", ".join(_ffi_abi_ty(t) for _, t in e.params)
+        globals_ir.append(f"declare {_ffi_abi_ty(e.ret)} @{e.c_sym}({pts})")
 
     str_counter = 0
 
@@ -492,14 +523,22 @@ def emit_llvm_ir(mod: FfiModule) -> str:
                 return "", "void"
             if op in ("+", "-", "*", "/", "%"):
                 a, _ = emit_e(args[0], sc)
+                if terminated:
+                    return "", "void"
                 b, _ = emit_e(args[1], sc)
+                if terminated:
+                    return "", "void"
                 r = nt()
                 iop = {"+": "add", "-": "sub", "*": "mul", "/": "sdiv", "%": "srem"}[op]
                 body_lines.append(f"  {r} = {iop} i64 {a}, {b}")
                 return r, "i64"
             if op in ("<", "<=", ">", ">=", "==", "!="):
                 a, ty = emit_e(args[0], sc)
+                if terminated:
+                    return "", "void"
                 b, _ = emit_e(args[1], sc)
+                if terminated:
+                    return "", "void"
                 r = nt()
                 if ty == "u8":
                     pred = {"<": "ult", "<=": "ule", ">": "ugt", ">=": "uge", "==": "eq", "!=": "ne"}[op]
@@ -508,9 +547,11 @@ def emit_llvm_ir(mod: FfiModule) -> str:
                 body_lines.append(f"  {r} = icmp {pred} {LLVM_TY[ty]} {a}, {b}")
                 return r, "bool"
             if op in ("&&", "||"):
+                a, _ = emit_e(args[0], sc)
+                if terminated:
+                    return "", "void"
                 slot = nt()
                 allocas.append(f"  {slot} = alloca i1")
-                a, _ = emit_e(args[0], sc)
                 body_lines.append(f"  store i1 {a}, ptr {slot}")
                 lrhs, lend = nl("lrhs"), nl("lend")
                 if op == "&&":
@@ -530,6 +571,8 @@ def emit_llvm_ir(mod: FfiModule) -> str:
                 return r, "bool"
             if op == "if":
                 c, _ = emit_e(args[0], sc)
+                if terminated:
+                    return "", "void"
                 lt, le, lm = nl("then"), nl("else"), nl("merge")
                 body_lines.append(f"  br i1 {c}, label %{lt}, label %{le if len(args) == 3 else lm}")
                 body_lines.append(f"{lt}:")
@@ -537,8 +580,10 @@ def emit_llvm_ir(mod: FfiModule) -> str:
                 tv, tt = emit_e(args[1], dict(sc))
                 t_term = terminated
                 res_slot = None
+                res_ty = "void"
                 if len(args) == 3 and not t_term and tt != "void":
                     res_slot = nt()
+                    res_ty = tt
                     allocas.append(f"  {res_slot} = alloca {LLVM_TY[tt]}")
                     body_lines.append(f"  store {LLVM_TY[tt]} {tv}, ptr {res_slot}")
                 if not t_term:
@@ -550,19 +595,30 @@ def emit_llvm_ir(mod: FfiModule) -> str:
                     terminated = False
                     ev, et = emit_e(args[2], dict(sc))
                     e_term = terminated
-                    if not e_term and res_slot is not None and et == tt:
-                        body_lines.append(f"  store {LLVM_TY[et]} {ev}, ptr {res_slot}")
+                    if not e_term and et != "void":
+                        if res_slot is None and t_term:
+                            res_slot = nt()
+                            res_ty = et
+                            allocas.append(f"  {res_slot} = alloca {LLVM_TY[et]}")
+                        if res_slot is not None and et == res_ty:
+                            body_lines.append(f"  store {LLVM_TY[et]} {ev}, ptr {res_slot}")
+                        elif res_slot is not None:
+                            res_slot = None
+                            res_ty = "void"
+                    elif not e_term and res_slot is not None:
+                        res_slot = None
+                        res_ty = "void"
                     if not e_term:
                         body_lines.append(f"  br label %{lm}")
                 if t_term and e_term:
                     terminated = True
-                    return "", tt
+                    return "", "void"
                 body_lines.append(f"{lm}:")
                 terminated = False
-                if res_slot is not None and et == tt:
+                if res_slot is not None:
                     r = nt()
-                    body_lines.append(f"  {r} = load {LLVM_TY[tt]}, ptr {res_slot}")
-                    return r, tt
+                    body_lines.append(f"  {r} = load {LLVM_TY[res_ty]}, ptr {res_slot}")
+                    return r, res_ty
                 return "", "void"
             if op == "while":
                 lc, lb, le = nl("wcond"), nl("wbody"), nl("wend")
@@ -570,12 +626,15 @@ def emit_llvm_ir(mod: FfiModule) -> str:
                 body_lines.append(f"{lc}:")
                 terminated = False
                 c, _ = emit_e(args[0], sc)
-                body_lines.append(f"  br i1 {c}, label %{lb}, label %{le}")
+                if not terminated:
+                    body_lines.append(f"  br i1 {c}, label %{lb}, label %{le}")
                 body_lines.append(f"{lb}:")
                 terminated = False
                 wsc = dict(sc)
                 for b in args[1:]:
                     emit_e(b, wsc)
+                    if terminated:
+                        break
                 if not terminated:
                     body_lines.append(f"  br label %{lc}")
                 body_lines.append(f"{le}:")
@@ -591,34 +650,51 @@ def emit_llvm_ir(mod: FfiModule) -> str:
                 return rv, rt
             if op == "ret":
                 v, ty = emit_e(args[0], sc)
-                body_lines.append(f"  ret {LLVM_TY[ty]} {v}")
-                terminated = True
+                if not terminated:
+                    body_lines.append(f"  ret {LLVM_TY[ty]} {v}")
+                    terminated = True
                 return "", "void"
             if op == "new_u8":
                 n, _ = emit_e(args[0], sc)
+                if terminated:
+                    return "", "void"
                 r = nt()
                 body_lines.append(f"  {r} = call ptr @calloc(i64 {n}, i64 1)")
                 return r, "buf_u8"
             if op == "free":
                 p, _ = emit_e(args[0], sc)
+                if terminated:
+                    return "", "void"
                 body_lines.append(f"  call void @free(ptr {p})")
                 return "", "void"
             if op == "print_i64":
                 v, _ = emit_e(args[0], sc)
+                if terminated:
+                    return "", "void"
                 body_lines.append(f"  call i32 (ptr, ...) @printf(ptr @.fmt_i64, i64 {v})")
                 return "", "void"
             if op in extern_map:
                 ex = extern_map[op]
-                evals = [f"{LLVM_TY[t]} {emit_e(a, sc)[0]}" for a, (_, t) in zip(args, ex.params)]
+                evals = []
+                for a, (_, t) in zip(args, ex.params):
+                    av, _ = emit_e(a, sc)
+                    if terminated:
+                        return "", "void"
+                    evals.append(f"{_ffi_abi_ty(t)} {av}")
                 if ex.ret == "void":
                     body_lines.append(f"  call void @{ex.c_sym}({', '.join(evals)})")
                     return "", "void"
                 r = nt()
-                body_lines.append(f"  {r} = call {LLVM_TY[ex.ret]} @{ex.c_sym}({', '.join(evals)})")
+                body_lines.append(f"  {r} = call {_ffi_abi_ty(ex.ret)} @{ex.c_sym}({', '.join(evals)})")
                 return r, ex.ret
             if op in fn_map:
                 cf = fn_map[op]
-                evals = [f"{LLVM_TY[t]} {emit_e(a, sc)[0]}" for a, (_, t) in zip(args, cf.params)]
+                evals = []
+                for a, (_, t) in zip(args, cf.params):
+                    av, _ = emit_e(a, sc)
+                    if terminated:
+                        return "", "void"
+                    evals.append(f"{LLVM_TY[t]} {av}")
                 if cf.ret == "void":
                     body_lines.append(f"  call void @krn_{cf.name}({', '.join(evals)})")
                     return "", "void"
@@ -650,22 +726,20 @@ def emit_llvm_ir(mod: FfiModule) -> str:
 
 
 def read_idx_only_seek(path: Path) -> dict[str, Any]:
-    with path.open("rb") as f:
-        ehdr = f.read(64)
+    with path.open("rb", buffering=0) as f:
+        fd = f.fileno()
+        ehdr = os.pread(fd, 64, 0)
         e_shoff = struct.unpack_from("<Q", ehdr, 40)[0]
         e_shentsize, e_shnum, e_shstrndx = struct.unpack_from("<HHH", ehdr, 58)
-        f.seek(e_shoff)
-        sht = f.read(e_shentsize * e_shnum)
+        sht = os.pread(fd, e_shentsize * e_shnum, e_shoff)
         hdrs = [struct.unpack_from("<IIQQQQ", sht, i * e_shentsize) for i in range(e_shnum)]
         _, _, _, _, soff, ssz = hdrs[e_shstrndx]
-        f.seek(soff)
-        strtab = f.read(ssz)
-        for sh_name, _, _, _, sh_offset, sh_size in hdrs:
-            end = strtab.index(b"\x00", sh_name)
-            if strtab[sh_name:end].decode("utf-8", "replace") == ".karyon.idx":
-                f.seek(sh_offset)
-                return json.loads(f.read(sh_size).decode("utf-8"))
-    raise FfiError(".karyon.idx not found")
+        strtab = os.pread(fd, ssz, soff)
+        for sh_name, _, _, _, off, sz in hdrs:
+            end = strtab.find(b"\x00", sh_name)
+            if strtab[sh_name:end].decode("utf-8", errors="replace") == ".karyon.idx":
+                return json.loads(os.pread(fd, sz, off).decode("utf-8"))
+    raise FfiError("No .karyon.idx found")
 
 
 def cmd_build(args: argparse.Namespace) -> None:

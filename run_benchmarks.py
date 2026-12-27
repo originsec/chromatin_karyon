@@ -141,6 +141,9 @@ def disassemble_user_functions(bin_path: Path, symbol_prefixes: list[str]) -> st
     kept: list[str] = []
     capture = False
     for line in lines:
+        if line.startswith("Disassembly of section "):
+            capture = False
+            continue
         if line.endswith(">:") and "<" in line:
             sym = line.split("<", 1)[1].split(">", 1)[0]
             capture = any(sym.startswith(p) for p in symbol_prefixes)

@@ -1,0 +1,96 @@
+{
+  "metrics_demo": {
+    "v1_out": "110",
+    "v2_out": "385",
+    "v1_merkle": "9abf46eefe7eb6330d8c10c13e3ad9134ca9c052df1e642b1d992f6d60e22774",
+    "v2_merkle": "d57004d851d7985dada96186ebaec3c881b7e12cd194f9e238d3f05788d5ea85",
+    "agent_view": "(idx-rust metrics #9abf46eefe7e\n  (sig clamp (x: i64, lo: i64, hi: i64) -> i64 () #a39f2b33)\n  (sig score_item (x: i64) -> i64 () #c3cefe60)\n  (sig sum_window (n: i64) -> i64 () #dc7a42e8)\n  (sig main () -> () (io) #5b0f94c0))",
+    "unfold_bytes": 51,
+    "total_ast_bytes": 327,
+    "sizes": {
+      "clean_elf_bytes": 4354080,
+      "final_elf_bytes": 4355544,
+      "disk_delta_bytes": 1464,
+      "idx_bytes": 1222,
+      "ast_raw_bytes": 368,
+      "ast_zstd_bytes": 327,
+      "prov_bytes": 521,
+      "all_3_sections_bytes": 2070
+    },
+    "agent_bpe_tokens": 124
+  },
+  "benchmarks": {
+    "sieve": {
+      "stdout": "348513",
+      "sizes": {
+        "clean_elf_bytes": 4354432,
+        "final_elf_bytes": 4355760,
+        "disk_delta_bytes": 1328,
+        "idx_bytes": 1027,
+        "ast_raw_bytes": 572,
+        "ast_zstd_bytes": 393,
+        "prov_bytes": 519,
+        "all_3_sections_bytes": 1939
+      },
+      "timings_ms": {
+        "rustc_ms": 72.38,
+        "pack_ms": 18.4,
+        "total_ms": 90.77
+      },
+      "inspect_pread_median_ms": 0.047,
+      "unfold_fn": "mark_composites",
+      "unfold_bytes": 157,
+      "total_ast_bytes": 393,
+      "agent_view": "(idx-rust sieve #0c94e78d9752\n  (sig mark_composites (flags: &mut [u8], n: usize) -> () (write) #cbaa2957)\n  (sig count_primes (n: usize) -> usize (alloc) #1247181b)\n  (sig main () -> () (io) #0484f63e))",
+      "agent_bpe_tokens": 96
+    },
+    "mandelbrot": {
+      "stdout": "108635",
+      "sizes": {
+        "clean_elf_bytes": 4354624,
+        "final_elf_bytes": 4356016,
+        "disk_delta_bytes": 1392,
+        "idx_bytes": 1031,
+        "ast_raw_bytes": 714,
+        "ast_zstd_bytes": 440,
+        "prov_bytes": 524,
+        "all_3_sections_bytes": 1995
+      },
+      "timings_ms": {
+        "rustc_ms": 61.38,
+        "pack_ms": 19.38,
+        "total_ms": 80.76
+      },
+      "inspect_pread_median_ms": 0.045,
+      "unfold_fn": "in_set",
+      "unfold_bytes": 175,
+      "total_ast_bytes": 440,
+      "agent_view": "(idx-rust mandelbrot #f7dee4c1435f\n  (sig in_set (cr: f64, ci: f64, max_iter: i64) -> i64 () #80682b9d)\n  (sig count_pixels (size: i64, max_iter: i64) -> i64 () #4bbbfad2)\n  (sig main () -> () (io) #61375603))",
+      "agent_bpe_tokens": 110
+    },
+    "matmul": {
+      "stdout": "3382138.612070",
+      "sizes": {
+        "clean_elf_bytes": 4382848,
+        "final_elf_bytes": 4384976,
+        "disk_delta_bytes": 2128,
+        "idx_bytes": 1598,
+        "ast_raw_bytes": 998,
+        "ast_zstd_bytes": 642,
+        "prov_bytes": 520,
+        "all_3_sections_bytes": 2760
+      },
+      "timings_ms": {
+        "rustc_ms": 83.32,
+        "pack_ms": 17.56,
+        "total_ms": 100.89
+      },
+      "inspect_pread_median_ms": 0.058,
+      "unfold_fn": "fill_a",
+      "unfold_bytes": 124,
+      "total_ast_bytes": 642,
+      "agent_view": "(idx-rust matmul #2eed959e682c\n  (sig fill_a (a: &mut [f64], n: usize) -> () (write) #11c5e9ff)\n  (sig fill_b (b: &mut [f64], n: usize) -> () (write) #028e1163)\n  (sig mul_sum (a: &[f64], b: &[f64], c: &mut [f64], n: usize) -> f64 (write) #bd6930d7)\n  (sig run_matmul (n: usize) -> f64 (alloc) #5531ca1b)\n  (sig main () -> () (io) #b9153215))",
+      "agent_bpe_tokens": 180
+    }
+  }
+}

@@ -256,12 +256,13 @@ def test_lazy_chromatin_unfold_patch_and_stripped_mode():
 def test_round2_edge_cases_for_binder_float_ret_overflow_cli():
     """Verify Round 2 edge cases: for-binder matching fn name, while scope collision, non-finite float,
     early ret in subexpressions, INT64_MIN overflow-safe for step, and JSON CLI error."""
-    # 1. for-loop binder matching function name must NOT create false dependency/SCC
-    m_for_a = k.parse_module("(mod m (fn g () i64 () 1) (fn f () i64 () (mut s 0) (for (g 0 3) (set s (+ s g))) s))")
-    m_for_b = k.parse_module("(mod m (fn g () i64 () 1) (fn f () i64 () (mut s 0) (for (k 0 3) (set s (+ s k))) s))")
+    # 1. for-loop binder matching function name (with reverse dependency i -> g) must NOT form false SCC!
+    m_for_a = k.parse_module("(mod m (fn i () i64 () (g)) (fn g () i64 () (mut s 0) (for (i 0 3) (set s (+ s i))) s))")
+    m_for_b = k.parse_module("(mod m (fn i () i64 () (g)) (fn g () i64 () (mut s 0) (for (k 0 3) (set s (+ s k))) s))")
     k.check_module(m_for_a); k.compute_content_hashes(m_for_a)
     k.check_module(m_for_b); k.compute_content_hashes(m_for_b)
-    assert m_for_a.fn_map["f"].content_hash == m_for_b.fn_map["f"].content_hash, "for-binder broke alpha-invariance!"
+    assert m_for_a.fn_map["g"].content_hash == m_for_b.fn_map["g"].content_hash, "for-binder created false SCC!"
+    assert m_for_a.fn_map["i"].content_hash == m_for_b.fn_map["i"].content_hash, "caller hash diverged!"
 
     # 2. while scope collision regression
     m_w1 = k.parse_module("(mod w (fn f ((x i64) (y i64)) i64 () (while false (let x 5)) x))")
@@ -312,7 +313,9 @@ def test_round2_edge_cases_for_binder_float_ret_overflow_cli():
 
 
 def test_verify_swapped_slices_and_contradictory_prov():
-    """Verify rejects swapped .karyon.ast slices and contradictory ast_embedded provenance."""
+    """Verify rejects swapped slices, multi-frame zstd injection, bool offsets, arch mismatch,
+    bad stripped provenance, verifies unbuffered pread isolation, and accepts legacy v2.0 artifacts."""
+    from compression import zstd
     src = """
     (mod sw
       (fn a () i64 () 1)
@@ -325,7 +328,25 @@ def test_verify_swapped_slices_and_contradictory_prov():
         k.build_binary(src, bin_p, tier="release")
         secs = k.read_elf64_sections(bin_p)
 
-        # Swap ast_offset / ast_zstd_len between a and b in .karyon.idx
+        # 0. Verify unbuffered os.pread in read_index_only / unfold_single_fn never touches .text byte range
+        text_start = secs[".text"].sh_offset
+        text_end = text_start + secs[".text"].sh_size
+        orig_pread = k._pread_exact
+        ranges: list[tuple[int, int]] = []
+
+        def spy_pread(fd: int, offset: int, size: int) -> bytes:
+            ranges.append((offset, offset + size))
+            return orig_pread(fd, offset, size)
+
+        k._pread_exact = spy_pread
+        try:
+            k.read_index_only(bin_p)
+            k.unfold_single_fn(bin_p, "a")
+        finally:
+            k._pread_exact = orig_pread
+        assert ranges and all(hi <= text_start or lo >= text_end for lo, hi in ranges), f"pread overlapped .text: {ranges}"
+
+        # 1. Swap ast_offset / ast_zstd_len between a and b in .karyon.idx
         idx = json.loads(secs[".karyon.idx"].data.decode("utf-8"))
         fa, fb = idx["functions"][0], idx["functions"][1]
         fa["ast_offset"], fb["ast_offset"] = fb["ast_offset"], fa["ast_offset"]
@@ -336,15 +357,77 @@ def test_verify_swapped_slices_and_contradictory_prov():
         subprocess.run(["objcopy", "--update-section", f".karyon.idx={swapped_idx_f}", str(bin_p), str(bin_sw)], check=True, capture_output=True)
         assert k.verify_binary(bin_sw)["ok"] is False, "verify must reject swapped function slices!"
 
-        # Contradictory provenance: ast_embedded: false while .karyon.ast is present
+        # 2. Appended second zstd frame injection (B1 regression!)
+        idx2 = json.loads(secs[".karyon.idx"].data.decode("utf-8"))
+        ast_data = secs[".karyon.ast"].data
+        extra_frame = zstd.compress(b" ; EXTRA", level=12)
+        f0 = idx2["functions"][0]
+        cut = f0["ast_offset"] + f0["ast_zstd_len"]
+        new_ast = ast_data[:cut] + extra_frame + ast_data[cut:]
+        f0["ast_zstd_len"] += len(extra_frame)
+        for fi in idx2["functions"][1:]:
+            fi["ast_offset"] += len(extra_frame)
+        prov2 = json.loads(secs[".karyon.prov"].data.decode("utf-8"))
+        prov2["ast_zstd_bytes"] = len(new_ast)
+        (td_p / "mf.ast").write_bytes(new_ast)
+        (td_p / "mf.idx").write_bytes(json.dumps(idx2, separators=(",", ":")).encode("utf-8"))
+        (td_p / "mf.prov").write_bytes(json.dumps(prov2, separators=(",", ":")).encode("utf-8"))
+        bin_mf = td_p / "mf_tampered"
+        subprocess.run([
+            "objcopy",
+            "--update-section", f".karyon.ast={td_p / 'mf.ast'}",
+            "--update-section", f".karyon.idx={td_p / 'mf.idx'}",
+            "--update-section", f".karyon.prov={td_p / 'mf.prov'}",
+            str(bin_p), str(bin_mf),
+        ], check=True, capture_output=True)
+        assert k.verify_binary(bin_mf)["ok"] is False, "verify must reject multi-frame zstd slice!"
+        try:
+            k.unfold_single_fn(bin_mf, "a")
+            raise AssertionError("unfold must reject multi-frame zstd slice!")
+        except k.KaryonError as e:
+            assert e.diagnostics[0].code == "E_ELF"
+
+        # 3. Boolean ast_offset: false rejected
+        idx_bool = json.loads(secs[".karyon.idx"].data.decode("utf-8"))
+        idx_bool["functions"][0]["ast_offset"] = False
+        (td_p / "bool.idx").write_bytes(json.dumps(idx_bool, separators=(",", ":")).encode("utf-8"))
+        bin_bool = td_p / "bool_tampered"
+        subprocess.run(["objcopy", "--update-section", f".karyon.idx={td_p / 'bool.idx'}", str(bin_p), str(bin_bool)], check=True, capture_output=True)
+        assert k.verify_binary(bin_bool)["ok"] is False, "verify must reject bool ast_offset!"
+
+        # 4. Contradictory provenance: ast_embedded: false and wrong target_arch
         prov = json.loads(secs[".karyon.prov"].data.decode("utf-8"))
         prov["ast_embedded"] = False
-        bad_prov_f = td_p / "bad.prov"
-        bad_prov_f.write_bytes(json.dumps(prov, separators=(",", ":")).encode("utf-8"))
+        (td_p / "bad.prov").write_bytes(json.dumps(prov, separators=(",", ":")).encode("utf-8"))
         bin_pr = td_p / "prov_tampered"
-        subprocess.run(["objcopy", "--update-section", f".karyon.prov={bad_prov_f}", str(bin_p), str(bin_pr)], check=True, capture_output=True)
+        subprocess.run(["objcopy", "--update-section", f".karyon.prov={td_p / 'bad.prov'}", str(bin_p), str(bin_pr)], check=True, capture_output=True)
         assert k.verify_binary(bin_pr)["ok"] is False, "verify must reject contradictory ast_embedded: false!"
-    print("[PASS] Verify rejects swapped per-function AST slices and contradictory provenance")
+
+        prov_arch = json.loads(secs[".karyon.prov"].data.decode("utf-8"))
+        prov_arch["target_arch"] = "aarch64"
+        (td_p / "arch.prov").write_bytes(json.dumps(prov_arch, separators=(",", ":")).encode("utf-8"))
+        bin_arch = td_p / "arch_tampered"
+        subprocess.run(["objcopy", "--update-section", f".karyon.prov={td_p / 'arch.prov'}", str(bin_p), str(bin_arch)], check=True, capture_output=True)
+        assert k.verify_binary(bin_arch)["ok"] is False, "verify must reject mismatched target_arch!"
+
+        # 5. Stripped binary with non-zero ast_zstd_bytes rejected
+        b_strip = td_p / "stripped_ok"
+        k.build_binary(src, b_strip, tier="release", embed_ast=False)
+        st_prov = json.loads(k.read_elf64_sections(b_strip)[".karyon.prov"].data.decode("utf-8"))
+        st_prov["ast_zstd_bytes"] = 321
+        (td_p / "st_bad.prov").write_bytes(json.dumps(st_prov, separators=(",", ":")).encode("utf-8"))
+        b_strip_bad = td_p / "stripped_bad"
+        subprocess.run(["objcopy", "--update-section", f".karyon.prov={td_p / 'st_bad.prov'}", str(b_strip), str(b_strip_bad)], check=True, capture_output=True)
+        assert k.verify_binary(b_strip_bad)["ok"] is False, "verify must reject stripped binary with ast_zstd_bytes > 0!"
+
+        # 6. Historical v2.0 agent-demo binaries verify cleanly via legacy format 2.0 support
+        art_dir = Path(__file__).parent / "agent_demo" / "artifacts"
+        for name in ("metrics_bin", "metrics_v2", "coprime_bin"):
+            art = art_dir / name
+            if art.exists():
+                vr = k.verify_binary(art)
+                assert vr["ok"] is True and vr["legacy_format"] is True, f"Legacy artifact failed verify: {name} -> {vr}"
+    print("[PASS] Verify rejects swapped/multi-frame/bool/arch/stripped tampering, isolates pread, and verifies v2.0 artifacts")
 
 
 if __name__ == "__main__":

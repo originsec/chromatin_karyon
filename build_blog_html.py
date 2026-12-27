@@ -293,10 +293,12 @@ def main() -> None:
     `;
     idxEl.querySelectorAll("[data-unfold]").forEach(btn => {{
       btn.addEventListener("click", async () => {{
+        const gen = compileSeq;
         const fn = btn.dataset.unfold;
         const pre = document.getElementById("unfold-" + fn);
         if (pre.style.display === "none") {{
           const u = await KP.unfoldSingleFn(res.packedWasm, fn);
+          if (gen !== compileSeq) return;
           pre.textContent = `// Lazily decompressed ${{u.bytesRead}} of ${{u.totalAstBytes}} compressed bytes\\n${{u.src}}`;
           pre.style.display = "block";
           btn.textContent = "Fold";
@@ -309,31 +311,31 @@ def main() -> None:
     }});
     idxEl.querySelectorAll("[data-pickpatch]").forEach(btn => {{
       btn.addEventListener("click", async () => {{
+        const gen = compileSeq;
         const fn = btn.dataset.pickpatch;
         patchSel.value = fn;
         const u = await KP.unfoldSingleFn(res.packedWasm, fn);
+        if (gen !== compileSeq) return;
         patchEd.value = u.src;
         switchTab("patch");
       }});
     }});
 
-    patchSel.innerHTML = idx.functions.map(f => `<option value="${{esc(f.name)}}">${{esc(f.name)}} (#${{esc(f.hash.slice(0,12))}})</option>`).join("");
+    patchSel.innerHTML = '<option value="">-- Choose a function to unfold --</option>' + idx.functions.map(f => `<option value="${{esc(f.name)}}">${{esc(f.name)}} (#${{esc(f.hash.slice(0,12))}})</option>`).join("");
     patchEd.value = "";
-    patchEd.placeholder = "Select a function above or click 'Patch Fn' in the Chromatin Index to unfold it here.";
+    patchEd.placeholder = "Choose a function above (or click 'Patch Fn' in the Chromatin Index) to lazily unfold it from karyon.ast.";
     patchSel.onchange = async () => {{
-      if (!lastResult) return;
+      const gen = compileSeq;
+      if (!lastResult || !patchSel.value) {{ patchEd.value = ""; return; }}
       const u = await KP.unfoldSingleFn(lastResult.packedWasm, patchSel.value);
+      if (gen !== compileSeq) return;
       patchEd.value = u.src;
     }};
   }}
 
-  async function switchTab(name) {{
+  function switchTab(name) {{
     document.querySelectorAll(".pg-tab").forEach(t => t.classList.toggle("active", t.dataset.tab === name));
     document.querySelectorAll(".pg-panel").forEach(p => p.classList.toggle("active", p.dataset.panel === name));
-    if (name === "patch" && lastResult && !patchEd.value.trim() && patchSel.value) {{
-      const u = await KP.unfoldSingleFn(lastResult.packedWasm, patchSel.value);
-      patchEd.value = u.src;
-    }}
   }}
 
   document.getElementById("pg-tabs").addEventListener("click", (e) => {{
@@ -360,7 +362,8 @@ def main() -> None:
       return `<div class="pg-err"><b>WebAssembly Runtime Error:</b><pre class="pg-pre" style="margin-top:8px;">${{esc(res.runtimeError)}}</pre></div>`;
     }}
     const outTxt = res.stdout.length ? res.stdout.join("\\n") : "(no stdout)";
-    return `<div style="font-size:12.5px;color:var(--muted);margin-bottom:6px;">Executed self-carrying <code>.wasm</code> binary in browser WebAssembly VM (exit code ${{res.exitCode}}):</div><pre class="pg-pre">${{esc(outTxt)}}</pre>`;
+    const exitNote = String(res.exitCode) !== String(res.posixExitCode) ? `${{esc(String(res.exitCode))}} (POSIX 8-bit: ${{res.posixExitCode}})` : esc(String(res.exitCode));
+    return `<div style="font-size:12.5px;color:var(--muted);margin-bottom:6px;">Executed self-carrying <code>.wasm</code> binary in browser WebAssembly VM (main return: ${{exitNote}}):</div><pre class="pg-pre">${{esc(outTxt)}}</pre>`;
   }}
 
   async function runSource(src) {{
@@ -426,10 +429,15 @@ def main() -> None:
   }});
 
   patchGoBtn.addEventListener("click", async () => {{
-    if (!lastResult) return;
+    if (!lastResult || !patchSel.value) return;
+    const seq = ++compileSeq;
     const prevHash = lastResult.mod.merkleRoot;
+    const targetWasm = lastResult.packedWasm;
+    const targetFn = patchSel.value;
+    const targetSrc = patchEd.value;
     try {{
-      const patched = await KP.patchBinary(lastResult.packedWasm, patchSel.value, patchEd.value, tierEl.value);
+      const patched = await KP.patchBinary(targetWasm, targetFn, targetSrc, tierEl.value);
+      if (seq !== compileSeq) return;
       lastResult = patched;
       edEl.value = patched.canonSrc;
       const astSec = patched.sections.find(s => s.name === "karyon.ast");
@@ -454,6 +462,7 @@ def main() -> None:
       watEl.textContent = patched.wat;
       outEl.innerHTML = renderRunOutput(patched);
     }} catch (err) {{
+      if (seq !== compileSeq) return;
       const diags = err && err.diagnostics ? err.diagnostics : [{{ code: "E_PATCH", message: String(err) }}];
       patchStat.innerHTML = `<div class="pg-err"><b>Patch rejected:</b><pre class="pg-pre" style="margin-top:6px;">${{esc(JSON.stringify({{ ok: false, errors: diags }}, null, 2))}}</pre></div>`;
     }}

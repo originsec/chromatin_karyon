@@ -33,7 +33,8 @@ from pathlib import Path
 from typing import Any
 
 COMPILER_VERSION = "karyon-proto"
-FORMAT_VERSION = "2.0"
+FORMAT_VERSION = "2.1"
+LEGACY_FORMAT_VERSIONS = {"2.0"}
 
 VALID_TYPES = {"i64", "f64", "u8", "bool", "void", "buf_u8", "buf_f64"}
 VALID_EFFECTS = {"alloc", "io", "write"}
@@ -1484,11 +1485,43 @@ class LLVMCodegen:
 
 
 # ---------------------------------------------------------------------------
-# Pure-Python ELF64 Section Reader & Loadable-Segment Digest
+# Pure-Python ELF64 Section Reader & SHF_ALLOC Sections Digest
 # ---------------------------------------------------------------------------
 
 SHF_ALLOC = 0x2
 SHT_NOBITS = 8
+ELF_MACHINE_NAMES = {
+    62: "x86_64",
+    183: "aarch64",
+}
+HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _is_strict_int(val: Any) -> bool:
+    return isinstance(val, int) and not isinstance(val, bool)
+
+
+def decompress_single_zstd_frame(raw_slice: bytes) -> bytes:
+    """Decompress exactly one zstd frame with zero trailing/unused bytes."""
+    dec = zstd.ZstdDecompressor()
+    out = dec.decompress(raw_slice)
+    if not dec.eof or dec.unused_data:
+        raise KaryonError([Diagnostic("E_ELF", "Slice does not contain an exact single zstd frame")])
+    return out
+
+
+def _pread_exact(fd: int, offset: int, size: int) -> bytes:
+    chunks: list[bytes] = []
+    remaining = size
+    cur = offset
+    while remaining > 0:
+        chunk = os.pread(fd, remaining, cur)
+        if not chunk:
+            raise KaryonError([Diagnostic("E_ELF", "Unexpected EOF reading ELF64 bytes")])
+        chunks.append(chunk)
+        cur += len(chunk)
+        remaining -= len(chunk)
+    return b"".join(chunks)
 
 
 @dataclass
@@ -1502,48 +1535,56 @@ class ELFSection:
     data: bytes
 
 
-def read_elf64_headers(f) -> list[ELFSection]:
-    """Read ONLY ELF64 header, section header table, and shstrtab via seek() (no full-file read)."""
-    f.seek(0)
-    ehdr = f.read(64)
+def read_elf64_headers_and_machine(fd: int) -> tuple[list[ELFSection], int]:
+    """Read ONLY ELF64 header, section header table, and shstrtab via os.pread (zero read-ahead)."""
+    ehdr = _pread_exact(fd, 0, 64)
     if len(ehdr) < 64 or ehdr[:4] != b"\x7fELF" or ehdr[4] != 2 or ehdr[5] != 1:
         raise KaryonError([Diagnostic("E_ELF", "Input is not a 64-bit little-endian ELF binary")])
+    e_machine = struct.unpack_from("<H", ehdr, 18)[0]
     e_shoff = struct.unpack_from("<Q", ehdr, 40)[0]
     e_shentsize, e_shnum, e_shstrndx = struct.unpack_from("<HHH", ehdr, 58)
-    f.seek(e_shoff)
-    sht_bytes = f.read(e_shentsize * e_shnum)
+    sht_bytes = _pread_exact(fd, e_shoff, e_shentsize * e_shnum)
     raw_hdrs: list[tuple[int, int, int, int, int, int]] = []
     for i in range(e_shnum):
         off = i * e_shentsize
         raw_hdrs.append(struct.unpack_from("<IIQQQQ", sht_bytes, off))
     _, _, _, _, str_off, str_size = raw_hdrs[e_shstrndx]
-    f.seek(str_off)
-    strtab = f.read(str_size)
+    strtab = _pread_exact(fd, str_off, str_size)
 
     secs: list[ELFSection] = []
     for sh_name, sh_type, sh_flags, sh_addr, sh_offset, sh_size in raw_hdrs:
         end = strtab.find(b"\x00", sh_name)
         name = strtab[sh_name:end].decode("utf-8", errors="replace")
         secs.append(ELFSection(name, sh_type, sh_flags, sh_addr, sh_offset, sh_size, b""))
+    return secs, e_machine
+
+
+def read_elf64_headers(f) -> list[ELFSection]:
+    secs, _ = read_elf64_headers_and_machine(f.fileno())
     return secs
 
 
-def read_elf64_section_list(path: Path) -> list[ELFSection]:
+def read_elf64_section_list_with_machine(path: Path) -> tuple[list[ELFSection], int]:
     """Read all ELF64 sections preserving duplicates in section-table order."""
     try:
-        with path.open("rb") as f:
-            hdrs = read_elf64_headers(f)
+        with path.open("rb", buffering=0) as f:
+            fd = f.fileno()
+            hdrs, e_machine = read_elf64_headers_and_machine(fd)
             out: list[ELFSection] = []
             for s in hdrs:
                 if s.sh_type == SHT_NOBITS:
                     sec_bytes = b""
                 else:
-                    f.seek(s.sh_offset)
-                    sec_bytes = f.read(s.sh_size)
+                    sec_bytes = _pread_exact(fd, s.sh_offset, s.sh_size)
                 out.append(ELFSection(s.name, s.sh_type, s.sh_flags, s.sh_addr, s.sh_offset, s.sh_size, sec_bytes))
-            return out
+            return out, e_machine
     except OSError as exc:
         raise KaryonError([Diagnostic("E_IO", str(exc))]) from exc
+
+
+def read_elf64_section_list(path: Path) -> list[ELFSection]:
+    secs, _ = read_elf64_section_list_with_machine(path)
+    return secs
 
 
 def read_elf64_sections(path: Path) -> dict[str, ELFSection]:
@@ -1551,12 +1592,24 @@ def read_elf64_sections(path: Path) -> dict[str, ELFSection]:
 
 
 def hash_alloc_sections(secs: list[ELFSection] | dict[str, ELFSection]) -> str:
-    """Deterministic SHA-256 over every SHF_ALLOC ELF section (preserving duplicates in table order)."""
+    """Deterministic SHA-256 over every SHF_ALLOC ELF section (format 2.1: preserves duplicates in table order)."""
     sec_list = list(secs.values()) if isinstance(secs, dict) else secs
     h = hashlib.sha256()
     for idx_i, sec in enumerate(sec_list):
         if (sec.sh_flags & SHF_ALLOC) != 0:
             h.update(struct.pack("<I", idx_i))
+            h.update(sec.name.encode("utf-8") + b"\x00")
+            h.update(struct.pack("<IQQ", sec.sh_type, sec.sh_addr, sec.sh_size))
+            h.update(sec.data)
+    return h.hexdigest()
+
+
+def hash_alloc_sections_v20(secs: dict[str, ELFSection]) -> str:
+    """Legacy format 2.0 SHA-256 over sorted unique SHF_ALLOC ELF sections (for verifying historical v2.0 artifacts)."""
+    h = hashlib.sha256()
+    for name in sorted(secs):
+        sec = secs[name]
+        if (sec.sh_flags & SHF_ALLOC) != 0:
             h.update(sec.name.encode("utf-8") + b"\x00")
             h.update(struct.pack("<IQQ", sec.sh_type, sec.sh_addr, sec.sh_size))
             h.update(sec.data)
@@ -1601,7 +1654,7 @@ def build_binary(
 
     # Build-time round-trip integrity self-check (catches any serialization/lexing mismatch!)
     reconstructed = f"(mod {mod.name} " + " ".join(
-        zstd.decompress(bytes(ast_blob[fi["ast_offset"] : fi["ast_offset"] + fi["ast_zstd_len"]])).decode("utf-8")
+        decompress_single_zstd_frame(bytes(ast_blob[fi["ast_offset"] : fi["ast_offset"] + fi["ast_zstd_len"]])).decode("utf-8")
         for fi in fn_interfaces
     ) + ")"
     rt_mod = parse_module(reconstructed)
@@ -1655,7 +1708,7 @@ def build_binary(
                 "internal_linkage": internal_linkage,
                 "tier": tier,
                 "ast_embedded": embed_ast,
-                "ast_raw_bytes": ast_raw_total,
+                "ast_raw_bytes": ast_raw_total if embed_ast else 0,
                 "ast_zstd_bytes": len(ast_blob) if embed_ast else 0,
                 "snapshot_uri": snapshot_uri or f"karyon://merkle/{mod.merkle_root}",
             },
@@ -1669,7 +1722,7 @@ def build_binary(
         ast_file.write_bytes(bytes(ast_blob))
         prov_file.write_bytes(prov_payload)
 
-        # In --no-embed mode, omit BOTH .karyon.ast and .karyon.idx (IP-safe: only .karyon.prov remains)
+        # In --no-embed mode, omit BOTH .karyon.ast and .karyon.idx (stripped: only .karyon.prov remains)
         obj_cmd = [
             "objcopy",
             "--add-section", f".karyon.prov={prov_file}",
@@ -1716,18 +1769,20 @@ def build_binary(
 
 
 def read_index_only(bin_path: Path) -> tuple[dict[str, Any] | None, dict[str, Any]]:
-    """Truly lazy inspect: seeks directly to .karyon.idx and .karyon.prov on disk (never reads .text or .karyon.ast)."""
+    """Truly lazy inspect: unbuffered os.pread of ONLY ELF headers, .karyon.idx, and .karyon.prov (never reads .text or .karyon.ast)."""
     try:
-        with bin_path.open("rb") as f:
-            hdrs = {s.name: s for s in read_elf64_headers(f)}
+        with bin_path.open("rb", buffering=0) as f:
+            fd = f.fileno()
+            hdrs_list, _ = read_elf64_headers_and_machine(fd)
+            hdrs = {s.name: s for s in hdrs_list}
             if ".karyon.prov" not in hdrs:
                 raise KaryonError([Diagnostic("E_ELF", f"{bin_path} does not contain Karyon sections")])
-            f.seek(hdrs[".karyon.prov"].sh_offset)
-            prov = json.loads(f.read(hdrs[".karyon.prov"].sh_size).decode("utf-8"))
+            prov_h = hdrs[".karyon.prov"]
+            prov = json.loads(_pread_exact(fd, prov_h.sh_offset, prov_h.sh_size).decode("utf-8"))
             idx = None
             if ".karyon.idx" in hdrs:
-                f.seek(hdrs[".karyon.idx"].sh_offset)
-                idx = json.loads(f.read(hdrs[".karyon.idx"].sh_size).decode("utf-8"))
+                idx_h = hdrs[".karyon.idx"]
+                idx = json.loads(_pread_exact(fd, idx_h.sh_offset, idx_h.sh_size).decode("utf-8"))
             return idx, prov
     except OSError as exc:
         raise KaryonError([Diagnostic("E_IO", str(exc))]) from exc
@@ -1751,26 +1806,27 @@ def find_fn_entry(idx: dict[str, Any], target: str) -> dict[str, Any]:
 
 
 def unfold_single_fn(bin_path: Path, target: str) -> dict[str, Any]:
-    """Truly lazy unfold: seeks directly to the requested slice offset inside .karyon.ast and decompresses ONLY that slice."""
+    """Truly lazy unfold: unbuffered os.pread of ONLY the requested slice inside .karyon.ast and single-frame decompression."""
     try:
-        with bin_path.open("rb") as f:
-            hdrs = {s.name: s for s in read_elf64_headers(f)}
+        with bin_path.open("rb", buffering=0) as f:
+            fd = f.fileno()
+            hdrs_list, _ = read_elf64_headers_and_machine(fd)
+            hdrs = {s.name: s for s in hdrs_list}
             if ".karyon.prov" not in hdrs:
                 raise KaryonError([Diagnostic("E_ELF", f"{bin_path} does not contain Karyon sections")])
-            f.seek(hdrs[".karyon.prov"].sh_offset)
-            prov = json.loads(f.read(hdrs[".karyon.prov"].sh_size).decode("utf-8"))
+            prov_h = hdrs[".karyon.prov"]
+            prov = json.loads(_pread_exact(fd, prov_h.sh_offset, prov_h.sh_size).decode("utf-8"))
             if ".karyon.idx" not in hdrs or ".karyon.ast" not in hdrs:
                 raise KaryonError([Diagnostic("E_STRIPPED", f"Embedded AST stripped; snapshot URI: {prov['snapshot_uri']}")])
-            f.seek(hdrs[".karyon.idx"].sh_offset)
-            idx = json.loads(f.read(hdrs[".karyon.idx"].sh_size).decode("utf-8"))
+            idx_h = hdrs[".karyon.idx"]
+            idx = json.loads(_pread_exact(fd, idx_h.sh_offset, idx_h.sh_size).decode("utf-8"))
             entry = find_fn_entry(idx, target)
             ast_hdr = hdrs[".karyon.ast"]
-            off, zlen = entry["ast_offset"], entry["ast_zstd_len"]
-            if off < 0 or zlen <= 0 or off + zlen > ast_hdr.sh_size:
+            off, zlen = entry.get("ast_offset"), entry.get("ast_zstd_len")
+            if not _is_strict_int(off) or not _is_strict_int(zlen) or off < 0 or zlen <= 0 or off + zlen > ast_hdr.sh_size:
                 raise KaryonError([Diagnostic("E_ELF", f"Corrupt slice bounds for '{entry['name']}'")])
-            f.seek(ast_hdr.sh_offset + off)
-            slice_bytes = f.read(zlen)
-            fn_src = zstd.decompress(slice_bytes).decode("utf-8")
+            slice_bytes = _pread_exact(fd, ast_hdr.sh_offset + off, zlen)
+            fn_src = decompress_single_zstd_frame(slice_bytes).decode("utf-8")
             return {
                 "name": entry["name"],
                 "hash": entry["hash"],
@@ -1793,13 +1849,15 @@ def extract_all_sources(bin_path: Path) -> tuple[dict[str, Any], dict[str, Any],
     ast_bytes = secs[".karyon.ast"].data
     fn_srcs: dict[str, str] = {}
     for entry in idx["functions"]:
-        off, zlen = entry["ast_offset"], entry["ast_zstd_len"]
-        fn_srcs[entry["name"]] = zstd.decompress(ast_bytes[off : off + zlen]).decode("utf-8")
+        off, zlen = entry.get("ast_offset"), entry.get("ast_zstd_len")
+        if not _is_strict_int(off) or not _is_strict_int(zlen) or off < 0 or zlen <= 0 or off + zlen > len(ast_bytes):
+            raise KaryonError([Diagnostic("E_ELF", f"Corrupt slice bounds for '{entry['name']}'")])
+        fn_srcs[entry["name"]] = decompress_single_zstd_frame(ast_bytes[off : off + zlen]).decode("utf-8")
     return idx, prov, fn_srcs
 
 
 def verify_binary(bin_path: Path) -> dict[str, Any]:
-    sec_list = read_elf64_section_list(bin_path)
+    sec_list, e_machine = read_elf64_section_list_with_machine(bin_path)
     secs = {s.name: s for s in sec_list}
     if ".karyon.prov" not in secs:
         raise KaryonError([Diagnostic("E_ELF", f"{bin_path} does not contain Karyon sections")])
@@ -1813,12 +1871,39 @@ def verify_binary(bin_path: Path) -> dict[str, Any]:
         prov = json.loads(secs[".karyon.prov"].data.decode("utf-8"))
     except Exception:
         raise KaryonError([Diagnostic("E_ELF", "Malformed .karyon.prov JSON")])
+    if not isinstance(prov, dict):
+        raise KaryonError([Diagnostic("E_ELF", "Malformed .karyon.prov object")])
 
-    prov_format_ok = prov.get("format") == FORMAT_VERSION
+    prov_fmt = prov.get("format")
+    is_current_fmt = prov_fmt == FORMAT_VERSION
+    is_legacy_fmt = prov_fmt in LEGACY_FORMAT_VERSIONS
+    prov_format_ok = is_current_fmt or is_legacy_fmt
 
-    # 1. Verify all SHF_ALLOC ELF sections match recorded digest
-    actual_alloc_sha = hash_alloc_sections(sec_list)
-    alloc_digest_ok = actual_alloc_sha == prov.get("alloc_sections_sha256")
+    elf_arch = ELF_MACHINE_NAMES.get(e_machine)
+    prov_arch = prov.get("target_arch")
+    if is_current_fmt:
+        arch_ok = isinstance(prov_arch, str) and elf_arch is not None and prov_arch == elf_arch
+    else:
+        arch_ok = (prov_arch is None) or (isinstance(prov_arch, str) and elf_arch is not None and prov_arch == elf_arch)
+
+    prov_module = prov.get("module")
+    prov_merkle = prov.get("merkle_root")
+    prov_core_ok = (
+        isinstance(prov_module, str)
+        and bool(IDENT_RE.match(prov_module))
+        and isinstance(prov_merkle, str)
+        and bool(HEX64_RE.match(prov_merkle))
+        and arch_ok
+    )
+
+    # 1. Verify all SHF_ALLOC ELF sections match recorded digest (format 2.1 list-order, or legacy 2.0)
+    if is_current_fmt:
+        actual_alloc_sha = hash_alloc_sections(sec_list)
+    elif is_legacy_fmt:
+        actual_alloc_sha = hash_alloc_sections_v20(secs)
+    else:
+        actual_alloc_sha = ""
+    alloc_digest_ok = prov_format_ok and (actual_alloc_sha == prov.get("alloc_sections_sha256"))
 
     has_ast_sec = ".karyon.ast" in secs
     has_idx_sec = ".karyon.idx" in secs
@@ -1830,42 +1915,62 @@ def verify_binary(bin_path: Path) -> dict[str, Any]:
         try:
             idx = json.loads(secs[".karyon.idx"].data.decode("utf-8"))
             ast_bytes = secs[".karyon.ast"].data
+            prov_zlen = prov.get("ast_zstd_bytes")
+            prov_rlen = prov.get("ast_raw_bytes")
             meta_ok = (
                 prov_format_ok
-                and idx.get("format") == FORMAT_VERSION
+                and prov_core_ok
+                and isinstance(idx, dict)
+                and idx.get("format") == prov_fmt
                 and prov.get("ast_embedded") is True
-                and prov.get("module") == idx.get("module")
-                and prov.get("ast_zstd_bytes") == len(ast_bytes)
+                and prov_module == idx.get("module")
+                and _is_strict_int(prov_zlen)
+                and prov_zlen == len(ast_bytes) > 0
+                and _is_strict_int(prov_rlen)
+                and prov_rlen > 0
             )
-            # Validate EVERY per-function slice individually: bounds, full non-overlapping partition,
-            # single-frame zstd decompression, and exact parsed function name matching the index entry!
+            # Validate EVERY per-function slice individually: strict int bounds (rejecting bool),
+            # full non-overlapping partition, exact single zstd frame (no trailing unused_data),
+            # and exact parsed function name matching the index entry.
             slices_ok = True
             fn_srcs: dict[str, str] = {}
             covered = 0
-            for entry in sorted(idx.get("functions", []), key=lambda fi: fi.get("ast_offset", -1)):
-                off, zlen = entry.get("ast_offset"), entry.get("ast_zstd_len")
-                if not isinstance(off, int) or not isinstance(zlen, int) or off != covered or zlen <= 0 or off + zlen > len(ast_bytes):
-                    slices_ok = False
-                    break
-                covered += zlen
-                raw_slice = ast_bytes[off : off + zlen]
-                # Ensure exact single slice (no trailing unconsumed bytes in slice)
-                dec = zstd.ZstdDecompressor()
-                fn_text = dec.decompress(raw_slice).decode("utf-8")
-                if not dec.eof:
-                    slices_ok = False
-                    break
-                forms = parse_sexpr(fn_text)
-                if len(forms) != 1:
-                    slices_ok = False
-                    break
-                parsed_fn = parse_fn_def(forms[0])
-                if parsed_fn.name != entry.get("name"):
-                    slices_ok = False
-                    break
-                fn_srcs[entry["name"]] = fn_text
-            if covered != len(ast_bytes) or len(fn_srcs) != len(idx.get("order", [])):
+            raw_sum = 0
+            funcs_raw = idx.get("functions", []) if isinstance(idx, dict) else []
+            if not isinstance(funcs_raw, list) or not all(
+                isinstance(fi, dict) and _is_strict_int(fi.get("ast_offset")) and _is_strict_int(fi.get("ast_zstd_len"))
+                for fi in funcs_raw
+            ):
                 slices_ok = False
+            else:
+                for entry in sorted(funcs_raw, key=lambda fi: fi["ast_offset"]):
+                    off, zlen = entry["ast_offset"], entry["ast_zstd_len"]
+                    if off != covered or zlen <= 0 or off + zlen > len(ast_bytes):
+                        slices_ok = False
+                        break
+                    covered += zlen
+                    raw_slice = ast_bytes[off : off + zlen]
+                    raw_bytes = decompress_single_zstd_frame(raw_slice)
+                    raw_sum += len(raw_bytes)
+                    fn_text = raw_bytes.decode("utf-8")
+                    forms = parse_sexpr(fn_text)
+                    if len(forms) != 1:
+                        slices_ok = False
+                        break
+                    parsed_fn = parse_fn_def(forms[0])
+                    if parsed_fn.name != entry.get("name"):
+                        slices_ok = False
+                        break
+                    fn_srcs[entry["name"]] = fn_text
+                order_list = idx.get("order", [])
+                if (
+                    covered != len(ast_bytes)
+                    or raw_sum != prov_rlen
+                    or not isinstance(order_list, list)
+                    or len(fn_srcs) != len(order_list)
+                    or set(fn_srcs.keys()) != set(order_list)
+                ):
+                    slices_ok = False
 
             if meta_ok and slices_ok:
                 full_src = f"(mod {idx['module']} " + " ".join(fn_srcs[n] for n in idx["order"]) + ")"
@@ -1873,7 +1978,7 @@ def verify_binary(bin_path: Path) -> dict[str, Any]:
                 check_module(mod)
                 compute_content_hashes(mod)
                 recomputed_merkle = mod.merkle_root
-                ast_verified = (recomputed_merkle == prov.get("merkle_root") == idx.get("merkle_root"))
+                ast_verified = (recomputed_merkle == prov_merkle == idx.get("merkle_root"))
                 expected_ifaces = [mod.fn_map[n].interface_dict() for n in idx["order"]]
                 actual_ifaces = [
                     {k: v for k, v in fi.items() if k not in ("ast_offset", "ast_zstd_len")}
@@ -1886,11 +1991,20 @@ def verify_binary(bin_path: Path) -> dict[str, Any]:
         except Exception:
             ast_verified = False
             idx_matches_ast = False
-        overall_ok = non_alloc_ok and alloc_digest_ok and bool(ast_verified) and bool(idx_matches_ast)
+        overall_ok = non_alloc_ok and alloc_digest_ok and prov_core_ok and bool(ast_verified) and bool(idx_matches_ast)
     elif not has_ast_sec and not has_idx_sec:
         ast_verified = "skipped_stripped"
         idx_matches_ast = "skipped_stripped"
-        overall_ok = non_alloc_ok and alloc_digest_ok and prov_format_ok and (prov.get("ast_embedded") is False)
+        stripped_meta_ok = (
+            prov_format_ok
+            and prov_core_ok
+            and prov.get("ast_embedded") is False
+            and _is_strict_int(prov.get("ast_zstd_bytes"))
+            and prov.get("ast_zstd_bytes") == 0
+            and _is_strict_int(prov.get("ast_raw_bytes"))
+            and prov.get("ast_raw_bytes") == 0
+        )
+        overall_ok = non_alloc_ok and alloc_digest_ok and stripped_meta_ok
     else:
         # Incomplete half-stripped container (.karyon.ast without .karyon.idx or vice versa)
         ast_verified = False
@@ -1900,9 +2014,12 @@ def verify_binary(bin_path: Path) -> dict[str, Any]:
     return {
         "ok": overall_ok,
         "binary": str(bin_path),
+        "format": prov_fmt,
+        "legacy_format": is_legacy_fmt,
         "sections_present": karyon_names,
         "non_alloc_flags_ok": non_alloc_ok,
         "alloc_sections_digest_ok": alloc_digest_ok,
+        "target_arch_ok": arch_ok,
         "ast_merkle_verified": ast_verified,
         "idx_matches_ast": idx_matches_ast,
         "merkle_root": prov.get("merkle_root"),

@@ -626,15 +626,16 @@
           "timeout_s": 1.5
         }
       }
-    }
+    },
+    "total_passed_static_unexecuted": 11
   },
   "tokenizer": {
     "tool": "llama-tokenize (llama.cpp b12632)",
     "model_vocab": "humanizer-mini-14b-Q4_K_M.gguf (128K BPE)",
     "counts": {
       "spec_md": {
-        "chars": 2718,
-        "bpe_tokens": 899
+        "chars": 3083,
+        "bpe_tokens": 1018
       },
       "sieve:karyon_formatted": {
         "chars": 628,
@@ -685,12 +686,12 @@
         "bpe_tokens": 158
       },
       "sieve:disasm_karyon_o3": {
-        "chars": 8687,
-        "bpe_tokens": 5575
+        "chars": 8656,
+        "bpe_tokens": 5567
       },
       "sieve:disasm_c_o3": {
-        "chars": 7828,
-        "bpe_tokens": 5012
+        "chars": 7797,
+        "bpe_tokens": 5004
       },
       "mandelbrot:karyon_formatted": {
         "chars": 823,
@@ -741,12 +742,12 @@
         "bpe_tokens": 236
       },
       "mandelbrot:disasm_karyon_o3": {
-        "chars": 4229,
-        "bpe_tokens": 2479
+        "chars": 4198,
+        "bpe_tokens": 2471
       },
       "mandelbrot:disasm_c_o3": {
-        "chars": 4778,
-        "bpe_tokens": 2813
+        "chars": 4747,
+        "bpe_tokens": 2805
       },
       "matmul:karyon_formatted": {
         "chars": 1170,
@@ -797,12 +798,12 @@
         "bpe_tokens": 327
       },
       "matmul:disasm_karyon_o3": {
-        "chars": 21326,
-        "bpe_tokens": 14314
+        "chars": 21295,
+        "bpe_tokens": 14306
       },
       "matmul:disasm_c_o3": {
-        "chars": 21326,
-        "bpe_tokens": 14314
+        "chars": 21295,
+        "bpe_tokens": 14306
       }
     }
   }

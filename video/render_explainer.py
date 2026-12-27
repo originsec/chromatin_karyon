@@ -298,7 +298,7 @@ def scene3_chemistry(draw: ImageDraw.ImageDraw, lt: float, dur: float) -> None:
         draw.rounded_rectangle([180, 790, 1740, 945], radius=16, fill=alpha_col(PANEL_ALT, p_self), outline=alpha_col(AMBER, p_self), width=2)
         draw.text((216, 814), "THE SELFIES LESSON: Don't Over-Constrain Syntax Into Verbosity", font=F(FONT_MONO_B, 21), fill=alpha_col(AMBER, p_self))
         draw.text((216, 852), "Instead of a bloated 100%-valid string encoding, Karyon pairs a small unambiguous S-expression grammar", font=F(FONT_SANS, 23), fill=alpha_col(INK, p_self))
-        draw.text((216, 888), "(899 BPE tokens in SPEC.md) with a <1 ms deterministic static checker emitting structured JSON diagnostics.", font=F(FONT_SANS, 23), fill=alpha_col(MUTED, p_self))
+        draw.text((216, 888), "(1,018 BPE tokens in SPEC.md) with a <1 ms deterministic static checker emitting structured JSON diagnostics.", font=F(FONT_SANS, 23), fill=alpha_col(MUTED, p_self))
 
     draw_footer(draw, "Inspired by IUPAC InChI & SELFIES (and Unison): hash semantics, not variable names or whitespace.", fade)
 
@@ -348,9 +348,9 @@ def scene4_coding_theory(draw: ImageDraw.ImageDraw, lt: float, dur: float) -> No
     if wiggle > 0.7:
         draw.rounded_rectangle([1014, 675, 1806, 782], radius=12, fill=alpha_col(BG, fade), outline=alpha_col(TEAL, fade), width=2)
         draw.text((1036, 692), '{"ok": false, "code": "E_EFFECT", "expected": "io"}', font=F(FONT_MONO_B, 19), fill=alpha_col(AMBER, fade))
-        draw.text((1036, 732), "Caught in 0.22 ms -> deterministic JSON repair loop", font=F(FONT_SANS, 20), fill=alpha_col(TEAL, fade))
+        draw.text((1036, 732), "Caught in 0.237 ms -> deterministic JSON repair loop", font=F(FONT_SANS, 20), fill=alpha_col(TEAL, fade))
 
-    # Bottom honest empirical bar (134-mutant exhaustive study)
+    # Bottom honest empirical bar (132-mutant exhaustive study)
     p_hon = ease((lt - 5.0) / 1.0) * fade
     if p_hon > 0.01:
         draw.rounded_rectangle([80, 845, 1840, 960], radius=14, fill=alpha_col(PANEL_ALT, p_hon), outline=alpha_col(BORDER, p_hon), width=2)
@@ -425,7 +425,7 @@ def scene5_elf64(draw: ImageDraw.ImageDraw, lt: float, dur: float) -> None:
         draw.text((955, 700), "inspect --agent (0.04 ms)", font=F(FONT_MONO, 19), fill=alpha_col(INK, p_ag))
         draw.text((955, 736), "unfold 1 fn (0.04 ms)", font=F(FONT_MONO, 19), fill=alpha_col(INK, p_ag))
         draw.text((955, 772), "verify SHF_ALLOC SHA-256", font=F(FONT_MONO, 19), fill=alpha_col(TEAL, p_ag))
-        draw.text((955, 816), "15.9x-70.9x smaller than disasm", font=F(FONT_SANS, 19), fill=alpha_col(MUTED, p_ag))
+        draw.text((955, 816), "15.8x-70.8x smaller than disasm", font=F(FONT_SANS, 19), fill=alpha_col(MUTED, p_ag))
 
         arrow(draw, 1340, 748, 1435, 748, alpha_col(AMBER, p_ag), width=6)
         draw.rounded_rectangle([1440, 628, 1840, 868], radius=16, fill=alpha_col(AMBER_SOFT, p_ag), outline=alpha_col(AMBER, p_ag), width=2)
@@ -459,7 +459,7 @@ def scene6_agent_demo(draw: ImageDraw.ImageDraw, lt: float, dur: float) -> None:
         (4.3, "$ python3 karyon.py unfold ./metrics_bin 360017ce", INK),
         (4.9, '-> read 74 / 321 compressed bytes (only score_item unfolded!)', TEAL),
         (5.3, "(fn score_item ((x i64)) i64 () ... (* x 2))", AMBER),
-        (6.3, "$ python3 karyon.py patch ./metrics_bin 360017ce square.krn -o metrics_v2", INK),
+        (6.3, "$ python3 karyon.py patch ./metrics_bin 360017ce score_item.patch.krn -o metrics_v2", INK),
         (7.1, '{"ok": true, "merkle_root": "2b639de95e504b7f..."}', GREEN),
         (7.9, "$ python3 karyon.py verify ./metrics_v2 && ./metrics_v2", INK),
         (8.6, '{"ok": true, "alloc_sections_digest_ok": true}   ->   385', GREEN),

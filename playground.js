@@ -73,9 +73,51 @@
 
   function formatFloat(v) {
     if (Object.is(v, -0)) return "-0.0";
-    let s = String(v);
-    if (!s.includes(".") && !s.includes("e") && !s.includes("E")) s += ".0";
-    return s;
+    if (v === 0) return "0.0";
+    const sign = v < 0 ? "-" : "";
+    const abs = Math.abs(v);
+    const raw = String(abs);
+    // Parse shortest round-trip IEEE-754 decimal into (digits, exp10) matching Python repr(float)
+    let digits, exp10;
+    const eIdx = raw.search(/[eE]/);
+    if (eIdx !== -1) {
+      const mant = raw.slice(0, eIdx);
+      const exp = parseInt(raw.slice(eIdx + 1), 10);
+      const dot = mant.indexOf(".");
+      if (dot === -1) {
+        digits = mant;
+        exp10 = exp;
+      } else {
+        digits = mant.slice(0, dot) + mant.slice(dot + 1);
+        exp10 = exp + dot - 1;
+      }
+    } else {
+      const dot = raw.indexOf(".");
+      if (dot === -1) {
+        digits = raw;
+        exp10 = raw.length - 1;
+      } else {
+        const stripped = raw.slice(0, dot) + raw.slice(dot + 1);
+        const firstNz = stripped.search(/[1-9]/);
+        digits = stripped.slice(firstNz);
+        exp10 = dot - 1 - firstNz;
+      }
+    }
+    digits = digits.replace(/0+$/, "") || "0";
+    if (exp10 < -4 || exp10 >= 16) {
+      const m = digits.length === 1 ? digits : `${digits[0]}.${digits.slice(1)}`;
+      const es = exp10 < 0 ? "-" : "+";
+      const ea = String(Math.abs(exp10)).padStart(2, "0");
+      return `${sign}${m}e${es}${ea}`;
+    }
+    if (exp10 < 0) {
+      return `${sign}0.${"0".repeat(-exp10 - 1)}${digits}`;
+    }
+    const intLen = exp10 + 1;
+    if (digits.length <= intLen) {
+      return `${sign}${digits}${"0".repeat(intLen - digits.length)}.0`;
+    }
+    return `${sign}${digits.slice(0, intLen)}.${digits.slice(intLen)}`;
   }
 
   function toCanon(e) {
@@ -563,15 +605,25 @@
         }
         const op = e[0].v, a = e.slice(1);
         if (op === "let" || op === "mut") {
-          const kt = emitExpr(a.length === 3 ? a[2] : a[1]);
+          const rhs = a.length === 3 ? a[2] : a[1];
+          const kt = emitExpr(rhs);
+          if (kt === "never") return "never";
           const idx = allocLocal(WTYPE[kt]);
           scopes[scopes.length - 1].set(a[0].v, { idx, ktype: kt });
           emit([0x21, ...uleb(idx)], `local.set $${a[0].v}`);
           return "void";
         }
-        if (op === "set") { emitExpr(a[1]); emit([0x21, ...uleb(lookup(a[0].v, false).idx)], `local.set $${a[0].v}`); return "void"; }
+        if (op === "set") {
+          const vt = emitExpr(a[1]);
+          if (vt === "never") return "never";
+          emit([0x21, ...uleb(lookup(a[0].v, false).idx)], `local.set $${a[0].v}`);
+          return "void";
+        }
         if (BIN_ARITH.has(op)) {
-          const t = emitExpr(a[0], inC); emitExpr(a[1], inC);
+          const t = emitExpr(a[0], inC);
+          if (t === "never") return "never";
+          const t2 = emitExpr(a[1], inC);
+          if (t2 === "never") return "never";
           if (t === "i64") {
             const m = { "+": [0x7c, "i64.add"], "-": [0x7d, "i64.sub"], "*": [0x7e, "i64.mul"], "/": [0x7f, "i64.div_s"], "%": [0x81, "i64.rem_s"] };
             emit([m[op][0]], m[op][1]);
@@ -582,7 +634,10 @@
           return t;
         }
         if (BIN_CMP.has(op)) {
-          const t = emitExpr(a[0], inC); emitExpr(a[1], inC);
+          const t = emitExpr(a[0], inC);
+          if (t === "never") return "never";
+          const t2 = emitExpr(a[1], inC);
+          if (t2 === "never") return "never";
           if (t === "i64") {
             const m = { "==": [0x51, "i64.eq"], "!=": [0x52, "i64.ne"], "<": [0x53, "i64.lt_s"], ">": [0x55, "i64.gt_s"], "<=": [0x57, "i64.le_s"], ">=": [0x59, "i64.ge_s"] };
             emit([m[op][0]], m[op][1]);
@@ -595,15 +650,21 @@
           }
           return "bool";
         }
-        if (op === "&&") { emitExpr(a[0], inC); emit([0x04, 0x7f], "if (result i32)"); emitExpr(a[1], inC); emit([0x05, 0x41, 0x00, 0x0b], "else i32.const 0 end"); return "bool"; }
-        if (op === "||") { emitExpr(a[0], inC); emit([0x04, 0x7f, 0x41, 0x01, 0x05], "if (result i32) i32.const 1 else"); emitExpr(a[1], inC); emit([0x0b], "end"); return "bool"; }
+        if (op === "&&") {
+          if (emitExpr(a[0], inC) === "never") return "never";
+          emit([0x04, 0x7f], "if (result i32)"); emitExpr(a[1], inC); emit([0x05, 0x41, 0x00, 0x0b], "else i32.const 0 end"); return "bool";
+        }
+        if (op === "||") {
+          if (emitExpr(a[0], inC) === "never") return "never";
+          emit([0x04, 0x7f, 0x41, 0x01, 0x05], "if (result i32) i32.const 1 else"); emitExpr(a[1], inC); emit([0x0b], "end"); return "bool";
+        }
         if (UNARY_OPS.has(op)) {
           if (op === "neg") {
             const t = fn.exprTypes.get(a[0]);
-            if (t === "i64") { emit([0x42, 0x00], "i64.const 0"); emitExpr(a[0], inC); emit([0x7d], "i64.sub"); return "i64"; }
-            emitExpr(a[0], inC); emit([0x9a], "f64.neg"); return "f64";
+            if (t === "i64") { emit([0x42, 0x00], "i64.const 0"); if (emitExpr(a[0], inC) === "never") return "never"; emit([0x7d], "i64.sub"); return "i64"; }
+            if (emitExpr(a[0], inC) === "never") return "never"; emit([0x9a], "f64.neg"); return "f64";
           }
-          emitExpr(a[0], inC);
+          if (emitExpr(a[0], inC) === "never") return "never";
           if (op === "!") { emit([0x45], "i32.eqz"); return "bool"; }
           if (op === "i2f") { emit([0xb9], "f64.convert_i64_s"); return "f64"; }
           if (op === "f2i") { emit([0xb0], "i64.trunc_f64_s"); return "i64"; }
@@ -611,30 +672,35 @@
           if (op === "u82i") { emit([0xad], "i64.extend_i32_u"); return "i64"; }
         }
         if (op === "if") {
+          if (emitExpr(a[0], inC) === "never") return "never";
           const et = fn.exprTypes.get(e) || "void";
           const bt = et === "void" ? 0x40 : WTYPE[et];
-          emitExpr(a[0], inC);
           emit([0x04, bt], et === "void" ? "if" : `if (result ${WNAME[bt]})`);
           scopes.push(new Map());
           const tt = emitExpr(a[1], inC);
-          if (et === "void" && tt !== "void" && !alwaysReturns(a[1])) emit([0x1a], "drop");
+          if (et === "void" && tt !== "void" && tt !== "never") emit([0x1a], "drop");
           scopes.pop();
+          let ft = "void";
           if (a.length === 3) {
             emit([0x05], "else");
             scopes.push(new Map());
-            const ft = emitExpr(a[2], inC);
-            if (et === "void" && ft !== "void" && !alwaysReturns(a[2])) emit([0x1a], "drop");
+            ft = emitExpr(a[2], inC);
+            if (et === "void" && ft !== "void" && ft !== "never") emit([0x1a], "drop");
             scopes.pop();
           }
           emit([0x0b], "end");
+          if (a.length === 3 && (tt === "never" || alwaysReturns(a[1])) && (ft === "never" || alwaysReturns(a[2]))) {
+            emit([0x00], "unreachable");
+            return "never";
+          }
           return et;
         }
         if (op === "while") {
           emit([0x02, 0x40, 0x03, 0x40], "block $brk (loop $cnt");
-          emitExpr(a[0]);
-          emit([0x45, 0x0d, 0x01], "i32.eqz; br_if $brk");
+          const ct = emitExpr(a[0]);
+          if (ct !== "never") emit([0x45, 0x0d, 0x01], "i32.eqz; br_if $brk");
           scopes.push(new Map());
-          for (const b of a.slice(1)) { const bt = emitExpr(b); if (bt !== "void" && !alwaysReturns(b)) emit([0x1a], "drop"); }
+          for (const b of a.slice(1)) { const bt = emitExpr(b); if (bt === "never") break; if (bt !== "void") emit([0x1a], "drop"); }
           scopes.pop();
           emit([0x0c, 0x00, 0x0b, 0x0b], "br $cnt))");
           return "void";
@@ -642,9 +708,9 @@
         if (op === "for") {
           const hdr = a[0], vname = hdr[0].v;
           const iLoc = allocLocal(0x7e), endLoc = allocLocal(0x7e), stepLoc = allocLocal(0x7e);
-          emitExpr(hdr[1]); emit([0x21, ...uleb(iLoc)], `local.set $${vname}`);
-          emitExpr(hdr[2]); emit([0x21, ...uleb(endLoc)], "local.set $end");
-          if (hdr.length === 4) emitExpr(hdr[3]); else emit([0x42, 0x01], "i64.const 1");
+          if (emitExpr(hdr[1]) === "never") return "never"; emit([0x21, ...uleb(iLoc)], `local.set $${vname}`);
+          if (emitExpr(hdr[2]) === "never") return "never"; emit([0x21, ...uleb(endLoc)], "local.set $end");
+          if (hdr.length === 4) { if (emitExpr(hdr[3]) === "never") return "never"; } else emit([0x42, 0x01], "i64.const 1");
           emit([0x21, ...uleb(stepLoc)], "local.set $step");
           emit([0x02, 0x40, 0x03, 0x40], "block $fbrk (loop $fcnt");
           // Support positive, negative, and zero step safely
@@ -659,7 +725,7 @@
             0x45, 0x0d, 0x01, // eqz; br_if $fbrk
           ], `br_if $fbrk (loop_done $${vname} $end $step)`);
           scopes.push(new Map([[vname, { idx: iLoc, ktype: "i64" }]]));
-          for (const b of a.slice(1)) { const bt = emitExpr(b); if (alwaysReturns(b)) break; if (bt !== "void") emit([0x1a], "drop"); }
+          for (const b of a.slice(1)) { const bt = emitExpr(b); if (bt === "never" || alwaysReturns(b)) break; if (bt !== "void") emit([0x1a], "drop"); }
           scopes.pop();
           // Overflow-safe signed step update: exit loop if cur + step would overflow i64
           emit([
@@ -679,35 +745,37 @@
           let lt = "void";
           for (let i = 0; i < a.length; i++) {
             lt = emitExpr(a[i], inC);
-            if (alwaysReturns(a[i])) break;
+            if (lt === "never" || alwaysReturns(a[i])) { lt = "never"; break; }
             if (i < a.length - 1 && lt !== "void") emit([0x1a], "drop");
           }
           scopes.pop();
           return lt;
         }
-        if (op === "ret") { emitReturnWithPosts(a[0]); return "void"; }
+        if (op === "ret") { emitReturnWithPosts(a[0]); return "never"; }
         if (op === "new_u8" || op === "new_f64") {
-          emitExpr(a[0]);
+          if (emitExpr(a[0]) === "never") return "never";
           const esz = op === "new_u8" ? 1 : 8;
           emit([0x41, ...sleb32(esz), 0x10, ...uleb(3)], `i32.const ${esz}; call $env.alloc`);
           return op === "new_u8" ? "buf_u8" : "buf_f64";
         }
-        if (op === "free") { emitExpr(a[0]); emit([0x1a], "drop ;; bump-arena free"); return "void"; }
+        if (op === "free") { if (emitExpr(a[0]) === "never") return "never"; emit([0x1a], "drop ;; bump-arena free"); return "void"; }
         if (op === "get") {
-          const bt = emitExpr(a[0], inC); emitExpr(a[1], inC); emit([0xa7], "i32.wrap_i64");
+          const bt = emitExpr(a[0], inC); if (bt === "never") return "never";
+          if (emitExpr(a[1], inC) === "never") return "never"; emit([0xa7], "i32.wrap_i64");
           if (bt === "buf_u8") { emit([0x6a, 0x2d, 0x00, 0x00], "i32.add; i32.load8_u"); return "u8"; }
           emit([0x41, 0x03, 0x74, 0x6a, 0x2b, 0x03, 0x00], "i32.shl 3; i32.add; f64.load"); return "f64";
         }
         if (op === "put") {
-          const bt = emitExpr(a[0]); emitExpr(a[1]); emit([0xa7], "i32.wrap_i64");
-          if (bt === "buf_u8") { emit([0x6a], "i32.add"); emitExpr(a[2]); emit([0x3a, 0x00, 0x00], "i32.store8"); }
-          else { emit([0x41, 0x03, 0x74, 0x6a], "i32.shl 3; i32.add"); emitExpr(a[2]); emit([0x39, 0x03, 0x00], "f64.store"); }
+          const bt = emitExpr(a[0]); if (bt === "never") return "never";
+          if (emitExpr(a[1]) === "never") return "never"; emit([0xa7], "i32.wrap_i64");
+          if (bt === "buf_u8") { emit([0x6a], "i32.add"); if (emitExpr(a[2]) === "never") return "never"; emit([0x3a, 0x00, 0x00], "i32.store8"); }
+          else { emit([0x41, 0x03, 0x74, 0x6a], "i32.shl 3; i32.add"); if (emitExpr(a[2]) === "never") return "never"; emit([0x39, 0x03, 0x00], "f64.store"); }
           return "void";
         }
-        if (op === "print_i64") { emitExpr(a[0]); emit([0x10, ...uleb(0)], "call $env.print_i64"); return "void"; }
-        if (op === "print_f64") { emitExpr(a[0]); emit([0x10, ...uleb(1)], "call $env.print_f64"); return "void"; }
+        if (op === "print_i64") { if (emitExpr(a[0]) === "never") return "never"; emit([0x10, ...uleb(0)], "call $env.print_i64"); return "void"; }
+        if (op === "print_f64") { if (emitExpr(a[0]) === "never") return "never"; emit([0x10, ...uleb(1)], "call $env.print_f64"); return "void"; }
         const callee = mod.fnMap.get(op);
-        for (const arg of a) emitExpr(arg, inC);
+        for (const arg of a) { if (emitExpr(arg, inC) === "never") return "never"; }
         emit([0x10, ...uleb(fnIndex.get(op))], `call $${op}`);
         return callee.retType;
       }
@@ -717,9 +785,10 @@
       for (let i = 0; i < fn.body.length; i++) {
         const isLast = i === fn.body.length - 1;
         const stmt = fn.body[i];
-        if (alwaysReturns(stmt)) endedWithRet = true;
-        if (isLast && fn.retType !== "void" && !endedWithRet) {
-          emitExpr(stmt);
+        if (endedWithRet) break;
+        if (isLast && fn.retType !== "void" && !alwaysReturns(stmt)) {
+          const lt = emitExpr(stmt);
+          if (lt === "never") { endedWithRet = true; break; }
           if (fn.posts.length && tier !== "release") {
             if (resLocal === null) resLocal = allocLocal(WTYPE[fn.retType]);
             emit([0x21, ...uleb(resLocal)], "local.set $res");
@@ -728,8 +797,12 @@
           }
         } else {
           const st = emitExpr(stmt);
-          if (st !== "void" && !alwaysReturns(stmt)) emit([0x1a], "drop");
-          if (isLast && fn.retType === "void" && !endedWithRet && fn.posts.length && tier !== "release") {
+          if (st === "never" || alwaysReturns(stmt)) {
+            endedWithRet = true;
+            break;
+          }
+          if (st !== "void") emit([0x1a], "drop");
+          if (isLast && fn.retType === "void" && fn.posts.length && tier !== "release") {
             for (const post of fn.posts) emitContract(post, "post");
           }
         }
@@ -894,7 +967,7 @@
       env: {
         mem,
         print_i64(v) { stdout.push(v.toString()); },
-        print_f64(v) { stdout.push(v.toFixed(6)); },
+        print_f64(v) { stdout.push(Object.is(v, -0) ? "-0.000000" : v.toFixed(6)); },
         trap(id) {
           const m = contractMessages[id];
           trapError = { contract_violation: `${m.kind}:${m.expr}`, fn: m.fn, exit_code: 101 };
@@ -915,14 +988,18 @@
 
     const { instance } = await WebAssembly.instantiate(packedWasm, imports);
     const tRun0 = performance.now();
-    let exitCode = 0;
+    let exitCode = "0";
+    let posixExitCode = 0;
     if (typeof instance.exports.main === "function") {
       try {
         const ret = instance.exports.main();
-        exitCode = typeof ret === "bigint" ? Number(ret) : 0;
+        if (typeof ret === "bigint") {
+          exitCode = ret.toString();
+          posixExitCode = Number(BigInt.asUintN(8, ret));
+        }
       } catch (err) {
-        if (err && err.message === "KARYON_CONTRACT_TRAP") exitCode = 101;
-        else { runtimeError = String(err); exitCode = 1; }
+        if (err && err.message === "KARYON_CONTRACT_TRAP") { exitCode = "101"; posixExitCode = 101; }
+        else { runtimeError = String(err); exitCode = "1"; posixExitCode = 1; }
       }
     }
     const tRun1 = performance.now();
@@ -933,7 +1010,7 @@
 
     return {
       ok: true, mod, packedWasm, sections, idxObj, provObj, wat, pseudo, canonSrc,
-      stdout, exitCode, trapError, runtimeError,
+      stdout, exitCode, posixExitCode, trapError, runtimeError,
       timings: { checkMs: +(tCheck - t0).toFixed(2), buildMs: +(tBuild - t0).toFixed(2), runMs: +(tRun1 - tRun0).toFixed(2) },
     };
   }
