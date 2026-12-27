@@ -1,0 +1,62 @@
+(mod http_server
+  ; C-ABI foreign functions dynamically linked from libkaryon_net.so
+  (extern tcp_listen ((port i64)) i64 (net) "krn_tcp_listen")
+  (extern tcp_accept ((fd i64)) i64 (net) "krn_tcp_accept")
+  (extern tcp_read ((fd i64) (buf buf_u8) (cap i64)) i64 (net write) "krn_tcp_read")
+  (extern tcp_write_cstr ((fd i64) (body cstr)) i64 (net) "krn_tcp_write_cstr")
+  (extern tcp_close ((fd i64)) i64 (net) "krn_tcp_close")
+  (extern buf_starts_with ((buf buf_u8) (n i64) (prefix cstr)) i64 () "krn_buf_starts_with")
+
+  ; Pure () HTTP route classifier: guaranteed zero network, I/O, alloc, or write effects
+  (fn classify_route ((req buf_u8) (n i64)) i64 ()
+    (pre (>= n 0))
+    (post (&& (>= res 0) (<= res 2)))
+    (if (== (buf_starts_with req n "GET /health ") 1)
+      (ret 1))
+    (if (== (buf_starts_with req n "GET / ") 1)
+      (ret 2))
+    0)
+
+  ; Pure () response builder: maps route ID to static HTTP/1.1 response
+  (fn response_for ((route i64)) cstr ()
+    (if (== route 1)
+      (ret "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 15\r\nConnection: close\r\n\r\n{\"status\":\"ok\"}"))
+    (if (== route 2)
+      (ret "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 18\r\nConnection: close\r\n\r\nHello from Karyon\n"))
+    "HTTP/1.1 404 Not Found\r\nContent-Type: text/plain\r\nContent-Length: 10\r\nConnection: close\r\n\r\nNot Found\n")
+
+  ; Network + buffer-write effect boundary: handles one TCP client connection
+  (fn handle_client ((cfd i64) (buf buf_u8) (cap i64)) i64 (net write)
+    (pre (>= cfd 0))
+    (pre (> cap 0))
+    (let n (tcp_read cfd buf cap))
+    (if (> n 0)
+      (do
+        (let route (classify_route buf n))
+        (let resp (response_for route))
+        (tcp_write_cstr cfd resp)))
+    (tcp_close cfd)
+    n)
+
+  ; Top-level server loop: serves max_reqs connections on 127.0.0.1:port
+  (fn serve ((port i64) (max_reqs i64)) i64 (alloc net write io)
+    (pre (> port 0))
+    (pre (> max_reqs 0))
+    (let lfd (tcp_listen port))
+    (if (< lfd 0)
+      (ret lfd))
+    (let buf (new_u8 4096))
+    (mut served 0)
+    (while (< served max_reqs)
+      (let cfd (tcp_accept lfd))
+      (if (>= cfd 0)
+        (do
+          (handle_client cfd buf 4096)
+          (set served (+ served 1)))))
+    (free buf)
+    (tcp_close lfd)
+    (print_i64 served)
+    0)
+
+  (fn main () i64 (alloc net write io)
+    (serve 18099 3)))

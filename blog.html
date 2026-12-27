@@ -1,0 +1,2025 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Every Binary Should Carry Its Own Genome: Programming Languages in the Era of AI</title>
+<style>
+  :root {
+    --bg: #faf9f6;
+    --surface: #ffffff;
+    --ink: #1a1d21;
+    --muted: #5a6370;
+    --accent: #1d4ed8;
+    --accent-soft: #eff6ff;
+    --border: #e5e7eb;
+    --code-bg: #141820;
+    --code-ink: #e6edf3;
+    --inline-code-bg: #eef1f6;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1218;
+      --surface: #161b22;
+      --ink: #e6edf3;
+      --muted: #8b949e;
+      --accent: #60a5fa;
+      --accent-soft: #172554;
+      --border: #2a313c;
+      --code-bg: #0b0e14;
+      --code-ink: #e6edf3;
+      --inline-code-bg: #1f2633;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+    font-size: 18px;
+    line-height: 1.72;
+    -webkit-font-smoothing: antialiased;
+  }
+  .page {
+    max-width: 780px;
+    margin: 0 auto;
+    padding: 56px 24px 96px;
+  }
+  header {
+    margin-bottom: 36px;
+    padding-bottom: 24px;
+    border-bottom: 1px solid var(--border);
+  }
+  .eyebrow {
+    font-size: 13px;
+    font-weight: 600;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--accent);
+    margin-bottom: 12px;
+  }
+  h1 {
+    font-size: clamp(2rem, 4vw, 2.65rem);
+    line-height: 1.15;
+    letter-spacing: -0.025em;
+    margin: 0 0 16px;
+    font-weight: 800;
+  }
+  .subtitle {
+    font-size: 1.15rem;
+    line-height: 1.5;
+    color: var(--muted);
+    margin: 0 0 18px;
+  }
+  .meta {
+    font-size: 14px;
+    color: var(--muted);
+    display: flex;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  h2 {
+    font-size: 1.55rem;
+    line-height: 1.25;
+    letter-spacing: -0.015em;
+    margin: 48px 0 16px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+  }
+  h3 {
+    font-size: 1.18rem;
+    line-height: 1.35;
+    margin: 30px 0 10px;
+    color: var(--ink);
+  }
+  p { margin: 0 0 20px; }
+  ul, ol { margin: 0 0 22px; padding-left: 24px; }
+  li { margin-bottom: 10px; }
+  a { color: var(--accent); text-decoration: none; border-bottom: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); }
+  a:hover { border-bottom-color: var(--accent); }
+  code {
+    font-family: "JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-variant-ligatures: none;
+    font-size: 0.86em;
+    background: var(--inline-code-bg);
+    padding: 2px 6px;
+    border-radius: 5px;
+  }
+  details {
+    margin: 22px 0;
+    padding: 14px 18px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+  }
+  details[open] { padding-bottom: 16px; }
+  summary {
+    cursor: pointer;
+    font-weight: 650;
+    font-size: 0.96rem;
+    color: var(--accent);
+    list-style: none;
+  }
+  summary::-webkit-details-marker { display: none; }
+  summary::before {
+    content: "▸ ";
+    display: inline-block;
+    margin-right: 6px;
+    transition: transform 0.15s;
+  }
+  details[open] > summary::before { content: "▾ "; }
+  details > p:first-of-type { margin-top: 12px; }
+  details > p:last-child { margin-bottom: 0; }
+  .code-block {
+    position: relative;
+    margin: 24px 0;
+    border-radius: 10px;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    background: var(--code-bg);
+  }
+  .code-lang {
+    position: absolute;
+    top: 8px;
+    right: 12px;
+    font-size: 11px;
+    font-family: ui-monospace, monospace;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: #8b949e;
+  }
+  .code-block pre {
+    margin: 0;
+    padding: 20px 22px;
+    overflow-x: auto;
+    line-height: 1.5;
+  }
+  .code-block code {
+    background: transparent;
+    color: var(--code-ink);
+    padding: 0;
+    font-size: 14px;
+  }
+  .table-wrap {
+    overflow-x: auto;
+    margin: 26px 0;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    background: var(--surface);
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 14px;
+    line-height: 1.45;
+  }
+  th, td {
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border);
+    white-space: nowrap;
+  }
+  th {
+    font-weight: 650;
+    background: color-mix(in srgb, var(--surface) 92%, var(--accent));
+  }
+  tr:last-child td { border-bottom: none; }
+  blockquote {
+    margin: 24px 0;
+    padding: 14px 20px;
+    border-left: 3px solid var(--accent);
+    background: var(--accent-soft);
+    border-radius: 0 8px 8px 0;
+  }
+  blockquote p { margin: 0; }
+  footer {
+    margin-top: 64px;
+    padding-top: 24px;
+    border-top: 1px solid var(--border);
+    font-size: 14px;
+    color: var(--muted);
+  }
+  /* Interactive Karyon -> Wasm Playground */
+  .playground {
+    margin: 32px -24px;
+    padding: 22px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    box-shadow: 0 8px 30px rgba(0,0,0,0.05);
+  }
+  @media (max-width: 820px) { .playground { margin: 28px 0; padding: 16px; } }
+  .pg-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+  .pg-title { font-size: 1.08rem; font-weight: 750; letter-spacing: -0.01em; }
+  .pg-sub { font-size: 13px; color: var(--muted); }
+  .pg-presets { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+  .pg-pill {
+    font-size: 12.5px; padding: 5px 10px; border-radius: 999px; cursor: pointer;
+    border: 1px solid var(--border); background: var(--bg); color: var(--ink);
+    font-family: inherit; transition: all 0.12s;
+  }
+  .pg-pill:hover { border-color: var(--accent); color: var(--accent); }
+  .pg-pill.active { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
+  .pg-desc { font-size: 13px; color: var(--muted); margin: 0 0 10px; }
+  .pg-editor {
+    width: 100%; min-height: 250px; padding: 14px 16px; border-radius: 10px;
+    border: 1px solid var(--border); background: var(--code-bg); color: var(--code-ink);
+    font-family: "JetBrains Mono", "Fira Code", ui-monospace, monospace; font-variant-ligatures: none;
+    font-size: 13.5px; line-height: 1.5; resize: vertical; tab-size: 2;
+  }
+  .pg-bar { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin: 12px 0; }
+  .pg-btn {
+    padding: 8px 16px; border-radius: 8px; border: 1px solid var(--accent);
+    background: var(--accent); color: #fff; font-weight: 650; font-size: 13.5px;
+    cursor: pointer; font-family: inherit;
+  }
+  .pg-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .pg-btn:hover:not(:disabled) { filter: brightness(1.08); }
+  .pg-btn.sec { background: var(--bg); color: var(--ink); border-color: var(--border); font-weight: 500; }
+  .pg-btn.sec:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+  .pg-select {
+    padding: 7px 10px; border-radius: 8px; border: 1px solid var(--border);
+    background: var(--bg); color: var(--ink); font-size: 13px; font-family: inherit;
+  }
+  .pg-metrics {
+    display: flex; flex-wrap: wrap; gap: 14px; font-size: 12.5px; color: var(--muted);
+    padding: 9px 12px; border-radius: 8px; background: var(--bg); border: 1px solid var(--border);
+    margin-bottom: 12px; font-family: ui-monospace, monospace;
+  }
+  .pg-metrics b { color: var(--ink); }
+  .pg-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin-bottom: 12px; flex-wrap: wrap; }
+  .pg-tab {
+    background: transparent; border: none; border-bottom: 2px solid transparent;
+    padding: 8px 12px; font-size: 13px; font-weight: 600; color: var(--muted);
+    cursor: pointer; font-family: inherit;
+  }
+  .pg-tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+  .pg-panel { display: none; }
+  .pg-panel.active { display: block; }
+  .pg-pre {
+    margin: 0; padding: 14px 16px; border-radius: 8px; overflow-x: auto;
+    background: var(--code-bg); color: var(--code-ink); font-size: 13px; line-height: 1.48;
+    font-family: "JetBrains Mono", "Fira Code", ui-monospace, monospace; font-variant-ligatures: none;
+  }
+  .pg-err {
+    padding: 12px 14px; border-radius: 8px; border: 1px solid #ef4444;
+    background: color-mix(in srgb, #ef4444 9%, var(--surface)); font-size: 13.5px;
+  }
+  .pg-sec-bar { display: flex; height: 26px; border-radius: 7px; overflow: hidden; margin-bottom: 12px; gap: 2px; }
+  .pg-sec-seg {
+    display: flex; align-items: center; justify-content: center; color: #fff;
+    font-size: 11px; font-weight: 650; font-family: ui-monospace, monospace;
+    cursor: pointer; overflow: hidden; white-space: nowrap; padding: 0 4px;
+  }
+  .pg-sec-table { width: 100%; border-collapse: collapse; font-size: 13px; margin-bottom: 12px; }
+  .pg-sec-table th, .pg-sec-table td { padding: 7px 10px; border-bottom: 1px solid var(--border); text-align: left; }
+  .pg-sec-table tr { cursor: pointer; }
+  .pg-sec-table tr.sel { background: var(--accent-soft); }
+  .pg-badge { font-size: 11px; padding: 2px 7px; border-radius: 999px; font-weight: 600; }
+  .pg-badge.load { background: #dbeafe; color: #1e40af; }
+  .pg-badge.nonload { background: #ffedd5; color: #9a3412; }
+  .pg-fn-card {
+    padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px;
+    margin-bottom: 8px; background: var(--bg); font-size: 13.5px;
+  }
+  .pg-fn-top { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .pg-mini-btn {
+    font-size: 12px; padding: 4px 9px; border-radius: 6px; border: 1px solid var(--border);
+    background: var(--surface); color: var(--ink); cursor: pointer; font-family: inherit;
+  }
+  .pg-mini-btn:hover { border-color: var(--accent); color: var(--accent); }
+</style>
+</head>
+<body>
+<article class="page">
+  <header>
+    <div class="eyebrow">Origin Technology &middot; Research</div>
+    <h1>Every Binary Should Carry Its Own Genome: Programming Languages in the Era of AI</h1>
+    <p class="subtitle">What biology, chemistry, coding theory, and a working LLVM prototype taught me about self-carrying native executables for AI agents.</p>
+    <div class="meta">
+      <span>By David Kaplan</span>
+      <span>&middot;</span>
+      <span>2026-12-27</span>
+      <span>&middot;</span>
+      <span><a href="https://github.com/originsec/karyon" target="_blank" rel="noopener">github.com/originsec/karyon</a></span>
+    </div>
+  </header>
+
+  <p>I&#x27;ve been wondering a lot lately about programming languages in the era of AI.</p>
+<p>Most of the popular programming languages we use today share an underlying constraint: they were designed with our feeble human minds in mind. We use indentation and formatting rules so human eyes can trace scope. We reach for dynamic typing because it makes it easy for our feeble minds to sketch programs quickly. We write verbose keywords so that, six months from now, a human reading the file can still remember what it does. And at the other end of the pipeline, standard ahead-of-time (AOT) compilation drops us off a one-way cliff: once you compile your code into a stripped release binary, high-level types, side-effect boundaries, and contracts are normally gone.</p>
+<p>When autonomous AI agents start doing most of the reading, writing, and maintenance of software, almost all of those ergonomic compromises flip upside down.</p>
+<p>My very first thought when I started wondering about this was simple: if humans aren&#x27;t reading the code, why not skip high-level languages altogether and just have AI models read and write machine code directly? The real numbers shoot that idea down immediately. Take a <code>240x240</code> dense matrix multiply compiled to native <code>x86_64</code> machine code and disassemble just the user functions: under a real 128K-vocabulary BPE tokenizer, that disassembly takes <strong>14,314 BPE tokens</strong>. The same program in canonical Karyon source takes <strong>499 BPE tokens</strong>, and its folded agent interface view takes just <strong>202 BPE tokens</strong>—roughly <strong>71× smaller</strong> than the assembly. Machine code doesn&#x27;t just blow up context windows; it strips away types, side-effect boundaries, and contracts. Trying to maintain a compiled binary by reading raw assembly is a terrible way to spend an agent&#x27;s context budget.</p>
+<p>So we still want a concise, high-level representation. At the same time, if we don&#x27;t have to optimize for human dynamic ergonomics, we don&#x27;t need to pay the execution-speed penalty of an interpreted language like scalar Python—and we don&#x27;t necessarily need the runtime startup and profiling machinery of a speculative JIT compiler either (even though warmed JIT loops can get close to native speed). Straight ahead-of-time compilation to native machine code is right there on the table.</p>
+<p>Wait: if AOT compilation to native code is on the table, why aren&#x27;t C and Rust already the end of the story? They&#x27;re genuinely great—especially Rust, which gives you memory safety that my prototype doesn&#x27;t have yet. The catch is that standard AOT binaries are still detached from their source. Hand an autonomous agent a deployed executable on a server, and it has to hunt down the matching Git repository, check out the exact commit, reconstruct the compiler flags, and hope nothing drifted between source and binary.</p>
+<p>That led me to a much more specific question: <strong>what if every compiled native binary carried (or cryptographically pointed to) a compact, canonical, lazily readable representation of its own source right inside the executable?</strong> Has anyone already built something like this? And—a slightly wild question I couldn&#x27;t stop thinking about—is there anything in biology, chemistry, or information theory that already solved a version of this problem?</p>
+<p>Before we dive in, a quick heads-up: this post wanders through a lot of terms from compiler theory, Linux binary formats, molecular biology, computational chemistry, and coding theory. If a lot of these concepts are unfamiliar, you&#x27;re in good company—I wasn&#x27;t familiar with most of this stuff either before digging into it. I&#x27;ll try to explain each idea briefly with concrete examples as we go, and I&#x27;ve tucked deeper primers into expandable boxes so you can open them when you&#x27;re curious and skip right past them when you aren&#x27;t.</p>
+<details>
+<summary>Primer: AOT Compilation vs. Interpreters vs. JITs (and why it matters here)</summary>
+<p>An <strong>interpreter</strong> (for example, CPython running scalar Python loops) executes bytecode step by step at runtime, trading raw execution speed for flexibility. A <strong>Just-In-Time (JIT) compiler</strong> (such as V8 in Node.js or HotSpot on the JVM) compiles hot code paths to machine code while the program runs; warmed JIT loops can approach native speed, while paying runtime startup and profiling overhead. An <strong>Ahead-of-Time (AOT) compiler</strong> (like <code>clang</code> for C or <code>rustc</code> for Rust) compiles everything ahead of time to native CPU instructions for fast startup and peak throughput, typically leaving behind an executable that can&#x27;t be reversed back to clean source unless extra metadata is embedded.</p>
+</details>
+<h2>Checking Prior Art First: What Already Exists (and What Doesn&#x27;t)</h2>
+<p>Whenever you get excited about an idea like this, the first thing you should do is check who already beat you to it. Digging through the literature, it turns out that none of the individual building blocks here were invented out of thin air—a bunch of brilliant systems already solved pieces of this in separate silos:</p>
+<ul><li><strong>Mobile Code and Embedded Representations:</strong> Back in 1997, Michael Franz and Thomas Kistler introduced <a href="https://dl.acm.org/doi/10.1145/265563.265576" target="_blank" rel="noopener">Slim Binaries</a>, shipping compressed portable ASTs compiled at load time, later refined into typed SSA form in <a href="https://dl.acm.org/doi/10.1145/378795.378825" target="_blank" rel="noopener">SafeTSA</a> (Amme et al., 2001). <a href="https://dl.acm.org/doi/10.1145/3062341.3062363" target="_blank" rel="noopener">WebAssembly</a> (introduced at PLDI 2017; W3C Recommendation 2019) standardized portable sandboxed bytecode with arbitrary custom sections. On native binaries, LLVM&#x27;s <code>-gembed-source</code> vendor extension to <a href="https://dwarfstd.org/dwarf5std.html" target="_blank" rel="noopener">DWARF 5</a> embeds raw source text inside <code>.debug_line_str</code>, while Apple bitcode and CUDA fatbins carry lower-level IR/PTX alongside native machine code. <a href="https://slsa.dev/" target="_blank" rel="noopener">SLSA</a> standardizes build provenance metadata.</li><li><strong>Content-Addressed Code and Projectional Views:</strong> <a href="https://www.unison-lang.org/" target="_blank" rel="noopener">Unison</a> (a garbage-collected language with an experimental native backend) identifies immutable definitions by semantic content hash in an external database so renaming never breaks dependencies, and Maziarz et al. formalized <a href="https://dl.acm.org/doi/10.1145/3453483.3454088" target="_blank" rel="noopener">Hashing Modulo Alpha-Equivalence</a> (PLDI 2021). Treating human syntax as a deterministic view projected over canonical structure goes back to structure editors like <a href="https://dl.acm.org/doi/10.1145/3290327" target="_blank" rel="noopener">Hazel</a>.</li><li><strong>Verified Code and Effect Systems:</strong> <a href="https://dl.acm.org/doi/10.1145/263699.263712" target="_blank" rel="noopener">Proof-Carrying Code</a> (Necula &amp; Lee, 1996; Necula, 1997) attaches explicit machine-checkable proof objects to native code, whereas <a href="https://dl.acm.org/doi/10.1145/268946.268954" target="_blank" rel="noopener">Typed Assembly Language</a> (Morrisett et al., 1998) encodes safety directly in a typed assembly type system—both delivering real load-time memory safety far stronger than my current prototype. Static effect annotations trace back to <a href="https://dl.acm.org/doi/10.1145/73560.73564" target="_blank" rel="noopener">Lucassen &amp; Gifford</a> (POPL 1988), whereas full algebraic effects with resumable handlers appear in languages like <a href="https://dl.acm.org/doi/10.1145/3009837.3009872" target="_blank" rel="noopener">Koka</a> (Leijen, 2017).</li><li><strong>AI-Oriented Languages and Constrained Generation:</strong> <a href="https://dl.acm.org/doi/10.1145/3643795.3648376" target="_blank" rel="noopener">MoonBit</a> (Fei et al., LLM4Code 2024) focuses on fast incremental builds and <code>.mbti</code> interface files for agents; <a href="https://moglang.org/" target="_blank" rel="noopener">Mog</a> targets compact capability-sandboxed agent plugins; <a href="https://arxiv.org/abs/2312.14950" target="_blank" rel="noopener">TypeFly / MiniSpec</a> trims token latency for robotic planning; <a href="https://arxiv.org/abs/2510.24799" target="_blank" rel="noopener">Compiler.next</a> explores search-based compilation of foundation-model pipelines; <a href="https://dl.acm.org/doi/10.1145/3650212.3680347" target="_blank" rel="noopener">AI Coders Are Among Us</a> (Sun et al., ISSTA 2024) studies token-efficient grammars; and <a href="https://dl.acm.org/doi/10.1145/3729274" target="_blank" rel="noopener">Type-Constrained Code Generation</a> (Mündler et al., PLDI 2025) enforces type soundness during LLM decoding.</li></ul>
+<p>The narrow gap I wanted to explore was combining <strong>seekable per-function lazily compressed canonical source</strong>, <strong>alpha-normalized 256-bit content hashing</strong>, <strong>static effect annotations and contracts</strong>, and <strong><code>SHF_ALLOC</code> section-digest verification</strong> directly inside a native AOT ELF64 executable built specifically for source-less agent inspection and rebuilds.</p>
+<p>And a fair question every systems engineer will ask right away: <em>why bother inventing a new language at all instead of just running <code>objcopy --add-section .src.zst=main.c.zst</code> on a C binary?</em> I benchmarked that exact baseline below. Plain <code>.src.zst</code> is indeed smaller (<code>+400</code> to <code>+536</code> bytes on disk, versus Karyon&#x27;s <code>+2,000</code> to <code>+2,712</code> bytes). What Karyon&#x27;s extra <code>1.6–2.2 KB</code> buys is a seekable pre-parsed interface index with per-function byte slices for lazy unfolding, semantic content hashes, explicit effect/contract headers, and <code>SHF_ALLOC</code> section-digest verification. In fact, applying this same three-section container format to existing C or Rust binaries is probably the most practical next step after this prototype.</p>
+<h2>What Biology, Chemistry, and Coding Theory Taught Me</h2>
+<p>One of the coolest parts of working through this was stepping outside computer science and asking whether other disciplines had already wrestled with the exact same trade-offs. Three fields handed me analogies that directly shaped the design—they&#x27;re engineering intuition rather than formal proofs, and keeping the science accurate matters.</p>
+<h3>Molecular Biology: Co-Packaging and Chromatin Folding</h3>
+<p>In 1970, Francis Crick articulated the <a href="https://www.nature.com/articles/227561a0" target="_blank" rel="noopener">Central Dogma of Molecular Biology</a>: sequence information transfers from nucleic acid (DNA/RNA) to protein, and does not transfer backward from protein sequence to nucleic acid. Folded enzymes run biochemistry at blistering speed, just like native machine code runs at full silicon speed—and in neither world do you reverse-engineer the folded machine to edit its blueprint.</p>
+<p>Independently of the Central Dogma, eukaryotic cells evolved a storage architecture that blew my mind once I saw the parallel. Cells co-package DNA in the nucleus and transcribe blueprints out to cytoplasmic ribosomes to synthesize proteins. A human haploid genome contains roughly 3 billion base pairs (about 6 billion in a diploid somatic cell). Scanning all of that linearly every time a cell needs one enzyme would be wildly impractical. Instead, eukaryotic cells wind DNA tightly into <strong>chromatin</strong>, keeping most regions selectively inaccessible in any given cell type while exposing compact regulatory regions (promoters and enhancers) that open specific genes on demand.</p>
+<details>
+<summary>Primer: How Chromatin Folding Maps Directly to Karyon's ELF Sections</summary>
+<p>In Karyon, the <code>.karyon.ast</code> ELF section plays the role of packed DNA: each function&#x27;s canonical source is independently compressed into its own <code>zstd</code> slice and stored folded on disk. The <code>.karyon.idx</code> ELF section acts as the exposed regulatory chromatin index: it contains only function names, parameter/return types, effect sets, contracts, 256-bit hashes, and exact <code>(ast_offset, ast_zstd_len)</code> byte pointers. When an agent runs <code>karyon inspect --agent</code>, the CLI seeks directly to <code>.karyon.idx</code> and <code>.karyon.prov</code> without reading <code>.text</code> or decompressing any function body. Only when the agent runs <code>karyon unfold &lt;bin&gt; &lt;hash&gt;</code> does Karyon seek straight to <code>sh_offset + ast_offset</code> and decompress that single function&#x27;s slice—just as Claude decompressed 74 of 321 compressed bytes in <code>metrics_bin</code> below.</p>
+</details>
+<h3>Computational Chemistry: InChI and SELFIES</h3>
+<p>Chemists ran into the AI-representation problem years before coding agents went mainstream, and two chemical formats taught me opposite lessons:</p>
+<ul><li><strong><a href="https://jcheminf.biomedcentral.com/articles/10.1186/s13321-015-0068-4" target="_blank" rel="noopener">InChI (IUPAC International Chemical Identifier)</a>:</strong> Because the same molecule can be drawn or serialized in dozens of ways, InChI canonicalizes molecular connectivity into a deterministic layered identifier, which is hashed via SHA-256 into the fixed-length <code>InChIKey</code>. That directly inspired Karyon&#x27;s alpha-normalized content hashing.</li><li><strong><a href="https://iopscience.iop.org/article/10.1088/2632-2153/aba947" target="_blank" rel="noopener">SELFIES</a>:</strong> Early generative chemistry models trained on compact <code>SMILES</code> strings often emitted broken syntax or impossible valences. SELFIES solved this with a state-machine encoding guaranteeing syntactic and valence-constrained molecular <em>graph</em> validity (though not chemical stability or synthesizability), at a character-length verbosity trade-off. The lesson for me was not to build an over-constrained 100%-valid string encoding, but to pair a small, unambiguous S-expression grammar with a fast deterministic static checker emitting structured JSON diagnostics.</li></ul>
+<details>
+<summary>Primer: Alpha-Normalized Content Hashing and Tarjan SCCs</summary>
+<p>If you rename every local variable in a function from <code>p</code> to <code>prime_candidate</code> and reformat all whitespace, the function computes the exact same thing. Karyon normalizes each function using a lexical scope stack (covering parameters, <code>let</code>, <code>mut</code>, <code>for</code>, <code>do</code>, <code>if</code> branches, and <code>while</code> bodies) that maps local bindings to deterministic positional slots (<code>$0</code>, <code>$1</code>, ...), replaces non-recursive callees with their full 256-bit SHA-256 hashes, and detects mutually recursive cycles via Tarjan&#x27;s strongly connected components algorithm (excluding loop binders from call edges and breaking symmetric ties by codepoint name order) before hashing the cycle and each member to 256-bit SHA-256. Reformatting or renaming locals leaves the hash identical; changing logic—or changing a callee—ripples upward automatically.</p>
+</details>
+<h3>Coding Theory: Why Stochastic Models Need Structured Redundancy</h3>
+<p>When I first started thinking about an AI-native language, my instinct was to make it as hyper-terse as possible to cram more code into a context window. Coding theory talked me straight out of that.</p>
+<p>Large language models are &quot;noisy&quot; (this is what we mean by stochastic): they probabilistically sample tokens rather than copying bits deterministically. In coding theory, stripping redundancy packs valid codewords closer together. When a language has minimum code distance 1, <em>some</em> pairs of distinct valid programs differ by a single symbol—meaning an accidental single-token slip can silently compile as a different valid program instead of raising an error. (To be exact: even Karyon still has global minimum edit distance 1, since changing literal <code>2</code> to <code>3</code> is valid, and formal error-detection bounds guarantee catching d-1 errors for distance d.)</p>
+<p>Static typing, explicit numeric conversions, immutable variable bindings, and declared side-effect sets add a modest token and authoring cost, but they act as <strong>error-detecting</strong> checks (not error-correcting; the compiler deterministically flags structural mistakes and the agent uses the structured JSON diagnostic to repair them).</p>
+<details>
+<summary>Primer: Code Distance vs. Shannon's Noisy-Channel Theorem</summary>
+<p>Shannon&#x27;s 1948 noisy-channel coding theorem establishes theoretical limits on reliable communication rates over a noisy channel. Static checking in a programming language works on a simpler coding-theory intuition: <strong>code distance</strong>. By adding structural constraints (types, immutability, effect annotations), we carve invalid rejection space <em>between</em> valid programs so many accidental single-token edits fall into the rejected gap and get caught before execution.</p>
+</details>
+<h2>Building Karyon: A Working Prototype</h2>
+<p>Rather than just writing a thought piece, I wanted to see what happens when you actually build this thing end to end. So I built <strong>Karyon</strong> (Greek: <em>nucleus</em>)—a roughly 2,050-line Python compiler, static checker, alpha-normalized content-hasher, LLVM IR backend, and self-carrying Linux ELF64 container toolchain. Everything (code, benchmarks, tests, agent transcripts, and the arXiv-format LaTeX preprint) is open source at <a href="https://github.com/originsec/karyon" target="_blank" rel="noopener">github.com/originsec/karyon</a>.</p>
+<h3>The Language (899 Real BPE Tokens in <code>SPEC.md</code>)</h3>
+<p>Karyon uses an unambiguous prefix S-expression grammar whose complete prompt-ready specification (<code>SPEC.md</code>, reproduced in full at the bottom of this post) takes <strong>899 real BPE tokens</strong> (<code>2,718</code> characters):</p>
+<ul><li><strong>Strict static types:</strong> Value types are <code>i64</code>, <code>f64</code>, <code>u8</code>, <code>bool</code>, <code>buf_u8</code>, and <code>buf_f64</code> (<code>void</code> is return-only). Local <code>let</code> (immutable) and <code>mut</code> (mutable) bindings infer their types, numeric casts (<code>i2f</code>, <code>f2i</code>, <code>i2u8</code>, <code>u82i</code>) are always explicit, float literals must be finite, and buffers are not comparable.</li><li><strong>Static effect annotations (not full algebraic effects):</strong> Each function declares an effect subset from <code>{alloc, write, io}</code>. Heap allocation and <code>free</code> require <code>alloc</code>; buffer writes (<code>put</code>) require <code>write</code>; printing requires <code>io</code>. Calling <code>g</code> from <code>f</code> requires <code>effects(g) ⊆ effects(f)</code>. Because <code>put</code> requires <code>write</code>, an empty effect set <code>()</code> genuinely rules out allocation, I/O, and buffer writes transitively (while still permitting local <code>mut</code> state and reads from caller-supplied buffers).</li><li><strong>Pure <code>pre</code>/<code>post</code> contracts:</strong> Contracts must typecheck as <code>bool</code> under <code>()</code>, and postconditions evaluate against the function&#x27;s original entry parameter bindings plus <code>res</code> (for buffers, preserving the pointer binding rather than snapshotting buffer contents). In <strong>Tier 0 (<code>fast</code>)</strong>, contracts compile to runtime traps emitting JSON diagnostics and exit code <code>101</code>. In <strong>Tier 1 (<code>release</code>)</strong>, contracts are cleanly elided—I deliberately avoid lowering unverified preconditions to <code>@llvm.assume</code>, because an incorrect LLM-written precondition would become LLVM undefined behavior.</li></ul>
+<p>Here is the <a href="https://en.wikipedia.org/wiki/Sieve_of_Eratosthenes" target="_blank" rel="noopener">Sieve of Eratosthenes</a> written in Karyon:</p>
+<div class="code-block"><span class="code-lang">karyon</span><pre><code>(mod sieve
+  (fn mark_composites ((flags buf_u8) (n i64)) void (write)
+    (pre (&gt; n 1))
+    (mut p 2)
+    (while (&lt;= (* p p) n)
+      (if (== (get flags p) (i2u8 0))
+        (for (m (* p p) (+ n 1) p)
+          (put flags m (i2u8 1))))
+      (set p (+ p 1))))
+
+  (fn count_primes ((n i64)) i64 (alloc write)
+    (pre (&gt; n 1))
+    (post (&gt;= res 0))
+    (let flags (new_u8 (+ n 1)))
+    (mark_composites flags n)
+    (mut cnt 0)
+    (for (i 2 (+ n 1))
+      (if (== (get flags i) (i2u8 0))
+        (set cnt (+ cnt 1))))
+    (free flags)
+    cnt)
+
+  (fn main () i64 (alloc io write)
+    (print_i64 (count_primes 5000000))
+    0))</code></pre></div>
+<p>You can&#x27;t miss each function&#x27;s side-effect boundary: <code>mark_composites</code> writes to its caller&#x27;s buffer (<code>(write)</code>), <code>count_primes</code> allocates and frees scratch memory (<code>(alloc write)</code>), and <code>main</code> prints the result (<code>(alloc io write)</code>). If an agent accidentally drops a <code>print_i64</code> call inside an effect-free <code>()</code> function like Mandelbrot&#x27;s <code>in_set</code>, the compiler rejects it statically with structured JSON:</p>
+<div class="code-block"><span class="code-lang">json</span><pre><code>{&quot;ok&quot;: false, &quot;errors&quot;: [{
+  &quot;code&quot;: &quot;E_EFFECT&quot;, &quot;fn&quot;: &quot;in_set&quot;,
+  &quot;node&quot;: &quot;(print_i64 k)&quot;, &quot;expected&quot;: &quot;io&quot;, &quot;actual&quot;: &quot;[]&quot;,
+  &quot;message&quot;: &quot;Operation requires effect &#x27;io&#x27; not declared in function signature&quot;
+}]}</code></pre></div>
+<h3>Human Readability as a View (Not the Storage Format)</h3>
+<p>Karyon stores canonical S-expressions inside the binary, not human-formatted code. If you do want a familiar indented view, <code>karyon.py view sieve_bin --fn count_primes</code> projects the embedded AST into clean pseudocode directly from the compiled executable:</p>
+<div class="code-block"><span class="code-lang">pseudocode</span><pre><code>fn count_primes(n: i64) -&gt; i64  // #64625ead2e4c [alloc+write]
+  requires (n &gt; 1)
+  ensures  (res &gt;= 0)
+{
+  let flags = new_u8((n + 1))
+  mark_composites(flags, n)
+  let mut cnt = 0
+  for i in 2..(n + 1) {
+    if (flags[i] == i2u8(0)) {
+      cnt = (cnt + 1)
+    }
+  }
+  free(flags)
+  cnt
+}</code></pre></div>
+<p>My honest expectation going forward is that we won&#x27;t have manual human auditors reading source files by hand for much longer, and if a human audit is ever needed, we&#x27;ll likely use LLMs to translate and explain the system&#x27;s view for us anyway. Still, because it&#x27;s useful to have a deterministic escape hatch that doesn&#x27;t depend on a model to inspect what&#x27;s inside a binary, Karyon includes this zero-LLM projector out of the box.</p>
+<h3>How the Self-Carrying ELF64 Binary Works on Disk</h3>
+<p>Once Karyon IR is compiled to native <code>x86_64</code> via <code>clang</code>, the toolchain appends three custom sections with <code>objcopy</code> using <code>contents,readonly</code> flags (explicitly omitting <code>SHF_ALLOC</code> / <code>A</code>). You can verify this directly with <code>readelf -SW</code> on the compiled <code>sieve</code> binary:</p>
+<div class="code-block"><span class="code-lang">text</span><pre><code>  [Nr] Name              Type            Address          Off    Size   ES Flg Lk Inf Al
+  [12] .text             PROGBITS        0000000000001060 001060 0005f7 00  AX  0   0 16
+  [14] .rodata           PROGBITS        0000000000002000 002000 00000a 00   A  0   0  4
+  [25] .data             PROGBITS        0000000000004018 003018 000010 00  WA  0   0  8
+  [28] .karyon.ast       PROGBITS        0000000000000000 003043 000180 00      0   0  1
+  [29] .karyon.idx       PROGBITS        0000000000000000 0031c3 000356 00      0   0  1
+  [30] .karyon.prov      PROGBITS        0000000000000000 003519 00021d 00      0   0  1</code></pre></div>
+<p>Look at the <code>Flg</code> column: <code>.text</code>, <code>.rodata</code>, and <code>.data</code> carry <code>A</code> (<code>SHF_ALLOC</code>), so they live inside <code>PT_LOAD</code> segments mapped by the Linux kernel loader. The three <code>.karyon.*</code> sections have an empty <code>Flg</code> column and virtual address <code>0x0</code>, so the kernel ignores them at process launch (just like <code>.debug_*</code> or <code>.comment</code> sections).</p>
+<details>
+<summary>Primer: What Integrity Verification Checks (and What It Doesn't)</summary>
+<p>The <code>karyon.py verify</code> command checks and exits with status <code>1</code> on any failure:</p>
+<ol><li>All <code>.karyon.*</code> sections are unique and have <code>SHF_ALLOC == 0</code></li><li><code>alloc_sections_sha256</code> matches a freshly computed SHA-256 over every <code>SHF_ALLOC</code> ELF section in table order (note: this hashes <code>SHF_ALLOC</code> sections, not ELF/program headers or entry points)</li><li>Provenance metadata (<code>format</code>, <code>module</code>, <code>ast_embedded</code>, <code>ast_zstd_bytes</code>) matches the container and every per-function <code>zstd</code> slice in <code>.karyon.ast</code> forms an exact non-overlapping single-frame partition whose parsed function name matches its index entry</li><li>Re-hashing <code>.karyon.ast</code> reproduces the 256-bit Merkle root, and every signature, effect set, and contract in <code>.karyon.idx</code> matches the AST</li></ol>
+<p>With <code>--no-embed</code>, both <code>.karyon.ast</code> and <code>.karyon.idx</code> are omitted and <code>verify</code> honestly reports <code>&quot;skipped_stripped&quot;</code>. Note that <code>--no-embed</code> does not strip native symbol tables or Tier-0 <code>.rodata</code> contract trap strings (full confidentiality requires Tier-1 builds plus symbol stripping). Also: without an external cryptographic signature or reproducible build, self-contained digests protect against accidental corruption and partial edits, <em>not</em> an adversary who replaces both <code>.text</code> and <code>.karyon.prov</code> together; and GNU <code>strip --strip-all</code> preserves <code>.karyon.*</code> sections, whereas <code>llvm-strip --strip-all</code> removes them.</p>
+</details>
+<h3>An Explicit Safety Caveat: Karyon Is Not Memory-Safe</h3>
+<p>Before seeing it in action or looking at numbers, I want to be completely transparent about a major limitation of this initial prototype: <strong>Karyon is not memory-safe.</strong> Buffer <code>get</code>/<code>put</code> operations perform no bounds checks, <code>free</code> does not prevent use-after-free or double-free, <code>calloc</code> null returns are unchecked, and signed integer division/remainder by zero, <code>INT64_MIN / -1</code>, <code>INT64_MIN % -1</code>, and out-of-range <code>f2i</code> inherit LLVM undefined behavior. Rust, one of our benchmark baselines, prevents that class of memory bugs via compile-time ownership checks combined with runtime bounds checks. Closing this gap in Karyon will require tracked buffer lengths and affine/linear ownership.</p>
+
+<section class="playground" id="karyon-playground">
+  <div class="pg-head">
+    <div class="pg-title">Try Karyon Live in Your Browser (Karyon &rarr; Self-Carrying .wasm Compiler)</div>
+    <div class="pg-sub">Separate client-side JS &rarr; WebAssembly compiler mirroring Karyon semantics + custom <code>karyon.*</code> sections with lazy per-function unfolding. Browser sandbox uses a 32 MiB bump arena (<code>free</code> is a no-op) and runs synchronously on the page thread.</div>
+  </div>
+  <div class="pg-presets" id="pg-presets"></div>
+  <p class="pg-desc" id="pg-desc"></p>
+  <textarea class="pg-editor" id="pg-editor" spellcheck="false"></textarea>
+  <div class="pg-bar">
+    <button class="pg-btn" id="pg-run">Compile &amp; Run (.wasm)</button>
+    <select class="pg-select" id="pg-tier">
+      <option value="fast">Tier 0: fast (runtime contract traps ON)</option>
+      <option value="release">Tier 1: release (contracts cleanly elided)</option>
+    </select>
+    <button class="pg-btn sec" id="pg-dl">Download .wasm</button>
+  </div>
+  <div class="pg-metrics" id="pg-metrics">Click <b>Compile &amp; Run (.wasm)</b> to build and inspect a self-carrying WebAssembly binary.</div>
+  <div class="pg-tabs" id="pg-tabs">
+    <button class="pg-tab active" data-tab="out">Output &amp; Diagnostics</button>
+    <button class="pg-tab" data-tab="bin">Binary Sections &amp; Hex</button>
+    <button class="pg-tab" data-tab="idx">Chromatin Index (.karyon.idx)</button>
+    <button class="pg-tab" data-tab="view">Human View (karyon view)</button>
+    <button class="pg-tab" data-tab="wat">Generated WAT Preview</button>
+    <button class="pg-tab" data-tab="patch">Binary-to-Binary Patcher</button>
+  </div>
+  <div class="pg-panel active" data-panel="out"><div id="pg-out"></div></div>
+  <div class="pg-panel" data-panel="bin"><div id="pg-bin"></div></div>
+  <div class="pg-panel" data-panel="idx"><div id="pg-idx"></div></div>
+  <div class="pg-panel" data-panel="view"><pre class="pg-pre" id="pg-view"></pre></div>
+  <div class="pg-panel" data-panel="wat"><pre class="pg-pre" id="pg-wat"></pre></div>
+  <div class="pg-panel" data-panel="patch">
+    <p class="pg-desc">Edit a single function directly inside the compiled <code>.wasm</code> binary (reconstructed from its custom sections) and rebuild:</p>
+    <div class="pg-bar" style="margin-top:0;">
+      <select class="pg-select" id="pg-patch-fn"></select>
+      <button class="pg-btn" id="pg-patch-go">Rebuild Patched Binary</button>
+    </div>
+    <textarea class="pg-editor" id="pg-patch-editor" style="min-height:150px;" spellcheck="false"></textarea>
+    <div id="pg-patch-status" style="margin-top:10px;"></div>
+  </div>
+</section>
+
+<h2>The Empirical Numbers</h2>
+<p>All benchmarks below were run on an AMD Ryzen 9 7900X (<code>x86_64</code>, Linux 7.3.6) with <code>clang 23.1.5</code>, <code>rustc 1.97.1</code>, <code>Node.js v26.13.1</code>, and <code>Python 3.14.10</code>. All 11 targets per benchmark were verified to produce identical printed outputs (<code>sieve</code>: N = 5,000,000, output <code>348513</code>, 3 functions; <code>mandelbrot</code>: 800x800, output <code>108635</code>, 3 functions; <code>matmul</code>: 240x240 dense <code>f64</code>, output <code>3382138.612070</code>, 5 functions).</p>
+<h3>1. Runtime Speed, Ablations, and Compile Latency</h3>
+<p>To separate process startup from JIT speed, I measured Node.js V8 both as a cold subprocess (Node&#x27;s empty startup alone takes a median <code>19.47 ms</code>) and warmed in-process. Table cells show median runtime (and IQR in parentheses) over N = 30 runs for Karyon Tier 1 packed/clean, N = 15 for other native and V8 targets, and N = 3 for Python; compile times are medians over N = 5 warm-cache builds. Bold marks the fastest median in each row.</p>
+<div class="table-wrap"><table><thead><tr><th style="text-align:left">Benchmark</th><th style="text-align:right">Py3 in-proc</th><th style="text-align:right">V8 subproc</th><th style="text-align:right">V8 in-proc</th><th style="text-align:right">C <code>-O0</code></th><th style="text-align:right">C <code>-O3</code></th><th style="text-align:right">Rust <code>-O3</code></th><th style="text-align:right">Karyon T0</th><th style="text-align:right">Karyon T1 packed</th><th style="text-align:right">Karyon T1 clean</th><th style="text-align:right">T1 ext / no-FMA</th><th style="text-align:right">T1 / C <code>-O3</code></th></tr></thead><tbody><tr><td style="text-align:left"><code>sieve</code> run (ms)</td><td style="text-align:right">311.52 (4.06)</td><td style="text-align:right">35.41 (2.27)</td><td style="text-align:right">10.14 (0.32)</td><td style="text-align:right">23.83 (1.02)</td><td style="text-align:right"><strong>6.41</strong> (0.41)</td><td style="text-align:right">8.30 (0.43)</td><td style="text-align:right">27.93 (1.33)</td><td style="text-align:right">6.68 (0.46)</td><td style="text-align:right">6.55 (0.51)</td><td style="text-align:right">6.51 / 6.62</td><td style="text-align:right">1.04×</td></tr><tr><td style="text-align:left"><code>mandelbrot</code> run (ms)</td><td style="text-align:right">1978.64 (46.71)</td><td style="text-align:right">69.14 (3.40)</td><td style="text-align:right">43.12 (0.50)</td><td style="text-align:right">123.55 (0.98)</td><td style="text-align:right">43.26 (0.34)</td><td style="text-align:right">44.66 (0.51)</td><td style="text-align:right">123.49 (0.64)</td><td style="text-align:right"><strong>39.94</strong> (0.40)</td><td style="text-align:right">39.99 (0.62)</td><td style="text-align:right">40.32 / 44.53</td><td style="text-align:right">0.92×</td></tr><tr><td style="text-align:left"><code>matmul</code> run (ms)</td><td style="text-align:right">1488.78 (42.49)</td><td style="text-align:right">40.79 (3.98)</td><td style="text-align:right">11.71 (0.70)</td><td style="text-align:right">19.18 (4.04)</td><td style="text-align:right">1.84 (0.22)</td><td style="text-align:right">2.14 (0.20)</td><td style="text-align:right">20.92 (0.57)</td><td style="text-align:right">1.86 (0.12)</td><td style="text-align:right"><strong>1.82</strong> (0.14)</td><td style="text-align:right">2.28 / 1.89</td><td style="text-align:right">1.01×</td></tr><tr><td style="text-align:left"><code>sieve</code> compile (ms)</td><td style="text-align:right">—</td><td style="text-align:right">—</td><td style="text-align:right">—</td><td style="text-align:right"><strong>46.81</strong></td><td style="text-align:right">58.73</td><td style="text-align:right">68.00</td><td style="text-align:right">54.92</td><td style="text-align:right">69.03</td><td style="text-align:right">—</td><td style="text-align:right">—</td><td style="text-align:right">—</td></tr><tr><td style="text-align:left"><code>mandelbrot</code> compile (ms)</td><td style="text-align:right">—</td><td style="text-align:right">—</td><td style="text-align:right">—</td><td style="text-align:right"><strong>45.48</strong></td><td style="text-align:right">51.83</td><td style="text-align:right">61.32</td><td style="text-align:right">55.78</td><td style="text-align:right">63.70</td><td style="text-align:right">—</td><td style="text-align:right">—</td><td style="text-align:right">—</td></tr><tr><td style="text-align:left"><code>matmul</code> compile (ms)</td><td style="text-align:right">—</td><td style="text-align:right">—</td><td style="text-align:right">—</td><td style="text-align:right"><strong>46.44</strong></td><td style="text-align:right">66.60</td><td style="text-align:right">82.32</td><td style="text-align:right">55.12</td><td style="text-align:right">78.99</td><td style="text-align:right">—</td><td style="text-align:right">—</td><td style="text-align:right">—</td></tr></tbody></table></div>
+<p>Four honest takeaways from this table:</p>
+<ol><li><strong>C-parity native speed plus two controlled ablations.</strong> Karyon and C both compile through <code>clang 23.1.5 -O3 -march=native</code>, landing at <code>0.92×–1.04×</code> of C. Two controlled ablations explain the details: toggling <code>internal</code> linkage off on <code>matmul</code> slows Karyon from <code>1.86 ms</code> (<code>1.01×</code> C) to <code>2.28 ms</code> (<code>1.24×</code> C), directly confirming linkage as the reason an earlier external-linkage build lagged; and disabling FMA contraction (<code>--no-fma</code>) slows <code>mandelbrot</code> from <code>39.94 ms</code> (<code>0.92×</code> C) to <code>44.53 ms</code> (<code>1.03×</code> C), showing that the <code>0.92×</code> win depends on FMA contraction.</li><li><strong>No measurable runtime penalty from the embedded sections.</strong> Over 30 runs each, packed Karyon binaries differed from stripped clean builds by <code>+0.131 ms</code> (<code>sieve</code>), <code>-0.051 ms</code> (<code>mandelbrot</code>), and <code>+0.040 ms</code> (<code>matmul</code>)—all smaller than run-to-run IQRs (<code>0.12–0.62 ms</code>).</li><li><strong>Karyon does <em>not</em> compile faster than <code>clang</code>.</strong> The Python frontend checks, hashes, round-trip verifies, and emits IR in <code>0.76–1.42 ms</code> in-process, but shelling out to <code>clang</code> and <code>objcopy</code> makes Tier-1 builds <code>10–12 ms</code> slower than <code>clang -O3</code> (<code>63.7–79.0 ms</code> vs. <code>51.8–66.6 ms</code>) and Tier-0 (<code>54.9–55.8 ms</code>) slower than <code>clang -O0</code> (<code>45.5–46.8 ms</code>).</li><li><strong>In-process seeking is sub-millisecond; fresh Python CLI startup is ~55 ms.</strong> In-process <code>seek()</code> reads take <code>0.042–0.050 ms</code> for <code>inspect</code> and <code>0.045–0.052 ms</code> for <code>unfold</code>, while launching a fresh <code>python3 karyon.py inspect --agent</code> subprocess takes <code>54.2–56.0 ms</code> because of Python interpreter startup.</li></ol>
+<h3>2. Real BPE Token Counts and Container Footprint</h3>
+<p>Rather than approximating tokens with a regex, I ran every benchmark file, <code>inspect --agent</code> output, and non-duplicated <code>x86_64</code> disassembly through <code>llama-tokenize</code> (<code>llama.cpp</code> b12632) using a real 128K-vocabulary BPE tokenizer (<code>humanizer-mini-14b-Q4_K_M.gguf</code>). Minified C preserves preprocessor directives and passes <code>clang -fsyntax-only</code>.</p>
+<div class="table-wrap"><table><thead><tr><th style="text-align:left">Benchmark</th><th style="text-align:right"><code>inspect --agent</code></th><th style="text-align:right">Karyon fmt (min)</th><th style="text-align:right">C fmt (min)</th><th style="text-align:right">Rust fmt (min)</th><th style="text-align:right">JS fmt (min)</th><th style="text-align:right">Py3 fmt</th><th style="text-align:right">Karyon / C Disasm</th><th style="text-align:right"><code>.text</code> B</th><th style="text-align:right"><code>.ast</code> zstd</th><th style="text-align:right">All 3 secs</th><th style="text-align:right">Karyon Δ</th><th style="text-align:right">C <code>.src.zst</code> Δ</th></tr></thead><tbody><tr><td style="text-align:left"><code>sieve</code></td><td style="text-align:right"><strong>117</strong></td><td style="text-align:right">254 (231)</td><td style="text-align:right">235 (218)</td><td style="text-align:right">185 (163)</td><td style="text-align:right"><strong>156</strong> (142)</td><td style="text-align:right">158</td><td style="text-align:right">5,575 / 5,012</td><td style="text-align:right">1,527</td><td style="text-align:right">384 B</td><td style="text-align:right">1,779 B</td><td style="text-align:right">+2,000 B</td><td style="text-align:right">+400 B</td></tr><tr><td style="text-align:left"><code>mandelbrot</code></td><td style="text-align:right"><strong>156</strong></td><td style="text-align:right">357 (329)</td><td style="text-align:right">322 (301)</td><td style="text-align:right">297 (272)</td><td style="text-align:right">255 (236)</td><td style="text-align:right"><strong>236</strong></td><td style="text-align:right">2,479 / 2,813</td><td style="text-align:right">787</td><td style="text-align:right">432 B</td><td style="text-align:right">1,871 B</td><td style="text-align:right">+2,104 B</td><td style="text-align:right">+464 B</td></tr><tr><td style="text-align:left"><code>matmul</code></td><td style="text-align:right"><strong>202</strong></td><td style="text-align:right">499 (456)</td><td style="text-align:right">514 (478)</td><td style="text-align:right">422 (389)</td><td style="text-align:right">387 (358)</td><td style="text-align:right"><strong>327</strong></td><td style="text-align:right">14,314 / 14,314</td><td style="text-align:right">3,725</td><td style="text-align:right">622 B</td><td style="text-align:right">2,489 B</td><td style="text-align:right">+2,712 B</td><td style="text-align:right">+536 B</td></tr></tbody></table></div>
+<p>This surfaced an important negative result alongside the positive one: <strong>formatted Karyon uses <em>more</em> real BPE tokens than Rust, JavaScript, and Python on all three benchmarks</strong> (and slightly more than C on <code>sieve</code> and <code>mandelbrot</code>) on this 128K BPE tokenizer. Two factors contribute: prefix S-expressions and explicit casts split into extra subwords under this vocabulary, and our Karyon files also carry explicit effect sets and <code>pre</code>/<code>post</code> contracts absent from the C, Rust, JS, and Python baselines.</p>
+<p>Meanwhile, <code>inspect --agent</code> takes only <strong>117 to 202 BPE tokens</strong>: that is <strong>2.2×–2.5× smaller</strong> than full Karyon source, and <strong>15.9×–70.9× smaller</strong> than non-duplicated Karyon <code>x86_64</code> disassembly (<code>2,479–14,314</code> tokens; C disassembly is <code>2,813–14,314</code>). On disk, the entire three-section container adds <code>+2,000</code> to <code>+2,712</code> bytes to an executable (<code>+1,600</code> to <code>+2,176</code> bytes more than plain <code>objcopy .src.zst</code>).</p>
+<h3>3. Exhaustive 132-Mutant Fault-Injection Study</h3>
+<p>To test what Karyon&#x27;s static checks do and don&#x27;t catch, I exhaustively enumerated all <strong>132 distinct single-site mutants</strong> generated by our mutation operators across the three benchmarks (no sampling with replacement), including three realistic structural slip sub-classes (<code>set</code> → <code>let</code> shadowing, use-site variable swaps <code>zr</code> → <code>zi</code> and <code>cr</code> → <code>ci</code>, and effect widening), and executed all 44 semantic operator mutants under Tier 0 on reduced inputs (<code>sieve</code> N=1000, <code>mandelbrot</code> 60x60x50, <code>matmul</code> 16x16; <code>1.5 s</code> timeout). Note that classes 1–3 violate checker rules by construction, and some semantic mutants access out-of-bounds memory under Karyon&#x27;s unchecked buffers.</p>
+<div class="table-wrap"><table><thead><tr><th style="text-align:left">Fault Class</th><th style="text-align:right">Distinct Mutants</th><th style="text-align:right">Caught Statically (<code>0.237 ms</code> median)</th><th style="text-align:right">Tier-0 Contract Trap</th><th style="text-align:right">Timeout / Crash</th><th style="text-align:right">Silent Wrong / Same Out</th></tr></thead><tbody><tr><td style="text-align:left">Type &amp; explicit cast faults (<code>1</code>↔<code>1.0</code>, dropped casts)</td><td style="text-align:right">52</td><td style="text-align:right">52 (100%)</td><td style="text-align:right">—</td><td style="text-align:right">—</td><td style="text-align:right">0</td></tr><tr><td style="text-align:left">Immutability &amp; undefined identifier faults</td><td style="text-align:right">12</td><td style="text-align:right">12 (100%)</td><td style="text-align:right">—</td><td style="text-align:right">—</td><td style="text-align:right">0</td></tr><tr><td style="text-align:left">Effect under-declaration faults (all verified <code>E_EFFECT</code>)</td><td style="text-align:right">11</td><td style="text-align:right">11 (100%)</td><td style="text-align:right">—</td><td style="text-align:right">—</td><td style="text-align:right">0</td></tr><tr><td style="text-align:left">Structural slips (<code>set</code>→<code>let</code> 0/6, var swap 0/5, effect widen 2/2)</td><td style="text-align:right">13</td><td style="text-align:right">2 (15.4%)</td><td style="text-align:right">—</td><td style="text-align:right">—</td><td style="text-align:right">11 passed static</td></tr><tr><td style="text-align:left">Semantic operator faults (Tier-0 exec on reduced inputs)</td><td style="text-align:right">44</td><td style="text-align:right">0 (0%)</td><td style="text-align:right">2 (4.5%)</td><td style="text-align:right">6</td><td style="text-align:right">30 wrong, 6 same out</td></tr><tr><td style="text-align:left"><strong>Total</strong></td><td style="text-align:right"><strong>132</strong></td><td style="text-align:right"><strong>77 (58.3%)</strong></td><td style="text-align:right"><strong>2</strong></td><td style="text-align:right"><strong>6</strong></td><td style="text-align:right"><strong>47</strong></td></tr></tbody></table></div>
+<p>This gives an honest boundary: static checking rejects 100% (75/75) of rule-violating type, immutability, undefined-name, and effect under-declaration faults, with an overall median static check time of <code>0.237 ms</code> across all 132 mutants (Rust similarly rejects type, mutability, and undefined-name faults statically while also preventing memory errors). Among realistic structural slips, both effect-widening mutants (2/2) were caught via caller effect checking, while <code>set</code>→<code>let</code> shadowing (0/6) and use-site variable swaps (0/5) passed silently. And lightweight numeric contracts like <code>(&gt;= res 0)</code> trapped only 2 of 44 semantic operator bugs at runtime (with 6 crashing or timing out, 30 producing wrong outputs, and 6 matching the reduced-input output without proving equivalence). Static rules filter structural noise fast, while semantic assurance still requires property tests or formal proofs.</p>
+<h2>Watching an AI Agent Patch a Binary With Zero Source Files</h2>
+<p>To test whether this workflow actually holds up with a real coding agent, I dropped <strong>Claude Code</strong> (<code>claude-opus-5-6</code>) into an isolated directory containing nothing except a compiled native Linux executable (<code>metrics_bin</code>), <code>karyon.py</code>, and <code>SPEC.md</code>—no Git repo, no <code>.krn</code> source files.</p>
+<p>I gave Claude two real tasks: first, inspect <code>metrics_bin</code> (which prints <code>110</code>), find the function that doubles each item, change it to square each item without unpacking unrelated functions beforehand, verify the rebuilt binary, and run it; second, write a brand-new Karyon program in the same session using <code>SPEC.md</code>.</p>
+<p>First, Claude verified the binary&#x27;s embedded digests (which checks the full embedded AST) and inspected its folded chromatin index:</p>
+<div class="code-block"><span class="code-lang">bash</span><pre><code>$ ./metrics_bin
+110
+$ python3 ./karyon.py verify ./metrics_bin
+{&quot;ok&quot;: true, &quot;non_alloc_flags_ok&quot;: true, &quot;alloc_sections_digest_ok&quot;: true,
+ &quot;ast_merkle_verified&quot;: true, &quot;idx_matches_ast&quot;: true,
+ &quot;merkle_root&quot;: &quot;0b41f81ef621ae3bbe3489d968c3372cdc4a35282577b11b19492a3ee4895fb5&quot;}
+$ python3 ./karyon.py inspect --agent ./metrics_bin
+(idx metrics #0b41f81ef621
+  (sig clamp ((x i64) (lo i64) (hi i64)) i64 () (pre (&lt;= lo hi)) #e08afccd)
+  (sig score_item ((x i64)) i64 () (pre (&gt;= x 0)) (post (&gt;= res 0)) #360017ce)
+  (sig sum_window ((n i64)) i64 () (pre (&gt; n 0)) #3cff5901)
+  (sig main () i64 (io) #32bfcf39))</code></pre></div>
+<p>Notice what <code>inspect --agent</code> printed: four compact lines describing each function&#x27;s signature, effect set, contracts, and content hash. <strong><code>inspect</code> seeks straight to <code>.karyon.idx</code> and <code>.karyon.prov</code> and never decompresses any function bodies.</strong></p>
+<p>Next, Claude lazily unfolded <em>only</em> <code>score_item</code> by hash prefix <code>360017ce</code>. <code>unfold</code> sought to <code>score_item</code>&#x27;s byte slice inside <code>.karyon.ast</code> and decompressed just <strong>74 out of 321 compressed bytes</strong>:</p>
+<div class="code-block"><span class="code-lang">bash</span><pre><code>$ python3 ./karyon.py unfold ./metrics_bin 360017ce
+{
+  &quot;name&quot;: &quot;score_item&quot;,
+  &quot;hash&quot;: &quot;360017cec7466774bb113943d059597b7628cbf74865efabc71de9893af4c77c&quot;,
+  &quot;zstd_bytes_read&quot;: 74,
+  &quot;total_ast_section_bytes&quot;: 321,
+  &quot;canonical_source&quot;: &quot;(fn score_item ((x i64)) i64 () (pre (&gt;= x 0)) (post (&gt;= res 0)) (* x 2))&quot;
+}</code></pre></div>
+<p>Before patching, Claude never unfolded <code>clamp</code>, <code>sum_window</code>, or <code>main</code>. It created a one-line patch file <code>score_item.patch.krn</code> replacing <code>(* x 2)</code> with <code>(* x x)</code> and ran an offline binary-to-binary rebuild (and afterwards ran <code>view ./metrics_v2</code> to review all four projected functions):</p>
+<div class="code-block"><span class="code-lang">bash</span><pre><code>$ python3 ./karyon.py patch ./metrics_bin 360017ce score_item.patch.krn -o ./metrics_v2
+$ python3 ./karyon.py verify ./metrics_v2
+{&quot;ok&quot;: true, &quot;merkle_root&quot;: &quot;2b639de95e504b7f69ca58d20ed3646d38d0867254f512ae3b45331012e81586&quot;, ...}
+$ ./metrics_v2
+385</code></pre></div>
+<p>The output went cleanly from <code>110</code> (<code>2 × (1 + ... + 10)</code>) to <code>385</code> (<code>1² + ... + 10²</code>). Without being asked, Claude also noticed in its final notes a neat consequence of Karyon&#x27;s dependency hashing: <code>sum_window</code> and <code>main</code> automatically received new content hashes because they depend on <code>score_item</code>, whereas <code>clamp</code> kept its original hash untouched.</p>
+<p>For Task 2 in the same session, Claude wrote a brand-new program (<code>coprime.krn</code>) to count ordered coprime pairs <code>(a, b)</code> with <code>1 &lt;= a, b &lt;= 200</code> using a pure recursive <code>gcd</code> with <code>pre</code>/<code>post</code> contracts. Having read <code>SPEC.md</code> (along with <code>karyon.py</code> CLI help and brief flag excerpts during Task 1), Claude wrote <code>coprime.krn</code>, compiled <code>coprime_bin</code> in <code>51.64 ms</code> (build time) with zero Karyon syntax, type, or effect errors, verified <code>&quot;ok&quot;: true</code>, and printed <code>24463</code> (matching Python&#x27;s <code>math.gcd</code>). Across both tasks, the 6 core Bash calls included 2 CLI/shell retries (checking an invalid <code>compile --help</code> subcommand and a zsh alias collision on <code>r()</code>).</p>
+<div class="code-block"><span class="code-lang">karyon</span><pre><code>(mod coprime
+  (fn gcd ((a i64) (b i64)) i64 ()
+    (pre (&gt; a 0))
+    (pre (&gt; b 0))
+    (post (&gt;= res 1))
+    (let r (% a b))
+    (if (== r 0) b (gcd b r)))
+
+  (fn count_coprime ((n i64)) i64 ()
+    (pre (&gt; n 0))
+    (post (&gt;= res 1))
+    (mut count 0)
+    (for (a 1 (+ n 1))
+      (for (b 1 (+ n 1))
+        (if (== (gcd a b) 1) (set count (+ count 1)))))
+    count)
+
+  (fn main () i64 (io)
+    (print_i64 (count_coprime 200))
+    0))</code></pre></div>
+<p>To keep expectations grounded: this is a single-model feasibility demonstration on two small programs, not a controlled benchmark across multiple models or against C, Rust, or DWARF <code>-gembed-source</code>. And <code>karyon patch</code> is an <strong>offline binary-to-binary rebuild</strong> (extracting the embedded module AST, replacing the target function, typechecking, and recompiling via <code>clang</code>), not live patching of a running process in memory.</p>
+<h2>Scaling Beyond Kernels: Linking Shared Objects and a Minimal HTTP Demo</h2>
+<p>A fair question is how Karyon connects to OS syscalls and existing C shared libraries (<code>.so</code>). Because Karyon lowers to LLVM IR using C-ABI calling conventions for <code>i64</code>, <code>double</code>, and pointer (<code>ptr</code>) types, C functions whose signatures fit those types can be declared directly via <code>(extern ...)</code>; typical POSIX functions that return 32-bit <code>int</code> or take C structs require a thin C shim.</p>
+<p>In <code>ffi_demo/</code>, I built a minimal standalone FFI prototype (<code>karyon_ffi.py</code>) adding <code>(extern ...)</code>, <code>cstr</code> literals, and a <code>(net)</code> effect, compiled a thin POSIX socket shim (<code>libkaryon_net.so</code>), and compiled a minimal HTTP responder (<code>http_server.krn</code>) into a self-carrying ELF64 executable (<code>http_server_bin</code>, dynamically linked against <code>libkaryon_net.so</code> and <code>libc.so.6</code>). It handles live requests (<code>GET /</code> → <code>200 OK</code>, <code>GET /health</code> → <code>200 OK</code> JSON, other paths → <code>404 Not Found</code>), with 802 compressed bytes in <code>.karyon.ast</code>.</p>
+<p>Here is the chromatin view an LLM sees when inspecting <code>http_server_bin</code>:</p>
+<div class="code-block"><span class="code-lang">karyon</span><pre><code>(idx http_server #aa3c515e5c58 (libs -lkaryon_net)
+  (extern tcp_listen ((port i64)) i64 (net) &quot;krn_tcp_listen&quot;)
+  (extern tcp_accept ((fd i64)) i64 (net) &quot;krn_tcp_accept&quot;)
+  (extern tcp_read ((fd i64) (buf buf_u8) (cap i64)) i64 (net write) &quot;krn_tcp_read&quot;)
+  (extern tcp_write_cstr ((fd i64) (body cstr)) i64 (net) &quot;krn_tcp_write_cstr&quot;)
+  (extern tcp_close ((fd i64)) i64 (net) &quot;krn_tcp_close&quot;)
+  (extern buf_starts_with ((buf buf_u8) (n i64) (prefix cstr)) i64 () &quot;krn_buf_starts_with&quot;)
+  (sig classify_route ((req buf_u8) (n i64)) i64 () (pre (&gt;= n 0)) (post (&amp;&amp; (&gt;= res 0) (&lt;= res 2))) #6d64c95d)
+  (sig response_for ((route i64)) cstr () #cb3aed9c)
+  (sig handle_client ((cfd i64) (buf buf_u8) (cap i64)) i64 (net write) (pre (&gt;= cfd 0)) (pre (&gt; cap 0)) #76c4ded6)
+  (sig serve ((port i64) (max_reqs i64)) i64 (alloc io net write) (pre (&gt; port 0)) (pre (&gt; max_reqs 0)) #aac17149)
+  (sig main () i64 (alloc io net write) #9d5863d9))</code></pre></div>
+<p>In 12 lines, an agent sees which shared library is linked, which C symbols touch the network, and that <code>classify_route</code> and <code>response_for</code> are effect-free <code>()</code> and statically blocked from calling <code>(net)</code> or <code>(write)</code> operations. Two important caveats: foreign C symbols are a trust boundary (just like <code>extern &quot;C&quot;</code> in Rust), and <code>karyon_ffi.py</code> is a minimal standalone demo—it performs single-<code>read()</code>/single-<code>write()</code> prefix matching (not full HTTP/1.1 framing), exposes only <code>build</code>/<code>inspect</code> (no <code>verify</code>/<code>unfold</code>/<code>patch</code> or <code>SHF_ALLOC</code> digest), hashes canonical text directly without alpha-normalization, and typechecks <code>pre</code>/<code>post</code> contracts without emitting runtime contract traps.</p>
+<h2>Appendix: Complete Prompt-Ready Karyon Language Spec</h2>
+<p>If you&#x27;d like to paste Karyon into an LLM prompt, here is the complete <code>SPEC.md</code> (2,718 characters; 899 real BPE tokens). You can also experiment with it directly in the interactive browser compiler above.</p>
+<details>
+<summary>Expand Complete Karyon Language Specification (SPEC.md — 899 BPE tokens)</summary>
+<div class="code-block"><span class="code-lang">text</span><pre><code># Karyon Language Spec (Canonical S-Expression Systems Language)
+Write exactly one top-level module: (mod &lt;name&gt; &lt;fn&gt;...)
+Comments start with &#x27;;&#x27; to end of line. No infix operators, no implicit casts.
+
+## Function Definition
+  (fn &lt;name&gt; ((&lt;param&gt; &lt;type&gt;)...) &lt;ret_type&gt; (&lt;effect&gt;...)
+    [(pre &lt;pure_bool_expr&gt;)...]
+    [(post &lt;pure_bool_expr&gt;)...]   ; &#x27;res&#x27; binds to return value (non-void fns)
+    &lt;expr&gt;...)                     ; last expr is implicit return value
+
+## Types &amp; Effects
+  Value types: i64 | f64 | u8 | bool | buf_u8 | buf_f64  (void is return-only)
+  Effects:     () = pure | (alloc) | (write) | (io) | any subset e.g. (alloc write io)
+  Rule:        Calling g from f requires effects(g) subset of effects(f).
+               Contracts (pre/post) must be strictly pure () bool expressions.
+
+## Literals &amp; Bindings
+  Ints: 42, -7 (signed 64-bit i64) | Floats: 0.0, 3.14, 1e-5 (finite f64) | Bools: true, false
+  (let x [&lt;type&gt;] &lt;expr&gt;)   ; immutable local (type inferred if omitted)
+  (mut x [&lt;type&gt;] &lt;expr&gt;)   ; mutable local (type inferred if omitted)
+  (set x &lt;expr&gt;)            ; mutate a &#x27;mut&#x27; local (returns void)
+
+## Operators &amp; Explicit Casts
+  Arith (i64|f64; % is i64 only): (+ a b) (- a b) (* a b) (/ a b) (% a b)
+  Order (i64|f64|u8 -&gt; bool):     (&lt; a b) (&lt;= a b) (&gt; a b) (&gt;= a b)
+  Eq (i64|f64|u8|bool -&gt; bool):   (== a b) (!= a b)  ; buffers are not comparable
+  Logic (short-circuit bool):     (&amp;&amp; a b) (|| a b) (! a)
+  Unary / Casts: (neg x) (i2f x) (f2i x) (i2u8 x) (u82i x)
+
+## Control Flow
+  (if &lt;bool&gt; &lt;then&gt; [&lt;else&gt;])             ; value expr if both branches share non-void type
+  (while &lt;bool&gt; &lt;expr&gt;...)
+  (for (&lt;var&gt; &lt;start&gt; &lt;end&gt; [&lt;step&gt;]) &lt;expr&gt;...) ; i64 [start, end), step 1 (neg step, overflow-safe)
+  (do &lt;expr&gt;...)                          ; lexical block, returns last expr
+  (ret [&lt;expr&gt;])                          ; early return (runs post contracts in Tier 0)
+
+## Buffers, I/O &amp; Unchecked Operations
+  (new_u8 &lt;len_i64&gt;) -&gt; buf_u8            ; zeroed calloc [requires: alloc] (null unchecked)
+  (new_f64 &lt;len_i64&gt;) -&gt; buf_f64          ; zeroed calloc [requires: alloc] (null unchecked)
+  (free &lt;buf&gt;) -&gt; void                    ; [requires: alloc] (use-after-free/double-free unchecked)
+  (get &lt;buf&gt; &lt;idx_i64&gt;) -&gt; u8|f64         ; element read (bounds unchecked)
+  (put &lt;buf&gt; &lt;idx_i64&gt; &lt;val&gt;) -&gt; void     ; element write (bounds unchecked) [requires: write]
+  (print_i64 &lt;i64&gt;) | (print_f64 &lt;f64&gt;)   ; [requires: io]
+  Unchecked UB: / and % by 0, INT64_MIN / -1, INT64_MIN % -1, out-of-range f2i.
+
+## Entrypoint &amp; Function Calls
+  (fn main () i64 (&lt;effects&gt;) ... 0)      ; or (fn main () void (&lt;effects&gt;) ...)
+  Call any function with (&lt;fn_name&gt; &lt;arg1&gt; &lt;arg2&gt; ...)</code></pre></div>
+</details>
+<h2>Closing Thoughts: Why Cross-Disciplinary Thinking Excites Me</h2>
+<p>Billions of years of biological evolution—with eukaryotic cells refining nuclei and chromatin packing—point to a remarkably durable engineering pattern. You don&#x27;t tinker with the folded-up machine when you want to make improvements. You carry the compressed genome right inside the cell, keep most of it neatly folded away until regulatory indexes point to the exact gene you need, and rebuild fast native machinery from blueprints transcribed out of the nucleus.</p>
+<p>What excites me most about this project isn&#x27;t any single benchmark row or S-expression rule, but what happens when we step outside computer science and borrow ideas that other disciplines worked hard to develop. Biology solved blueprint co-packaging and selective chromatin unfolding. Chemistry wrestled with canonical graph hashing and generative validity. Coding theory gave us the vocabulary to see why static constraints help catch structural slips from stochastic models before execution. Merging those insights back into systems engineering—whether through an experimental language like Karyon or through language-agnostic self-carrying containers for C and Rust—feels like one of the most promising directions in AI-era software research.</p>
+
+  <footer>
+    David Kaplan &middot; Origin Technology &middot; Prose lightly polished with local EcoHuman-1 (llama.cpp) and audited line-by-line against primary benchmark data. Code and arXiv preprint available at <a href="https://github.com/originsec/karyon" target="_blank" rel="noopener">github.com/originsec/karyon</a>.
+  </footer>
+</article>
+<script>
+/* Karyon Browser Playground: Client-side Karyon -> Self-Carrying WebAssembly (.wasm) Compiler & Binary Inspector
+ * Note: This is an independent JavaScript -> WebAssembly implementation mirroring Karyon's language semantics
+ * and self-carrying custom-section container architecture (separate from the native Python -> LLVM IR -> ELF64 toolchain). */
+(function (globalScope) {
+  "use strict";
+
+  const VALID_TYPES = new Set(["i64", "f64", "u8", "bool", "void", "buf_u8", "buf_f64"]);
+  const VALID_EFFECTS = new Set(["alloc", "io", "write"]);
+  const BIN_ARITH = new Set(["+", "-", "*", "/", "%"]);
+  const BIN_CMP = new Set(["<", "<=", ">", ">=", "==", "!="]);
+  const BIN_LOGIC = new Set(["&&", "||"]);
+  const UNARY_OPS = new Set(["!", "neg", "i2f", "f2i", "i2u8", "u82i"]);
+  const RESERVED = new Set([
+    "mod", "fn", "pre", "post", "let", "mut", "set", "if", "while", "for", "do", "ret",
+    "true", "false", "res", "new_u8", "new_f64", "free", "get", "put", "print_i64", "print_f64",
+    ...VALID_TYPES, ...VALID_EFFECTS, ...UNARY_OPS,
+  ]);
+  const IDENT_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+  function tokenize(src) {
+    const tokens = [];
+    let pos = 0;
+    const n = src.length;
+    while (pos < n) {
+      while (pos < n && /\s/.test(src[pos])) pos++;
+      if (pos >= n) break;
+      if (src[pos] === ";") { while (pos < n && src[pos] !== "\n") pos++; continue; }
+      if (src[pos] === "(" || src[pos] === ")") { tokens.push({ kind: src[pos], val: src[pos] }); pos++; continue; }
+      const rest = src.slice(pos);
+      let m = rest.match(/^-?(?:\d+\.\d+(?:[eE][+-]?\d+)?|\d+[eE][+-]?\d+)(?=$|[\s();])/);
+      if (m) { tokens.push({ kind: "FLOAT", val: m[0] }); pos += m[0].length; continue; }
+      m = rest.match(/^-?\d+(?=$|[\s();])/);
+      if (m) { tokens.push({ kind: "INT", val: m[0] }); pos += m[0].length; continue; }
+      m = rest.match(/^[^\s();]+/);
+      if (m) { tokens.push({ kind: "SYM", val: m[0] }); pos += m[0].length; continue; }
+      throw { diagnostics: [{ code: "E_LEX", fn: "<module>", message: `Unexpected character at offset ${pos}` }] };
+    }
+    return tokens;
+  }
+
+  function parseSexpr(src) {
+    const tokens = tokenize(src);
+    let idx = 0;
+    function readOne() {
+      if (idx >= tokens.length) throw { diagnostics: [{ code: "E_PARSE", fn: "<module>", message: "Unexpected EOF" }] };
+      const t = tokens[idx++];
+      if (t.kind === "(") {
+        const list = [];
+        while (idx < tokens.length && tokens[idx].kind !== ")") list.push(readOne());
+        if (idx >= tokens.length) throw { diagnostics: [{ code: "E_PARSE", fn: "<module>", message: "Unclosed '('" }] };
+        idx++;
+        return list;
+      }
+      if (t.kind === ")") throw { diagnostics: [{ code: "E_PARSE", fn: "<module>", message: "Unexpected ')'" }] };
+      if (t.kind === "INT") {
+        const b = BigInt(t.val);
+        if (b < -(1n << 63n) || b > (1n << 63n) - 1n) throw { diagnostics: [{ code: "E_LEX", fn: "<module>", message: `i64 overflow: ${t.val}` }] };
+        return { k: "int", v: b };
+      }
+      if (t.kind === "FLOAT") {
+        const fv = parseFloat(t.val);
+        if (!Number.isFinite(fv)) throw { diagnostics: [{ code: "E_LEX", fn: "<module>", message: `Non-finite float literal: ${t.val}` }] };
+        return { k: "float", v: fv };
+      }
+      if (t.val === "true") return { k: "bool", v: true };
+      if (t.val === "false") return { k: "bool", v: false };
+      return { k: "sym", v: t.val };
+    }
+    const forms = [];
+    while (idx < tokens.length) forms.push(readOne());
+    return forms;
+  }
+
+  function formatFloat(v) {
+    if (Object.is(v, -0)) return "-0.0";
+    let s = String(v);
+    if (!s.includes(".") && !s.includes("e") && !s.includes("E")) s += ".0";
+    return s;
+  }
+
+  function toCanon(e) {
+    if (Array.isArray(e)) return "(" + e.map(toCanon).join(" ") + ")";
+    if (e.k === "int") return e.v.toString();
+    if (e.k === "float") return formatFloat(e.v);
+    if (e.k === "bool") return e.v ? "true" : "false";
+    return e.v;
+  }
+
+  function checkIdent(name, kind, fn) {
+    if (!IDENT_RE.test(name) || RESERVED.has(name)) {
+      throw { diagnostics: [{ code: "E_NAME", fn, node: name, message: `Invalid or reserved ${kind} name '${name}'` }] };
+    }
+  }
+
+  function parseFnDef(form) {
+    if (!Array.isArray(form) || form.length < 6 || form[0].k !== "sym" || form[0].v !== "fn" || form[1].k !== "sym") {
+      throw { diagnostics: [{ code: "E_PARSE", fn: "<module>", message: "Expected (fn <name> (<params>) <ret> (<effects>) <body...>)" }] };
+    }
+    const name = form[1].v;
+    checkIdent(name, "function", name);
+    if (!Array.isArray(form[2])) throw { diagnostics: [{ code: "E_PARSE", fn: name, message: "Params must be a list" }] };
+    const params = [], seen = new Set();
+    for (const p of form[2]) {
+      if (!Array.isArray(p) || p.length !== 2 || p[0].k !== "sym" || p[1].k !== "sym") {
+        throw { diagnostics: [{ code: "E_PARSE", fn: name, message: "Each param must be (<name> <type>)" }] };
+      }
+      checkIdent(p[0].v, "parameter", name);
+      if (!VALID_TYPES.has(p[1].v) || p[1].v === "void") throw { diagnostics: [{ code: "E_TYPE", fn: name, message: `Invalid param type '${p[1].v}'` }] };
+      if (seen.has(p[0].v)) throw { diagnostics: [{ code: "E_NAME", fn: name, message: `Duplicate param '${p[0].v}'` }] };
+      seen.add(p[0].v);
+      params.push([p[0].v, p[1].v]);
+    }
+    if (form[3].k !== "sym" || !VALID_TYPES.has(form[3].v)) throw { diagnostics: [{ code: "E_TYPE", fn: name, message: `Invalid return type '${toCanon(form[3])}'` }] };
+    const retType = form[3].v;
+    if (name === "main" && (params.length > 0 || (retType !== "i64" && retType !== "void"))) {
+      throw { diagnostics: [{ code: "E_TYPE", fn: name, message: "Entrypoint 'main' must take () and return i64 or void" }] };
+    }
+    if (!Array.isArray(form[4])) throw { diagnostics: [{ code: "E_EFFECT", fn: name, message: "Effects must be a list e.g. () or (alloc write io)" }] };
+    const effects = [];
+    for (const ef of form[4]) {
+      if (ef.k !== "sym" || !VALID_EFFECTS.has(ef.v)) throw { diagnostics: [{ code: "E_EFFECT", fn: name, message: `Unknown effect '${toCanon(ef)}'`, expected: "alloc | io | write" }] };
+      if (!effects.includes(ef.v)) effects.push(ef.v);
+    }
+    effects.sort();
+    const pres = [], posts = [], body = [];
+    let inBody = false;
+    for (const item of form.slice(5)) {
+      const isC = Array.isArray(item) && item.length === 2 && item[0].k === "sym" && (item[0].v === "pre" || item[0].v === "post");
+      if (isC) {
+        if (inBody) throw { diagnostics: [{ code: "E_PARSE", fn: name, message: "Contracts (pre/post) must precede body expressions" }] };
+        if (item[0].v === "pre") pres.push(item[1]); else posts.push(item[1]);
+      } else { inBody = true; body.push(item); }
+    }
+    if (!body.length) throw { diagnostics: [{ code: "E_PARSE", fn: name, message: "Empty function body" }] };
+    return { name, params, retType, effects, pres, posts, body, raw: form, hash: "", exprTypes: new Map() };
+  }
+
+  function parseModule(src) {
+    const forms = parseSexpr(src);
+    if (forms.length !== 1 || !Array.isArray(forms[0]) || forms[0].length < 3 || forms[0][0].k !== "sym" || forms[0][0].v !== "mod" || forms[0][1].k !== "sym") {
+      throw { diagnostics: [{ code: "E_PARSE", fn: "<module>", message: "Expected single top-level (mod <name> <fn...>)" }] };
+    }
+    const name = forms[0][1].v;
+    checkIdent(name, "module", "<module>");
+    const fns = [], fnMap = new Map();
+    for (const f of forms[0].slice(2)) {
+      const fn = parseFnDef(f);
+      if (fnMap.has(fn.name)) throw { diagnostics: [{ code: "E_NAME", fn: fn.name, message: `Duplicate function '${fn.name}'` }] };
+      fns.push(fn); fnMap.set(fn.name, fn);
+    }
+    return { name, fns, fnMap, merkleRoot: "" };
+  }
+
+  function alwaysReturns(e) {
+    if (!Array.isArray(e) || !e.length || e[0].k !== "sym") return false;
+    if (e[0].v === "ret") return true;
+    if (e[0].v === "if" && e.length === 4) return alwaysReturns(e[2]) && alwaysReturns(e[3]);
+    if (e[0].v === "do") return e.slice(1).some(alwaysReturns);
+    return false;
+  }
+
+  function checkModule(mod) {
+    const errors = [];
+    for (const fn of mod.fns) {
+      const allowed = new Set(fn.effects);
+      const scopes = [new Map()];
+      for (const [p, t] of fn.params) scopes[0].set(p, { type: t, mut: false });
+      const lookup = (v) => { for (let i = scopes.length - 1; i >= 0; i--) if (scopes[i].has(v)) return scopes[i].get(v); return null; };
+      const reqEff = (eff, node, inC) => {
+        if (inC) errors.push({ code: "E_CONTRACT_EFFECT", fn: fn.name, node: toCanon(node), expected: "pure", actual: eff, message: `Contracts must be pure; '${eff}' forbidden` });
+        else if (!allowed.has(eff)) errors.push({ code: "E_EFFECT", fn: fn.name, node: toCanon(node), expected: eff, actual: JSON.stringify(fn.effects), message: `Operation requires effect '${eff}' not declared in function signature` });
+      };
+      const checkExpr = (e, inC = false, allowRes = false) => { const t = _check(e, inC, allowRes); fn.exprTypes.set(e, t); return t; };
+
+      function _check(e, inC, allowRes) {
+        if (!Array.isArray(e)) {
+          if (e.k === "int") return "i64";
+          if (e.k === "float") return "f64";
+          if (e.k === "bool") return "bool";
+          if (allowRes && e.v === "res") {
+            if (fn.retType === "void") { errors.push({ code: "E_CONTRACT", fn: fn.name, message: "Void fn has no 'res'" }); return "i64"; }
+            return fn.retType;
+          }
+          const f = lookup(e.v);
+          if (!f) { errors.push({ code: "E_UNDEF", fn: fn.name, node: e.v, message: `Undefined variable '${e.v}'` }); return "i64"; }
+          return f.type;
+        }
+        if (!e.length || e[0].k !== "sym") { errors.push({ code: "E_PARSE", fn: fn.name, node: toCanon(e), message: "Invalid call" }); return "void"; }
+        const op = e[0].v, a = e.slice(1);
+        if (op === "let" || op === "mut") {
+          if (inC) { errors.push({ code: "E_CONTRACT", fn: fn.name, message: `'${op}' forbidden in contracts` }); return "void"; }
+          if ((a.length === 2 || a.length === 3) && a[0].k === "sym") {
+            const vn = a[0].v;
+            if (!IDENT_RE.test(vn) || RESERVED.has(vn)) errors.push({ code: "E_NAME", fn: fn.name, node: vn, message: `Invalid/reserved var '${vn}'` });
+            if (a.length === 2) {
+              const vt = checkExpr(a[1]);
+              if (vt === "void") errors.push({ code: "E_TYPE", fn: fn.name, message: `Cannot bind void to '${vn}'` });
+              scopes[scopes.length - 1].set(vn, { type: vt, mut: op === "mut" });
+              return "void";
+            }
+            const ann = a[1].v;
+            if (!VALID_TYPES.has(ann) || ann === "void") { errors.push({ code: "E_TYPE", fn: fn.name, message: `Invalid type '${ann}'` }); return "void"; }
+            const vt = checkExpr(a[2]);
+            if (vt !== ann) errors.push({ code: "E_TYPE", fn: fn.name, expected: ann, actual: vt, message: `Binding '${vn}' mismatch` });
+            scopes[scopes.length - 1].set(vn, { type: ann, mut: op === "mut" });
+            return "void";
+          }
+          errors.push({ code: "E_PARSE", fn: fn.name, message: `Malformed '${op}'` }); return "void";
+        }
+        if (op === "set") {
+          if (inC || a.length !== 2 || a[0].k !== "sym") { errors.push({ code: "E_PARSE", fn: fn.name, message: "Expected (set <var> <expr>)" }); return "void"; }
+          const f = lookup(a[0].v);
+          if (!f) { errors.push({ code: "E_UNDEF", fn: fn.name, node: a[0].v, message: `Undefined '${a[0].v}'` }); return "void"; }
+          if (!f.mut) errors.push({ code: "E_IMMUT", fn: fn.name, node: toCanon(e), message: `Cannot mutate immutable binding '${a[0].v}' (use 'mut')` });
+          const rt = checkExpr(a[1]);
+          if (rt !== f.type) errors.push({ code: "E_TYPE", fn: fn.name, expected: f.type, actual: rt, message: `Assignment mismatch` });
+          return "void";
+        }
+        if (BIN_ARITH.has(op)) {
+          if (a.length !== 2) { errors.push({ code: "E_ARITY", fn: fn.name, message: `'${op}' expects 2 args` }); return "i64"; }
+          const t1 = checkExpr(a[0], inC, allowRes), t2 = checkExpr(a[1], inC, allowRes);
+          const ok = op === "%" ? (t1 === "i64" && t2 === "i64") : ((t1 === "i64" || t1 === "f64") && t1 === t2);
+          if (!ok) errors.push({ code: "E_TYPE", fn: fn.name, node: toCanon(e), expected: op === "%" ? "i64" : "matching i64|f64", actual: `(${t1}, ${t2})`, message: `Operator '${op}' type mismatch` });
+          return (t1 === "f64" && op !== "%") ? "f64" : "i64";
+        }
+        if (BIN_CMP.has(op)) {
+          if (a.length !== 2) { errors.push({ code: "E_ARITY", fn: fn.name, message: `'${op}' expects 2 args` }); return "bool"; }
+          const t1 = checkExpr(a[0], inC, allowRes), t2 = checkExpr(a[1], inC, allowRes);
+          const valid = (op === "==" || op === "!=") ? new Set(["i64", "f64", "u8", "bool"]) : new Set(["i64", "f64", "u8"]);
+          if (!valid.has(t1) || t1 !== t2) errors.push({ code: "E_TYPE", fn: fn.name, node: toCanon(e), expected: t1, actual: `(${t1}, ${t2})`, message: `Comparison '${op}' mismatch` });
+          return "bool";
+        }
+        if (BIN_LOGIC.has(op)) {
+          if (a.length !== 2) { errors.push({ code: "E_ARITY", fn: fn.name, message: `'${op}' expects 2 args` }); return "bool"; }
+          const t1 = checkExpr(a[0], inC, allowRes), t2 = checkExpr(a[1], inC, allowRes);
+          if (t1 !== "bool" || t2 !== "bool") errors.push({ code: "E_TYPE", fn: fn.name, expected: "(bool, bool)", actual: `(${t1}, ${t2})`, message: `'${op}' requires bool` });
+          return "bool";
+        }
+        if (UNARY_OPS.has(op)) {
+          if (a.length !== 1) { errors.push({ code: "E_ARITY", fn: fn.name, message: `'${op}' expects 1 arg` }); return "i64"; }
+          const t1 = checkExpr(a[0], inC, allowRes);
+          if (op === "!") { if (t1 !== "bool") errors.push({ code: "E_TYPE", fn: fn.name, expected: "bool", actual: t1, message: "'!' expects bool" }); return "bool"; }
+          if (op === "neg") { if (t1 !== "i64" && t1 !== "f64") errors.push({ code: "E_TYPE", fn: fn.name, expected: "i64|f64", actual: t1, message: "'neg' expects numeric" }); return t1 === "f64" ? "f64" : "i64"; }
+          const cmap = { i2f: ["i64", "f64"], f2i: ["f64", "i64"], i2u8: ["i64", "u8"], u82i: ["u8", "i64"] };
+          const [st, dt] = cmap[op];
+          if (t1 !== st) errors.push({ code: "E_TYPE", fn: fn.name, node: toCanon(e), expected: st, actual: t1, message: `Cast '${op}' expects ${st}` });
+          return dt;
+        }
+        if (op === "if") {
+          if (a.length !== 2 && a.length !== 3) { errors.push({ code: "E_ARITY", fn: fn.name, message: "'if' expects 2 or 3 args" }); return "void"; }
+          const ct = checkExpr(a[0], inC, allowRes);
+          if (ct !== "bool") errors.push({ code: "E_TYPE", fn: fn.name, expected: "bool", actual: ct, message: "'if' cond must be bool" });
+          scopes.push(new Map()); const tt = checkExpr(a[1], inC, allowRes); scopes.pop();
+          if (a.length === 3) {
+            scopes.push(new Map()); const et = checkExpr(a[2], inC, allowRes); scopes.pop();
+            const tr = alwaysReturns(a[1]), er = alwaysReturns(a[2]);
+            if (tr && er) return "void";
+            if (tr) return et;
+            if (er) return tt;
+            if (tt !== et) errors.push({ code: "E_TYPE", fn: fn.name, expected: tt, actual: et, message: "'if' branch types differ" });
+            return tt;
+          }
+          if (tt !== "void" && !alwaysReturns(a[1])) errors.push({ code: "E_TYPE", fn: fn.name, expected: "void", actual: tt, message: "Single-branch 'if' must be void" });
+          return "void";
+        }
+        if (op === "while") {
+          if (inC || a.length < 2) { errors.push({ code: "E_PARSE", fn: fn.name, message: "Invalid 'while'" }); return "void"; }
+          const ct = checkExpr(a[0]);
+          if (ct !== "bool") errors.push({ code: "E_TYPE", fn: fn.name, expected: "bool", actual: ct, message: "'while' cond must be bool" });
+          scopes.push(new Map()); for (const b of a.slice(1)) checkExpr(b); scopes.pop();
+          return "void";
+        }
+        if (op === "for") {
+          if (inC || a.length < 2 || !Array.isArray(a[0]) || (a[0].length !== 3 && a[0].length !== 4) || a[0][0].k !== "sym") {
+            errors.push({ code: "E_PARSE", fn: fn.name, message: "Expected (for (<var> <start> <end> [step]) <body...>)" }); return "void";
+          }
+          const vn = a[0][0].v;
+          if (!IDENT_RE.test(vn) || RESERVED.has(vn)) errors.push({ code: "E_NAME", fn: fn.name, node: vn, message: `Invalid loop var '${vn}'` });
+          for (const bnd of a[0].slice(1)) { const bt = checkExpr(bnd); if (bt !== "i64") errors.push({ code: "E_TYPE", fn: fn.name, expected: "i64", actual: bt, message: "'for' bounds must be i64" }); }
+          scopes.push(new Map([[vn, { type: "i64", mut: false }]]));
+          for (const b of a.slice(1)) checkExpr(b);
+          scopes.pop();
+          return "void";
+        }
+        if (op === "do") { scopes.push(new Map()); let lt = "void"; for (const b of a) lt = checkExpr(b, inC, allowRes); scopes.pop(); return lt; }
+        if (op === "ret") {
+          if (inC) { errors.push({ code: "E_CONTRACT", fn: fn.name, message: "'ret' forbidden in contracts" }); return "void"; }
+          if (fn.retType === "void") { if (a.length) errors.push({ code: "E_TYPE", fn: fn.name, message: "Void fn cannot return value" }); return "void"; }
+          if (a.length !== 1) { errors.push({ code: "E_ARITY", fn: fn.name, message: `Expected return value of type ${fn.retType}` }); return "void"; }
+          const rt = checkExpr(a[0]);
+          if (rt !== fn.retType) errors.push({ code: "E_TYPE", fn: fn.name, expected: fn.retType, actual: rt, message: "Return type mismatch" });
+          return "void";
+        }
+        if (op === "new_u8" || op === "new_f64") {
+          reqEff("alloc", e, inC);
+          if (a.length !== 1) errors.push({ code: "E_ARITY", fn: fn.name, message: `'${op}' expects length` });
+          else { const lt = checkExpr(a[0]); if (lt !== "i64") errors.push({ code: "E_TYPE", fn: fn.name, expected: "i64", actual: lt, message: `'${op}' length must be i64` }); }
+          return op === "new_u8" ? "buf_u8" : "buf_f64";
+        }
+        if (op === "free") {
+          reqEff("alloc", e, inC);
+          if (a.length !== 1) errors.push({ code: "E_ARITY", fn: fn.name, message: "'free' expects 1 arg" });
+          else { const bt = checkExpr(a[0]); if (bt !== "buf_u8" && bt !== "buf_f64") errors.push({ code: "E_TYPE", fn: fn.name, expected: "buf_u8|buf_f64", actual: bt, message: "'free' expects buffer" }); }
+          return "void";
+        }
+        if (op === "get") {
+          if (a.length !== 2) { errors.push({ code: "E_ARITY", fn: fn.name, message: "'get' expects 2 args" }); return "u8"; }
+          const bt = checkExpr(a[0], inC, allowRes), it = checkExpr(a[1], inC, allowRes);
+          if (it !== "i64") errors.push({ code: "E_TYPE", fn: fn.name, expected: "i64", actual: it, message: "'get' index must be i64" });
+          if (bt === "buf_u8") return "u8";
+          if (bt === "buf_f64") return "f64";
+          errors.push({ code: "E_TYPE", fn: fn.name, expected: "buf_u8|buf_f64", actual: bt, message: "'get' expects buffer" }); return "u8";
+        }
+        if (op === "put") {
+          reqEff("write", e, inC);
+          if (a.length !== 3) { errors.push({ code: "E_ARITY", fn: fn.name, message: "'put' expects 3 args" }); return "void"; }
+          const bt = checkExpr(a[0]), it = checkExpr(a[1]), vt = checkExpr(a[2]);
+          if (it !== "i64") errors.push({ code: "E_TYPE", fn: fn.name, expected: "i64", actual: it, message: "'put' index must be i64" });
+          if (bt === "buf_u8" && vt !== "u8") errors.push({ code: "E_TYPE", fn: fn.name, expected: "u8", actual: vt, message: "'put' on buf_u8 requires u8" });
+          else if (bt === "buf_f64" && vt !== "f64") errors.push({ code: "E_TYPE", fn: fn.name, expected: "f64", actual: vt, message: "'put' on buf_f64 requires f64" });
+          else if (bt !== "buf_u8" && bt !== "buf_f64") errors.push({ code: "E_TYPE", fn: fn.name, expected: "buf_u8|buf_f64", actual: bt, message: "'put' expects buffer" });
+          return "void";
+        }
+        if (op === "print_i64" || op === "print_f64") {
+          reqEff("io", e, inC);
+          const exp = op === "print_i64" ? "i64" : "f64";
+          if (a.length !== 1) errors.push({ code: "E_ARITY", fn: fn.name, message: `'${op}' expects 1 arg` });
+          else { const at = checkExpr(a[0]); if (at !== exp) errors.push({ code: "E_TYPE", fn: fn.name, expected: exp, actual: at, message: `'${op}' expects ${exp}` }); }
+          return "void";
+        }
+        const callee = mod.fnMap.get(op);
+        if (!callee) { errors.push({ code: "E_UNDEF", fn: fn.name, node: toCanon(e), message: `Unknown function or operator '${op}'` }); return "i64"; }
+        for (const ef of callee.effects) reqEff(ef, e, inC);
+        if (a.length !== callee.params.length) { errors.push({ code: "E_ARITY", fn: fn.name, message: `'${op}' expects ${callee.params.length} args` }); return callee.retType; }
+        for (let i = 0; i < a.length; i++) {
+          const at = checkExpr(a[i], inC, allowRes);
+          if (at !== callee.params[i][1]) errors.push({ code: "E_TYPE", fn: fn.name, node: toCanon(a[i]), expected: callee.params[i][1], actual: at, message: `Arg mismatch calling '${op}'` });
+        }
+        return callee.retType;
+      }
+
+      for (const p of fn.pres) { const pt = checkExpr(p, true, false); if (pt !== "bool") errors.push({ code: "E_CONTRACT", fn: fn.name, expected: "bool", actual: pt, message: "pre must be bool" }); }
+      for (const p of fn.posts) { const pt = checkExpr(p, true, true); if (pt !== "bool") errors.push({ code: "E_CONTRACT", fn: fn.name, expected: "bool", actual: pt, message: "post must be bool" }); }
+      let lastT = "void", didRet = false;
+      for (const b of fn.body) { lastT = checkExpr(b); if (alwaysReturns(b)) didRet = true; }
+      if (fn.retType !== "void" && !didRet && lastT !== fn.retType) {
+        errors.push({ code: "E_TYPE", fn: fn.name, expected: fn.retType, actual: lastT, message: `Function '${fn.name}' must return ${fn.retType}` });
+      }
+    }
+    if (errors.length) throw { diagnostics: errors };
+  }
+
+  async function sha256Hex(bytes) {
+    const buf = typeof bytes === "string" ? new TextEncoder().encode(bytes) : bytes;
+    const hash = await crypto.subtle.digest("SHA-256", buf);
+    return Array.from(new Uint8Array(hash)).map(b => b.toString(16).padStart(2, "0")).join("");
+  }
+
+  function normalizeFn(fn, fnHashes, allNames, sccSlots) {
+    let counter = 0;
+    const env = [new Map()];
+    const bind = (n) => { const s = `$${counter++}`; env[env.length - 1].set(n, s); return s; };
+    const lookup = (n) => { for (let i = env.length - 1; i >= 0; i--) if (env[i].has(n)) return env[i].get(n); return null; };
+    const pStr = fn.params.map(([p, t]) => `(${bind(p)} ${t})`).join(" ");
+    function norm(e, allowRes = false) {
+      if (!Array.isArray(e)) {
+        if (e.k !== "sym") return toCanon(e);
+        if (allowRes && e.v === "res") return "$res";
+        return lookup(e.v) || e.v;
+      }
+      if (!e.length) return "()";
+      const op = e[0].v;
+      if (op === "let" || op === "mut") {
+        if (e.length === 3) { const r = norm(e[2], allowRes); return `(${op} ${bind(e[1].v)} ${r})`; }
+        if (e.length === 4) { const r = norm(e[3], allowRes); return `(${op} ${bind(e[1].v)} ${e[2].v} ${r})`; }
+      }
+      if (op === "if") {
+        const c = norm(e[1], allowRes);
+        env.push(new Map()); const t = norm(e[2], allowRes); env.pop();
+        if (e.length === 4) { env.push(new Map()); const f = norm(e[3], allowRes); env.pop(); return `(if ${c} ${t} ${f})`; }
+        return `(if ${c} ${t})`;
+      }
+      if (op === "while") {
+        const c = norm(e[1], allowRes);
+        env.push(new Map()); const b = e.slice(2).map(x => norm(x, allowRes)).join(" "); env.pop();
+        return `(while ${c} ${b})`;
+      }
+      if (op === "for") {
+        const h = e[1];
+        const s = norm(h[1], allowRes), en = norm(h[2], allowRes), st = h.length === 4 ? " " + norm(h[3], allowRes) : "";
+        env.push(new Map()); const sl = bind(h[0].v); const b = e.slice(2).map(x => norm(x, allowRes)).join(" "); env.pop();
+        return `(for (${sl} ${s} ${en}${st}) ${b})`;
+      }
+      if (op === "do") { env.push(new Map()); const b = e.slice(1).map(x => norm(x, allowRes)).join(" "); env.pop(); return `(do ${b})`; }
+      if (allNames.has(op)) {
+        const cal = (sccSlots && sccSlots.has(op)) ? sccSlots.get(op) : (op === fn.name ? "#self" : `#${fnHashes.get(op)}`);
+        const args = e.slice(1).map(x => norm(x, allowRes)).join(" ");
+        return args ? `(${cal} ${args})` : `(${cal})`;
+      }
+      const args = e.slice(1).map(x => norm(x, allowRes)).join(" ");
+      return args ? `(${op} ${args})` : `(${op})`;
+    }
+    const pres = fn.pres.map(p => `(pre ${norm(p)})`);
+    const posts = fn.posts.map(p => `(post ${norm(p, true)})`);
+    const body = fn.body.map(b => norm(b));
+    return [`(fn (${pStr}) ${fn.retType} (${fn.effects.join(" ")})`, ...pres, ...posts, ...body].join(" ") + ")";
+  }
+
+  function tarjanSccs(nodes, deps) {
+    let idx = 0;
+    const stack = [], onStack = new Set(), indices = new Map(), low = new Map(), sccs = [];
+    function sc(v) {
+      indices.set(v, idx); low.set(v, idx); idx++;
+      stack.push(v); onStack.add(v);
+      for (const w of [...deps.get(v)].sort()) {
+        if (!indices.has(w)) { sc(w); low.set(v, Math.min(low.get(v), low.get(w))); }
+        else if (onStack.has(w)) low.set(v, Math.min(low.get(v), indices.get(w)));
+      }
+      if (low.get(v) === indices.get(v)) {
+        const comp = [];
+        while (true) { const w = stack.pop(); onStack.delete(w); comp.push(w); if (w === v) break; }
+        sccs.push(comp.sort());
+      }
+    }
+    for (const n of [...nodes].sort()) if (!indices.has(n)) sc(n);
+    return sccs;
+  }
+
+  function cmpCodepoint(a, b) { return a < b ? -1 : (a > b ? 1 : 0); }
+
+  async function computeHashes(mod) {
+    const allNames = new Set(mod.fns.map(f => f.name));
+    const deps = new Map(mod.fns.map(f => [f.name, new Set()]));
+    function scan(e, s) {
+      if (Array.isArray(e) && e.length) {
+        if (e[0].k === "sym") {
+          const op = e[0].v;
+          if (op === "for" && e.length >= 2 && Array.isArray(e[1])) {
+            for (const x of e[1].slice(1)) scan(x, s);
+            for (const x of e.slice(2)) scan(x, s);
+            return;
+          }
+          if (op === "let" || op === "mut" || op === "set") {
+            scan(e[e.length - 1], s);
+            return;
+          }
+          if (allNames.has(op)) s.add(op);
+        }
+        for (const x of e.slice(1)) scan(x, s);
+      }
+    }
+    for (const fn of mod.fns) {
+      for (const e of [...fn.pres, ...fn.posts, ...fn.body]) scan(e, deps.get(fn.name));
+      deps.get(fn.name).delete(fn.name);
+    }
+    const fnHashes = new Map();
+    for (const comp of tarjanSccs([...allNames], deps)) {
+      if (comp.length === 1) {
+        const n = comp[0], fn = mod.fnMap.get(n);
+        const h = await sha256Hex(normalizeFn(fn, fnHashes, allNames, null));
+        fn.hash = h; fnHashes.set(n, h);
+      } else {
+        const preSlots = new Map(comp.map(m => [m, "#cycle"]));
+        const keyed = await Promise.all(comp.map(async m => [await sha256Hex(normalizeFn(mod.fnMap.get(m), fnHashes, allNames, preSlots)), m]));
+        keyed.sort((a, b) => cmpCodepoint(a[0], b[0]) || cmpCodepoint(a[1], b[1]));
+        const ordered = keyed.map(x => x[1]);
+        const sccSlots = new Map(ordered.map((m, i) => [m, `#scc${i}`]));
+        const cycleNorm = "(scc " + ordered.map(m => normalizeFn(mod.fnMap.get(m), fnHashes, allNames, sccSlots)).join(" ") + ")";
+        const cycleHash = await sha256Hex(cycleNorm);
+        for (let i = 0; i < ordered.length; i++) {
+          const h = await sha256Hex(`${cycleHash}:${i}`);
+          mod.fnMap.get(ordered[i]).hash = h; fnHashes.set(ordered[i], h);
+        }
+      }
+    }
+    const merkleInput = [...mod.fns].sort((a, b) => cmpCodepoint(a.name, b.name)).map(f => `${f.name}:${f.hash}`).join("\n");
+    mod.merkleRoot = await sha256Hex(merkleInput);
+  }
+
+  // ---------- WebAssembly Binary Emitter ----------
+  const WTYPE = { i64: 0x7e, f64: 0x7c, u8: 0x7f, bool: 0x7f, buf_u8: 0x7f, buf_f64: 0x7f };
+  const WNAME = { 0x7f: "i32", 0x7e: "i64", 0x7c: "f64" };
+  function uleb(v) { const out = []; let x = v >>> 0; do { let b = x & 0x7f; x >>>= 7; if (x) b |= 0x80; out.push(b); } while (x); return out; }
+  function sleb64(big) { const out = []; let v = BigInt(big); while (true) { const b = Number(v & 0x7fn); v >>= 7n; const done = (v === 0n && (b & 0x40) === 0) || (v === -1n && (b & 0x40) !== 0); out.push(done ? b : (b | 0x80)); if (done) break; } return out; }
+  function sleb32(v) { const out = []; let x = v | 0; while (true) { const b = x & 0x7f; x >>= 7; const done = (x === 0 && (b & 0x40) === 0) || (x === -1 && (b & 0x40) !== 0); out.push(done ? b : (b | 0x80)); if (done) break; } return out; }
+  function f64Bytes(val) { const buf = new ArrayBuffer(8); new DataView(buf).setFloat64(0, val, true); return Array.from(new Uint8Array(buf)); }
+  function strBytes(s) { const b = Array.from(new TextEncoder().encode(s)); return [...uleb(b.length), ...b]; }
+  function section(id, payload) { return [id, ...uleb(payload.length), ...payload]; }
+  function customSection(name, rawBytes) { return section(0x00, [...strBytes(name), ...Array.from(rawBytes)]); }
+
+  function compileToWasm(mod, tier) {
+    const types = [], typeKeyMap = new Map();
+    function internType(params, results) {
+      const key = `${params.join(",")}=>${results.join(",")}`;
+      if (typeKeyMap.has(key)) return typeKeyMap.get(key);
+      const id = types.length;
+      types.push([0x60, ...uleb(params.length), ...params, ...uleb(results.length), ...results]);
+      typeKeyMap.set(key, id);
+      return id;
+    }
+    const tPrintI64 = internType([0x7e], []);
+    const tPrintF64 = internType([0x7c], []);
+    const tTrap = internType([0x7f], []);
+    const tAlloc = internType([0x7e, 0x7f], [0x7f]);
+    const IMPORT_COUNT = 4;
+
+    const fnIndex = new Map(), fnTypeIds = [];
+    mod.fns.forEach((fn, i) => {
+      fnIndex.set(fn.name, IMPORT_COUNT + i);
+      fnTypeIds.push(internType(fn.params.map(([, t]) => WTYPE[t]), fn.retType === "void" ? [] : [WTYPE[fn.retType]]));
+    });
+
+    const contractMessages = [], watLines = [], bodies = [];
+    for (const fn of mod.fns) {
+      const locals = [], paramCount = fn.params.length;
+      const scopes = [new Map()], paramScope = new Map();
+      fn.params.forEach(([p, t], idx) => { const e = { idx, ktype: t }; scopes[0].set(p, e); paramScope.set(p, e); });
+      const allocLocal = (wt) => { const i = paramCount + locals.length; locals.push(wt); return i; };
+      const lookup = (v, paramsOnly) => {
+        if (paramsOnly) return paramScope.get(v);
+        for (let i = scopes.length - 1; i >= 0; i--) if (scopes[i].has(v)) return scopes[i].get(v);
+        throw new Error(`Missing local ${v}`);
+      };
+
+      const code = [];
+      const watFn = [`(func $${fn.name} ${fn.params.map(([p, t]) => `(param $${p} ${WNAME[WTYPE[t]]})`).join(" ")}${fn.retType === "void" ? "" : ` (result ${WNAME[WTYPE[fn.retType]]})`}`];
+      let resLocal = null;
+      const emit = (bytes, wt) => { for (const b of bytes) code.push(b); if (wt) watFn.push("  " + wt); };
+
+      function emitContract(expr, kind) {
+        if (tier === "release") return;
+        const msgId = contractMessages.length;
+        contractMessages.push({ fn: fn.name, kind, expr: toCanon(expr) });
+        emitExpr(expr, true);
+        emit([0x45, 0x04, 0x40, 0x41, ...sleb32(msgId), 0x10, ...uleb(2), 0x00, 0x0b], `i32.eqz; if (call $env.trap ${msgId}; unreachable) end`);
+      }
+
+      function emitReturnWithPosts(expr) {
+        if (fn.retType === "void") {
+          for (const post of fn.posts) emitContract(post, "post");
+          emit([0x0f], "return");
+          return;
+        }
+        emitExpr(expr, false);
+        if (fn.posts.length && tier !== "release") {
+          if (resLocal === null) resLocal = allocLocal(WTYPE[fn.retType]);
+          emit([0x21, ...uleb(resLocal)], "local.set $res");
+          for (const post of fn.posts) emitContract(post, "post");
+          emit([0x20, ...uleb(resLocal)], "local.get $res");
+        }
+        emit([0x0f], "return");
+      }
+
+      function emitExpr(e, inC = false) {
+        if (!Array.isArray(e)) {
+          if (e.k === "int") { emit([0x42, ...sleb64(e.v)], `i64.const ${e.v}`); return "i64"; }
+          if (e.k === "float") { emit([0x44, ...f64Bytes(e.v)], `f64.const ${formatFloat(e.v)}`); return "f64"; }
+          if (e.k === "bool") { emit([0x41, ...sleb32(e.v ? 1 : 0)], `i32.const ${e.v ? 1 : 0}`); return "bool"; }
+          if (e.v === "res" && resLocal !== null) { emit([0x20, ...uleb(resLocal)], "local.get $res"); return fn.retType; }
+          const loc = lookup(e.v, inC);
+          emit([0x20, ...uleb(loc.idx)], `local.get $${e.v}`);
+          return loc.ktype;
+        }
+        const op = e[0].v, a = e.slice(1);
+        if (op === "let" || op === "mut") {
+          const kt = emitExpr(a.length === 3 ? a[2] : a[1]);
+          const idx = allocLocal(WTYPE[kt]);
+          scopes[scopes.length - 1].set(a[0].v, { idx, ktype: kt });
+          emit([0x21, ...uleb(idx)], `local.set $${a[0].v}`);
+          return "void";
+        }
+        if (op === "set") { emitExpr(a[1]); emit([0x21, ...uleb(lookup(a[0].v, false).idx)], `local.set $${a[0].v}`); return "void"; }
+        if (BIN_ARITH.has(op)) {
+          const t = emitExpr(a[0], inC); emitExpr(a[1], inC);
+          if (t === "i64") {
+            const m = { "+": [0x7c, "i64.add"], "-": [0x7d, "i64.sub"], "*": [0x7e, "i64.mul"], "/": [0x7f, "i64.div_s"], "%": [0x81, "i64.rem_s"] };
+            emit([m[op][0]], m[op][1]);
+          } else {
+            const m = { "+": [0xa0, "f64.add"], "-": [0xa1, "f64.sub"], "*": [0xa2, "f64.mul"], "/": [0xa3, "f64.div"] };
+            emit([m[op][0]], m[op][1]);
+          }
+          return t;
+        }
+        if (BIN_CMP.has(op)) {
+          const t = emitExpr(a[0], inC); emitExpr(a[1], inC);
+          if (t === "i64") {
+            const m = { "==": [0x51, "i64.eq"], "!=": [0x52, "i64.ne"], "<": [0x53, "i64.lt_s"], ">": [0x55, "i64.gt_s"], "<=": [0x57, "i64.le_s"], ">=": [0x59, "i64.ge_s"] };
+            emit([m[op][0]], m[op][1]);
+          } else if (t === "f64") {
+            const m = { "==": [0x61, "f64.eq"], "!=": [0x62, "f64.ne"], "<": [0x63, "f64.lt"], ">": [0x64, "f64.gt"], "<=": [0x65, "f64.le"], ">=": [0x66, "f64.ge"] };
+            emit([m[op][0]], m[op][1]);
+          } else {
+            const m = { "==": [0x46, "i32.eq"], "!=": [0x47, "i32.ne"], "<": [0x49, "i32.lt_u"], ">": [0x4b, "i32.gt_u"], "<=": [0x4d, "i32.le_u"], ">=": [0x4f, "i32.ge_u"] };
+            emit([m[op][0]], m[op][1]);
+          }
+          return "bool";
+        }
+        if (op === "&&") { emitExpr(a[0], inC); emit([0x04, 0x7f], "if (result i32)"); emitExpr(a[1], inC); emit([0x05, 0x41, 0x00, 0x0b], "else i32.const 0 end"); return "bool"; }
+        if (op === "||") { emitExpr(a[0], inC); emit([0x04, 0x7f, 0x41, 0x01, 0x05], "if (result i32) i32.const 1 else"); emitExpr(a[1], inC); emit([0x0b], "end"); return "bool"; }
+        if (UNARY_OPS.has(op)) {
+          if (op === "neg") {
+            const t = fn.exprTypes.get(a[0]);
+            if (t === "i64") { emit([0x42, 0x00], "i64.const 0"); emitExpr(a[0], inC); emit([0x7d], "i64.sub"); return "i64"; }
+            emitExpr(a[0], inC); emit([0x9a], "f64.neg"); return "f64";
+          }
+          emitExpr(a[0], inC);
+          if (op === "!") { emit([0x45], "i32.eqz"); return "bool"; }
+          if (op === "i2f") { emit([0xb9], "f64.convert_i64_s"); return "f64"; }
+          if (op === "f2i") { emit([0xb0], "i64.trunc_f64_s"); return "i64"; }
+          if (op === "i2u8") { emit([0xa7, 0x41, ...sleb32(0xff), 0x71], "i32.wrap_i64; i32.and 255"); return "u8"; }
+          if (op === "u82i") { emit([0xad], "i64.extend_i32_u"); return "i64"; }
+        }
+        if (op === "if") {
+          const et = fn.exprTypes.get(e) || "void";
+          const bt = et === "void" ? 0x40 : WTYPE[et];
+          emitExpr(a[0], inC);
+          emit([0x04, bt], et === "void" ? "if" : `if (result ${WNAME[bt]})`);
+          scopes.push(new Map());
+          const tt = emitExpr(a[1], inC);
+          if (et === "void" && tt !== "void" && !alwaysReturns(a[1])) emit([0x1a], "drop");
+          scopes.pop();
+          if (a.length === 3) {
+            emit([0x05], "else");
+            scopes.push(new Map());
+            const ft = emitExpr(a[2], inC);
+            if (et === "void" && ft !== "void" && !alwaysReturns(a[2])) emit([0x1a], "drop");
+            scopes.pop();
+          }
+          emit([0x0b], "end");
+          return et;
+        }
+        if (op === "while") {
+          emit([0x02, 0x40, 0x03, 0x40], "block $brk (loop $cnt");
+          emitExpr(a[0]);
+          emit([0x45, 0x0d, 0x01], "i32.eqz; br_if $brk");
+          scopes.push(new Map());
+          for (const b of a.slice(1)) { const bt = emitExpr(b); if (bt !== "void" && !alwaysReturns(b)) emit([0x1a], "drop"); }
+          scopes.pop();
+          emit([0x0c, 0x00, 0x0b, 0x0b], "br $cnt))");
+          return "void";
+        }
+        if (op === "for") {
+          const hdr = a[0], vname = hdr[0].v;
+          const iLoc = allocLocal(0x7e), endLoc = allocLocal(0x7e), stepLoc = allocLocal(0x7e);
+          emitExpr(hdr[1]); emit([0x21, ...uleb(iLoc)], `local.set $${vname}`);
+          emitExpr(hdr[2]); emit([0x21, ...uleb(endLoc)], "local.set $end");
+          if (hdr.length === 4) emitExpr(hdr[3]); else emit([0x42, 0x01], "i64.const 1");
+          emit([0x21, ...uleb(stepLoc)], "local.set $step");
+          emit([0x02, 0x40, 0x03, 0x40], "block $fbrk (loop $fcnt");
+          // Support positive, negative, and zero step safely
+          emit([
+            0x20, ...uleb(stepLoc), 0x42, 0x00, 0x55, // step > 0
+            0x20, ...uleb(iLoc), 0x20, ...uleb(endLoc), 0x53, // i < end
+            0x71, // and
+            0x20, ...uleb(stepLoc), 0x42, 0x00, 0x53, // step < 0
+            0x20, ...uleb(iLoc), 0x20, ...uleb(endLoc), 0x55, // i > end
+            0x71, // and
+            0x72, // or
+            0x45, 0x0d, 0x01, // eqz; br_if $fbrk
+          ], `br_if $fbrk (loop_done $${vname} $end $step)`);
+          scopes.push(new Map([[vname, { idx: iLoc, ktype: "i64" }]]));
+          for (const b of a.slice(1)) { const bt = emitExpr(b); if (alwaysReturns(b)) break; if (bt !== "void") emit([0x1a], "drop"); }
+          scopes.pop();
+          // Overflow-safe signed step update: exit loop if cur + step would overflow i64
+          emit([
+            0x20, ...uleb(stepLoc), 0x42, 0x00, 0x55, // step > 0
+            0x20, ...uleb(iLoc), 0x42, ...sleb64(9223372036854775807n), 0x20, ...uleb(stepLoc), 0x7d, 0x55, // cur > MAX - step
+            0x71,
+            0x20, ...uleb(stepLoc), 0x42, 0x00, 0x53, // step < 0
+            0x20, ...uleb(iLoc), 0x42, ...sleb64(-9223372036854775808n), 0x20, ...uleb(stepLoc), 0x7d, 0x53, // cur < MIN - step
+            0x71,
+            0x72, 0x0d, 0x01, // br_if $fbrk on overflow
+            0x20, ...uleb(iLoc), 0x20, ...uleb(stepLoc), 0x7c, 0x21, ...uleb(iLoc), 0x0c, 0x00, 0x0b, 0x0b,
+          ], `overflow_safe_step $${vname} $step; br $fcnt))`);
+          return "void";
+        }
+        if (op === "do") {
+          scopes.push(new Map());
+          let lt = "void";
+          for (let i = 0; i < a.length; i++) {
+            lt = emitExpr(a[i], inC);
+            if (alwaysReturns(a[i])) break;
+            if (i < a.length - 1 && lt !== "void") emit([0x1a], "drop");
+          }
+          scopes.pop();
+          return lt;
+        }
+        if (op === "ret") { emitReturnWithPosts(a[0]); return "void"; }
+        if (op === "new_u8" || op === "new_f64") {
+          emitExpr(a[0]);
+          const esz = op === "new_u8" ? 1 : 8;
+          emit([0x41, ...sleb32(esz), 0x10, ...uleb(3)], `i32.const ${esz}; call $env.alloc`);
+          return op === "new_u8" ? "buf_u8" : "buf_f64";
+        }
+        if (op === "free") { emitExpr(a[0]); emit([0x1a], "drop ;; bump-arena free"); return "void"; }
+        if (op === "get") {
+          const bt = emitExpr(a[0], inC); emitExpr(a[1], inC); emit([0xa7], "i32.wrap_i64");
+          if (bt === "buf_u8") { emit([0x6a, 0x2d, 0x00, 0x00], "i32.add; i32.load8_u"); return "u8"; }
+          emit([0x41, 0x03, 0x74, 0x6a, 0x2b, 0x03, 0x00], "i32.shl 3; i32.add; f64.load"); return "f64";
+        }
+        if (op === "put") {
+          const bt = emitExpr(a[0]); emitExpr(a[1]); emit([0xa7], "i32.wrap_i64");
+          if (bt === "buf_u8") { emit([0x6a], "i32.add"); emitExpr(a[2]); emit([0x3a, 0x00, 0x00], "i32.store8"); }
+          else { emit([0x41, 0x03, 0x74, 0x6a], "i32.shl 3; i32.add"); emitExpr(a[2]); emit([0x39, 0x03, 0x00], "f64.store"); }
+          return "void";
+        }
+        if (op === "print_i64") { emitExpr(a[0]); emit([0x10, ...uleb(0)], "call $env.print_i64"); return "void"; }
+        if (op === "print_f64") { emitExpr(a[0]); emit([0x10, ...uleb(1)], "call $env.print_f64"); return "void"; }
+        const callee = mod.fnMap.get(op);
+        for (const arg of a) emitExpr(arg, inC);
+        emit([0x10, ...uleb(fnIndex.get(op))], `call $${op}`);
+        return callee.retType;
+      }
+
+      for (const pre of fn.pres) emitContract(pre, "pre");
+      let endedWithRet = false;
+      for (let i = 0; i < fn.body.length; i++) {
+        const isLast = i === fn.body.length - 1;
+        const stmt = fn.body[i];
+        if (alwaysReturns(stmt)) endedWithRet = true;
+        if (isLast && fn.retType !== "void" && !endedWithRet) {
+          emitExpr(stmt);
+          if (fn.posts.length && tier !== "release") {
+            if (resLocal === null) resLocal = allocLocal(WTYPE[fn.retType]);
+            emit([0x21, ...uleb(resLocal)], "local.set $res");
+            for (const post of fn.posts) emitContract(post, "post");
+            emit([0x20, ...uleb(resLocal)], "local.get $res");
+          }
+        } else {
+          const st = emitExpr(stmt);
+          if (st !== "void" && !alwaysReturns(stmt)) emit([0x1a], "drop");
+          if (isLast && fn.retType === "void" && !endedWithRet && fn.posts.length && tier !== "release") {
+            for (const post of fn.posts) emitContract(post, "post");
+          }
+        }
+      }
+      if (endedWithRet && fn.retType !== "void") emit([0x00], "unreachable");
+      code.push(0x0b);
+      watFn.push(")");
+      watLines.push(watFn.join("\n"));
+
+      const locDecls = locals.map(t => [1, t]);
+      const bodyPayload = [...uleb(locDecls.length), ...locDecls.flat(), ...code];
+      bodies.push([...uleb(bodyPayload.length), ...bodyPayload]);
+    }
+
+    const typeSec = section(0x01, [...uleb(types.length), ...types.flat()]);
+    const imports = [
+      [...strBytes("env"), ...strBytes("print_i64"), 0x00, ...uleb(tPrintI64)],
+      [...strBytes("env"), ...strBytes("print_f64"), 0x00, ...uleb(tPrintF64)],
+      [...strBytes("env"), ...strBytes("trap"), 0x00, ...uleb(tTrap)],
+      [...strBytes("env"), ...strBytes("alloc"), 0x00, ...uleb(tAlloc)],
+      [...strBytes("env"), ...strBytes("mem"), 0x02, 0x00, ...uleb(16)],
+    ];
+    const importSec = section(0x02, [...uleb(imports.length), ...imports.flat()]);
+    const funcSec = section(0x03, [...uleb(fnTypeIds.length), ...fnTypeIds.flatMap(uleb)]);
+    const exports = mod.fns.map(fn => [...strBytes(fn.name), 0x00, ...uleb(fnIndex.get(fn.name))]);
+    const exportSec = section(0x07, [...uleb(exports.length), ...exports.flat()]);
+    const codeSec = section(0x0a, [...uleb(bodies.length), ...bodies.flat()]);
+    const cleanWasm = new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, ...typeSec, ...importSec, ...funcSec, ...exportSec, ...codeSec]);
+    return { cleanWasm, contractMessages, wat: watLines.join("\n\n") };
+  }
+
+  async function compressBytes(raw) {
+    if (typeof CompressionStream !== "undefined") {
+      const cs = new CompressionStream("deflate-raw");
+      const w = cs.writable.getWriter(); w.write(raw); w.close();
+      return { alg: "deflate-raw", bytes: new Uint8Array(await new Response(cs.readable).arrayBuffer()) };
+    }
+    return { alg: "raw", bytes: raw };
+  }
+  async function decompressBytes(bytes, alg) {
+    if (alg === "deflate-raw" && typeof DecompressionStream !== "undefined") {
+      const ds = new DecompressionStream("deflate-raw");
+      const w = ds.writable.getWriter(); w.write(bytes); w.close();
+      return new Uint8Array(await new Response(ds.readable).arrayBuffer());
+    }
+    return bytes;
+  }
+
+  function parseWasmSections(bytes) {
+    let pos = 8;
+    const secs = [];
+    const SEC_NAMES = { 0: "custom", 1: "type", 2: "import", 3: "function", 5: "memory", 7: "export", 10: "code" };
+    function readUleb() { let res = 0, sh = 0; while (true) { const b = bytes[pos++]; res |= (b & 0x7f) << sh; if ((b & 0x80) === 0) break; sh += 7; } return res; }
+    while (pos < bytes.length) {
+      const start = pos, id = bytes[pos++], size = readUleb(), payload = bytes.slice(pos, pos + size);
+      pos += size;
+      let name = SEC_NAMES[id] || `sec_${id}`, customData = payload;
+      if (id === 0) {
+        let p = 0, nlen = 0, sh = 0;
+        while (true) { const b = payload[p++]; nlen |= (b & 0x7f) << sh; if ((b & 0x80) === 0) break; sh += 7; }
+        name = new TextDecoder().decode(payload.slice(p, p + nlen));
+        customData = payload.slice(p + nlen);
+      }
+      secs.push({ id, name, runtimeLoaded: id !== 0, offset: start, totalBytes: pos - start, payloadBytes: size, data: customData, rawSection: bytes.slice(start, pos) });
+    }
+    return secs;
+  }
+
+  function projectExpr(e, ind = 0) {
+    const pad = "  ".repeat(ind);
+    if (!Array.isArray(e)) return toCanon(e);
+    const op = e[0].v, a = e.slice(1);
+    if (op === "let" || op === "mut") {
+      const kw = op === "let" ? "let" : "let mut";
+      return a.length === 3 ? `${kw} ${a[0].v}: ${a[1].v} = ${projectExpr(a[2])}` : `${kw} ${a[0].v} = ${projectExpr(a[1])}`;
+    }
+    if (op === "set") return `${a[0].v} = ${projectExpr(a[1])}`;
+    if (BIN_ARITH.has(op) || BIN_CMP.has(op) || BIN_LOGIC.has(op)) return `(${projectExpr(a[0])} ${op} ${projectExpr(a[1])})`;
+    if (op === "!") return `!${projectExpr(a[0])}`;
+    if (op === "neg") return `-${projectExpr(a[0])}`;
+    if (op === "get") return `${projectExpr(a[0])}[${projectExpr(a[1])}]`;
+    if (op === "put") return `${projectExpr(a[0])}[${projectExpr(a[1])}] = ${projectExpr(a[2])}`;
+    if (op === "ret") return a.length ? `return ${projectExpr(a[0])}` : "return";
+    if (op === "if") {
+      if (a.length === 2) return `if ${projectExpr(a[0])} {\n${pad}  ${projectExpr(a[1], ind + 1)}\n${pad}}`;
+      return `if ${projectExpr(a[0])} {\n${pad}  ${projectExpr(a[1], ind + 1)}\n${pad}} else {\n${pad}  ${projectExpr(a[2], ind + 1)}\n${pad}}`;
+    }
+    if (op === "while") return `while ${projectExpr(a[0])} {\n${a.slice(1).map(b => `${pad}  ${projectExpr(b, ind + 1)}`).join("\n")}\n${pad}}`;
+    if (op === "for") {
+      const h = a[0], st = h.length === 4 ? ` step ${projectExpr(h[3])}` : "";
+      return `for ${h[0].v} in ${projectExpr(h[1])}..${projectExpr(h[2])}${st} {\n${a.slice(1).map(b => `${pad}  ${projectExpr(b, ind + 1)}`).join("\n")}\n${pad}}`;
+    }
+    if (op === "do") return a.map(b => `${pad}${projectExpr(b, ind)}`).join("\n").trimStart();
+    return `${op}(${a.map(x => projectExpr(x)).join(", ")})`;
+  }
+
+  function projectFn(fn) {
+    const ps = fn.params.map(([p, t]) => `${p}: ${t}`).join(", ");
+    const ef = fn.effects.length ? fn.effects.join("+") : "pure";
+    const lines = [`fn ${fn.name}(${ps}) -> ${fn.retType}  // #${fn.hash.slice(0, 12)} [${ef}]`];
+    for (const p of fn.pres) lines.push(`  requires ${projectExpr(p)}`);
+    for (const p of fn.posts) lines.push(`  ensures  ${projectExpr(p)}`);
+    lines.push("{");
+    for (const b of fn.body) lines.push(`  ${projectExpr(b, 1)}`);
+    lines.push("}");
+    return lines.join("\n");
+  }
+
+  async function buildAndRun(src, tier = "fast") {
+    const t0 = performance.now();
+    const mod = parseModule(src);
+    checkModule(mod);
+    await computeHashes(mod);
+    const tCheck = performance.now();
+
+    // Per-function compressed AST slices for true lazy unfold!
+    const chunks = [];
+    const fnEntries = [];
+    let off = 0, rawTotal = 0, alg = "raw";
+    for (const fn of mod.fns) {
+      const raw = new TextEncoder().encode(toCanon(fn.raw));
+      rawTotal += raw.length;
+      const c = await compressBytes(raw);
+      alg = c.alg;
+      chunks.push(c.bytes);
+      fnEntries.push({
+        name: fn.name, hash: fn.hash, params: fn.params, ret: fn.retType, effects: fn.effects,
+        pre: fn.pres.map(toCanon), post: fn.posts.map(toCanon),
+        ast_offset: off, ast_len: c.bytes.length,
+      });
+      off += c.bytes.length;
+    }
+    const astBlob = new Uint8Array(off);
+    let p = 0;
+    for (const ch of chunks) { astBlob.set(ch, p); p += ch.length; }
+
+    const { cleanWasm, contractMessages, wat } = compileToWasm(mod, tier);
+    const cleanSha = await sha256Hex(cleanWasm);
+
+    const idxObj = { format: "2.0-wasm", module: mod.name, merkle_root: mod.merkleRoot, order: mod.fns.map(f => f.name), functions: fnEntries };
+    const idxBytes = new TextEncoder().encode(JSON.stringify(idxObj));
+    const provObj = {
+      format: "2.0-wasm", module: mod.name, merkle_root: mod.merkleRoot, clean_wasm_sha256: cleanSha,
+      tier, ast_compression: alg, ast_raw_bytes: rawTotal, ast_compressed_bytes: astBlob.length,
+      snapshot_uri: `karyon://merkle/${mod.merkleRoot}`,
+    };
+    const provBytes = new TextEncoder().encode(JSON.stringify(provObj));
+
+    const packedWasm = new Uint8Array([
+      ...cleanWasm,
+      ...customSection("karyon.idx", idxBytes),
+      ...customSection("karyon.ast", astBlob),
+      ...customSection("karyon.prov", provBytes),
+    ]);
+    const tBuild = performance.now();
+
+    const stdout = [];
+    let trapError = null, runtimeError = null;
+    const mem = new WebAssembly.Memory({ initial: 16, maximum: 512 });
+    let heapPtr = 64;
+    const imports = {
+      env: {
+        mem,
+        print_i64(v) { stdout.push(v.toString()); },
+        print_f64(v) { stdout.push(v.toFixed(6)); },
+        trap(id) {
+          const m = contractMessages[id];
+          trapError = { contract_violation: `${m.kind}:${m.expr}`, fn: m.fn, exit_code: 101 };
+          throw new Error("KARYON_CONTRACT_TRAP");
+        },
+        alloc(lenBig, elemSize) {
+          const bytes = Number(lenBig) * elemSize;
+          if (bytes < 0 || bytes > 32 * 1024 * 1024) throw new Error("Allocation exceeds 32 MB browser sandbox limit");
+          heapPtr = (heapPtr + 7) & ~7;
+          const ptr = heapPtr, needed = ptr + bytes;
+          if (needed > mem.buffer.byteLength) mem.grow(Math.ceil((needed - mem.buffer.byteLength) / 65536));
+          new Uint8Array(mem.buffer, ptr, bytes).fill(0);
+          heapPtr = needed;
+          return ptr;
+        },
+      },
+    };
+
+    const { instance } = await WebAssembly.instantiate(packedWasm, imports);
+    const tRun0 = performance.now();
+    let exitCode = 0;
+    if (typeof instance.exports.main === "function") {
+      try {
+        const ret = instance.exports.main();
+        exitCode = typeof ret === "bigint" ? Number(ret) : 0;
+      } catch (err) {
+        if (err && err.message === "KARYON_CONTRACT_TRAP") exitCode = 101;
+        else { runtimeError = String(err); exitCode = 1; }
+      }
+    }
+    const tRun1 = performance.now();
+
+    const sections = parseWasmSections(packedWasm);
+    const pseudo = mod.fns.map(projectFn).join("\n\n");
+    const canonSrc = `(mod ${mod.name} ${mod.fns.map(f => toCanon(f.raw)).join(" ")})`;
+
+    return {
+      ok: true, mod, packedWasm, sections, idxObj, provObj, wat, pseudo, canonSrc,
+      stdout, exitCode, trapError, runtimeError,
+      timings: { checkMs: +(tCheck - t0).toFixed(2), buildMs: +(tBuild - t0).toFixed(2), runMs: +(tRun1 - tRun0).toFixed(2) },
+    };
+  }
+
+  function readIndexOnly(wasmBytes) {
+    const secs = parseWasmSections(wasmBytes);
+    const byName = Object.fromEntries(secs.map(s => [s.name, s]));
+    const idx = JSON.parse(new TextDecoder().decode(byName["karyon.idx"].data));
+    const prov = JSON.parse(new TextDecoder().decode(byName["karyon.prov"].data));
+    return { idx, prov, secs, byName };
+  }
+
+  function findEntryStrict(idx, target) {
+    const raw = String(target || "");
+    const t = raw.replace(/^#/, "");
+    if (!t) throw { diagnostics: [{ code: "E_NOT_FOUND", fn: "<module>", message: "Empty function name or hash target" }] };
+    const exact = idx.functions.filter(f => f.name === raw || f.hash === t);
+    if (exact.length === 1) return exact[0];
+    if (exact.length > 1) throw { diagnostics: [{ code: "E_AMBIGUOUS", fn: "<module>", message: `Ambiguous target '${raw}'` }] };
+    const pref = idx.functions.filter(f => f.hash.startsWith(t));
+    if (pref.length === 1) return pref[0];
+    if (pref.length > 1) throw { diagnostics: [{ code: "E_AMBIGUOUS", fn: "<module>", message: `Hash prefix '${raw}' matches multiple functions` }] };
+    throw { diagnostics: [{ code: "E_NOT_FOUND", fn: "<module>", message: `Function or hash '${raw}' not found` }] };
+  }
+
+  async function unfoldSingleFn(wasmBytes, fnName) {
+    const { idx, prov, byName } = readIndexOnly(wasmBytes);
+    const entry = findEntryStrict(idx, fnName);
+    const slice = byName["karyon.ast"].data.slice(entry.ast_offset, entry.ast_offset + entry.ast_len);
+    const raw = await decompressBytes(slice, prov.ast_compression);
+    return { entry, src: new TextDecoder().decode(raw), bytesRead: entry.ast_len, totalAstBytes: byName["karyon.ast"].data.length };
+  }
+
+  async function patchBinary(wasmBytes, fnName, newFnSrc, tier) {
+    const { idx, prov, byName } = readIndexOnly(wasmBytes);
+    const targetEntry = findEntryStrict(idx, fnName);
+    const origName = targetEntry.name;
+    const forms = parseSexpr(newFnSrc);
+    if (forms.length !== 1) throw { diagnostics: [{ code: "E_PARSE", fn: origName, message: "Patch must contain exactly one (fn ...) form" }] };
+    const parsed = parseFnDef(forms[0]);
+    const fnSrcs = new Map();
+    for (const f of idx.functions) {
+      const slice = byName["karyon.ast"].data.slice(f.ast_offset, f.ast_offset + f.ast_len);
+      fnSrcs.set(f.name, new TextDecoder().decode(await decompressBytes(slice, prov.ast_compression)));
+    }
+    let order = [...idx.order];
+    if (parsed.name !== origName) { order = order.map(n => (n === origName ? parsed.name : n)); fnSrcs.delete(origName); }
+    fnSrcs.set(parsed.name, toCanon(parsed.raw));
+    const fullSrc = `(mod ${idx.module} ${order.map(n => fnSrcs.get(n)).join(" ")})`;
+    return buildAndRun(fullSrc, tier || prov.tier);
+  }
+
+  const EXAMPLES = {
+    sieve: {
+      label: "Sieve (N=200k)",
+      desc: "Counts primes up to 200,000 (17,984). Browser workload scaled from N=5M for interactive responsiveness.",
+      code: `(mod sieve
+  (fn mark_composites ((flags buf_u8) (n i64)) void (write)
+    (pre (> n 1))
+    (mut p 2)
+    (while (<= (* p p) n)
+      (if (== (get flags p) (i2u8 0))
+        (for (m (* p p) (+ n 1) p)
+          (put flags m (i2u8 1))))
+      (set p (+ p 1))))
+
+  (fn count_primes ((n i64)) i64 (alloc write)
+    (pre (> n 1))
+    (post (>= res 0))
+    (let flags (new_u8 (+ n 1)))
+    (mark_composites flags n)
+    (mut cnt 0)
+    (for (i 2 (+ n 1))
+      (if (== (get flags i) (i2u8 0))
+        (set cnt (+ cnt 1))))
+    (free flags)
+    cnt)
+
+  (fn main () i64 (alloc io write)
+    (print_i64 (count_primes 200000))
+    0))`,
+    },
+    mandelbrot: {
+      label: "Mandelbrot (200x200)",
+      desc: "Strictly pure () floating-point escape kernel (browser workload scaled from 800x800).",
+      code: `(mod mandelbrot
+  (fn in_set ((cr f64) (ci f64) (max_iter i64)) i64 ()
+    (pre (> max_iter 0))
+    (post (|| (== res 0) (== res 1)))
+    (mut zr 0.0)
+    (mut zi 0.0)
+    (for (k 0 max_iter)
+      (let zr2 (* zr zr))
+      (let zi2 (* zi zi))
+      (if (> (+ zr2 zi2) 4.0)
+        (ret 0))
+      (set zi (+ (* (* 2.0 zr) zi) ci))
+      (set zr (+ (- zr2 zi2) cr)))
+    1)
+
+  (fn count_pixels ((size i64) (max_iter i64)) i64 ()
+    (pre (> size 0))
+    (let inv (/ 1.0 (i2f size)))
+    (mut total 0)
+    (for (y 0 size)
+      (let ci (- (* (* (i2f y) inv) 3.0) 1.5))
+      (for (x 0 size)
+        (let cr (- (* (* (i2f x) inv) 3.0) 2.0))
+        (set total (+ total (in_set cr ci max_iter)))))
+    total)
+
+  (fn main () i64 (io)
+    (print_i64 (count_pixels 200 100))
+    0))`,
+    },
+    matmul: {
+      label: "Matmul (64x64)",
+      desc: "Dense 64x64 f64 matrix multiply showing (write) vs (alloc write) effect boundaries.",
+      code: `(mod matmul
+  (fn fill_a ((a buf_f64) (n i64)) void (write)
+    (pre (> n 0))
+    (for (i 0 n)
+      (for (j 0 n)
+        (put a (+ (* i n) j) (/ (i2f (% (+ (* i 7) (* j 13)) 97)) 97.0)))))
+
+  (fn fill_b ((b buf_f64) (n i64)) void (write)
+    (pre (> n 0))
+    (for (i 0 n)
+      (for (j 0 n)
+        (put b (+ (* i n) j) (/ (i2f (% (+ (* i 11) (* j 5)) 89)) 89.0)))))
+
+  (fn mul_sum ((a buf_f64) (b buf_f64) (c buf_f64) (n i64)) f64 (write)
+    (pre (> n 0))
+    (for (i 0 n)
+      (let row (* i n))
+      (for (k 0 n)
+        (let aik (get a (+ row k)))
+        (let brow (* k n))
+        (for (j 0 n)
+          (let idx (+ row j))
+          (put c idx (+ (get c idx) (* aik (get b (+ brow j))))))))
+    (mut acc 0.0)
+    (for (t 0 (* n n))
+      (set acc (+ acc (get c t))))
+    acc)
+
+  (fn main () i64 (alloc io write)
+    (let n 64)
+    (let nn (* n n))
+    (let a (new_f64 nn))
+    (let b (new_f64 nn))
+    (let c (new_f64 nn))
+    (fill_a a n)
+    (fill_b b n)
+    (print_f64 (mul_sum a b c n))
+    (free a) (free b) (free c)
+    0))`,
+    },
+    patch_demo: {
+      label: "42 -> 63 Patch Demo",
+      desc: "Compile this binary, then switch to 'Live Binary Patcher' and change (* x 2) to (* x 3).",
+      code: `(mod calc
+  (fn scale ((x i64)) i64 ()
+    (pre (>= x 0))
+    (post (>= res 0))
+    (* x 2))
+
+  (fn main () i64 (io)
+    (print_i64 (scale 21))
+    0))`,
+    },
+    effect_err: {
+      label: "Effect Error (E_EFFECT)",
+      desc: "Pure () function attempts I/O -> rejected statically with structured JSON E_EFFECT.",
+      code: `(mod effect_demo
+  (fn pure_double ((x i64)) i64 ()
+    (pre (>= x 0))
+    (print_i64 x)
+    (* x 2))
+
+  (fn main () i64 (io)
+    (print_i64 (pure_double 21))
+    0))`,
+    },
+    contract_trap: {
+      label: "Contract Trap (Tier 0)",
+      desc: "Calls (pre (> x 0)) with -5 -> traps in Tier 0 (exit 101); elided cleanly in Tier 1 (-10).",
+      code: `(mod contract_demo
+  (fn positive_double ((x i64)) i64 ()
+    (pre (> x 0))
+    (post (== res (* x 2)))
+    (* x 2))
+
+  (fn main () i64 (io)
+    (print_i64 (positive_double -5))
+    0))`,
+    },
+  };
+
+  globalScope.KaryonPlayground = { buildAndRun, readIndexOnly, unfoldSingleFn, patchBinary, EXAMPLES };
+})(typeof window !== "undefined" ? window : globalThis);
+
+</script>
+<script>
+(function() {
+  const KP = window.KaryonPlayground;
+  const presetsEl = document.getElementById("pg-presets");
+  const descEl = document.getElementById("pg-desc");
+  const edEl = document.getElementById("pg-editor");
+  const tierEl = document.getElementById("pg-tier");
+  const dlBtn = document.getElementById("pg-dl");
+  const patchGoBtn = document.getElementById("pg-patch-go");
+  const metricsEl = document.getElementById("pg-metrics");
+  const outEl = document.getElementById("pg-out");
+  const binEl = document.getElementById("pg-bin");
+  const idxEl = document.getElementById("pg-idx");
+  const viewEl = document.getElementById("pg-view");
+  const watEl = document.getElementById("pg-wat");
+  const patchSel = document.getElementById("pg-patch-fn");
+  const patchEd = document.getElementById("pg-patch-editor");
+  const patchStat = document.getElementById("pg-patch-status");
+
+  let lastResult = null;
+  let selectedSecIdx = 0;
+  let compileSeq = 0;
+
+  function esc(s) {
+    return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+  }
+
+  function hexDump(bytes, baseOff) {
+    const maxBytes = Math.min(bytes.length, 512);
+    const lines = [];
+    for (let i = 0; i < maxBytes; i += 16) {
+      const slice = bytes.slice(i, Math.min(i + 16, maxBytes));
+      const off = (baseOff + i).toString(16).padStart(6, "0");
+      const hex = Array.from(slice).map(b => b.toString(16).padStart(2, "0")).join(" ").padEnd(47, " ");
+      const asc = Array.from(slice).map(b => (b >= 32 && b <= 126) ? String.fromCharCode(b) : ".").join("");
+      lines.push(`${off}  ${hex}  |${asc}|`);
+    }
+    if (bytes.length > maxBytes) lines.push(`... (${bytes.length - maxBytes} more bytes)`);
+    return lines.join("\n");
+  }
+
+  function renderBin(res) {
+    const total = res.packedWasm.length;
+    const colors = { type:"#2563eb", import:"#3b82f6", function:"#1d4ed8", export:"#60a5fa", code:"#1e40af", "karyon.idx":"#d97706", "karyon.ast":"#ea580c", "karyon.prov":"#b45309" };
+    const bar = res.sections.map((s, i) => {
+      const pct = Math.max(4, (s.totalBytes / total) * 100);
+      const col = colors[s.name] || (s.runtimeLoaded ? "#3b82f6" : "#d97706");
+      return `<div class="pg-sec-seg" data-sidx="${i}" style="width:${pct}%;background:${col}" title="${s.name}: ${s.totalBytes} B">${s.name}</div>`;
+    }).join("");
+
+    const rows = res.sections.map((s, i) => `
+      <tr data-sidx="${i}" class="${i === selectedSecIdx ? "sel" : ""}">
+        <td><b>${esc(s.name)}</b></td>
+        <td>0x${s.id.toString(16).padStart(2,"0")}</td>
+        <td>0x${s.offset.toString(16).padStart(4,"0")}</td>
+        <td>${s.totalBytes} B</td>
+        <td><span class="pg-badge ${s.runtimeLoaded ? "load" : "nonload"}">${s.runtimeLoaded ? "VM Loaded" : "Custom Section"}</span></td>
+      </tr>`).join("");
+
+    const sel = res.sections[selectedSecIdx] || res.sections[0];
+    binEl.innerHTML = `
+      <div class="pg-sec-bar">${bar}</div>
+      <table class="pg-sec-table">
+        <thead><tr><th>Section</th><th>ID</th><th>Offset</th><th>Size</th><th>Section Type</th></tr></thead>
+        <tbody>${rows}</tbody>
+      </table>
+      <div style="font-size:12px;color:var(--muted);margin-bottom:6px;">Hex dump of <code>${esc(sel.name)}</code> (${sel.totalBytes} bytes at file offset 0x${sel.offset.toString(16)}):</div>
+      <pre class="pg-pre">${esc(hexDump(sel.rawSection, sel.offset))}</pre>
+    `;
+    binEl.querySelectorAll("[data-sidx]").forEach(el => {
+      el.addEventListener("click", () => { selectedSecIdx = Number(el.dataset.sidx); renderBin(res); });
+    });
+  }
+
+  async function renderIdx(res) {
+    const { idx, prov } = KP.readIndexOnly(res.packedWasm);
+    const cards = idx.functions.map(f => {
+      const ps = f.params.map(([p,t]) => `${p}: ${t}`).join(", ");
+      const eff = f.effects.length ? f.effects.join(" ") : "pure";
+      const contracts = [...f.pre.map(x => `pre:${x}`), ...f.post.map(x => `post:${x}`)].join(" | ");
+      return `<div class="pg-fn-card">
+        <div class="pg-fn-top">
+          <span><b>${esc(f.name)}</b>(${esc(ps)}) &rarr; <code>${esc(f.ret)}</code> &nbsp;<span style="color:var(--accent)">#${esc(f.hash.slice(0,12))}</span> &nbsp;<code>[${esc(eff)}]</code></span>
+          <span>
+            <button class="pg-mini-btn" data-unfold="${esc(f.name)}">Unfold (${f.ast_len} B)</button>
+            <button class="pg-mini-btn" data-pickpatch="${esc(f.name)}">Patch Fn</button>
+          </span>
+        </div>
+        ${contracts ? `<div style="font-size:12px;color:var(--muted);margin-top:4px;font-family:ui-monospace,monospace;">${esc(contracts)}</div>` : ""}
+        <pre class="pg-pre" id="unfold-${esc(f.name)}" style="display:none;margin-top:8px;"></pre>
+      </div>`;
+    }).join("");
+
+    idxEl.innerHTML = `
+      <div style="font-size:12.5px;color:var(--muted);margin-bottom:8px;">
+        Read directly from <code>karyon.idx</code> without decompressing any function bodies (<code>${prov.ast_compression}</code> slices, ${prov.ast_compressed_bytes} B total AST).
+        Merkle root: <code>#${esc(prov.merkle_root.slice(0,16))}...</code> | Clean Wasm SHA-256: <code>${esc(prov.clean_wasm_sha256.slice(0,16))}...</code>
+      </div>
+      ${cards}
+    `;
+    idxEl.querySelectorAll("[data-unfold]").forEach(btn => {
+      btn.addEventListener("click", async () => {
+        const fn = btn.dataset.unfold;
+        const pre = document.getElementById("unfold-" + fn);
+        if (pre.style.display === "none") {
+          const u = await KP.unfoldSingleFn(res.packedWasm, fn);
+          pre.textContent = `// Lazily decompressed ${u.bytesRead} of ${u.totalAstBytes} compressed bytes\n${u.src}`;
+          pre.style.display = "block";
+          btn.textContent = "Fold";
+        } else {
+          pre.style.display = "none";
+          const entry = idx.functions.find(x => x.name === fn);
+          btn.textContent = `Unfold (${entry ? entry.ast_len : "?"} B)`;
+        }
+      });
+    });
+    idxEl.querySelectorAll("[data-pickpatch]").forEach(btn => {
+      btn.addEventListener("click", async () => {
+        const fn = btn.dataset.pickpatch;
+        patchSel.value = fn;
+        const u = await KP.unfoldSingleFn(res.packedWasm, fn);
+        patchEd.value = u.src;
+        switchTab("patch");
+      });
+    });
+
+    patchSel.innerHTML = idx.functions.map(f => `<option value="${esc(f.name)}">${esc(f.name)} (#${esc(f.hash.slice(0,12))})</option>`).join("");
+    patchEd.value = "";
+    patchEd.placeholder = "Select a function above or click 'Patch Fn' in the Chromatin Index to unfold it here.";
+    patchSel.onchange = async () => {
+      if (!lastResult) return;
+      const u = await KP.unfoldSingleFn(lastResult.packedWasm, patchSel.value);
+      patchEd.value = u.src;
+    };
+  }
+
+  async function switchTab(name) {
+    document.querySelectorAll(".pg-tab").forEach(t => t.classList.toggle("active", t.dataset.tab === name));
+    document.querySelectorAll(".pg-panel").forEach(p => p.classList.toggle("active", p.dataset.panel === name));
+    if (name === "patch" && lastResult && !patchEd.value.trim() && patchSel.value) {
+      const u = await KP.unfoldSingleFn(lastResult.packedWasm, patchSel.value);
+      patchEd.value = u.src;
+    }
+  }
+
+  document.getElementById("pg-tabs").addEventListener("click", (e) => {
+    if (e.target.dataset && e.target.dataset.tab) switchTab(e.target.dataset.tab);
+  });
+
+  function clearStaleState() {
+    lastResult = null;
+    dlBtn.disabled = true;
+    patchGoBtn.disabled = true;
+    patchSel.innerHTML = "";
+    patchEd.value = "";
+    binEl.innerHTML = '<div style="font-size:13px;color:var(--muted);">No compiled binary (fix error first).</div>';
+    idxEl.innerHTML = '<div style="font-size:13px;color:var(--muted);">No compiled binary (fix error first).</div>';
+    viewEl.textContent = "";
+    watEl.textContent = "";
+  }
+
+  function renderRunOutput(res) {
+    if (res.trapError) {
+      return `<div class="pg-err"><b>Tier-0 Contract Trap Triggered (exit 101):</b><pre class="pg-pre" style="margin-top:8px;">${esc(JSON.stringify(res.trapError, null, 2))}</pre></div>`;
+    }
+    if (res.runtimeError) {
+      return `<div class="pg-err"><b>WebAssembly Runtime Error:</b><pre class="pg-pre" style="margin-top:8px;">${esc(res.runtimeError)}</pre></div>`;
+    }
+    const outTxt = res.stdout.length ? res.stdout.join("\n") : "(no stdout)";
+    return `<div style="font-size:12.5px;color:var(--muted);margin-bottom:6px;">Executed self-carrying <code>.wasm</code> binary in browser WebAssembly VM (exit code ${res.exitCode}):</div><pre class="pg-pre">${esc(outTxt)}</pre>`;
+  }
+
+  async function runSource(src) {
+    const seq = ++compileSeq;
+    patchStat.innerHTML = "";
+    try {
+      const res = await KP.buildAndRun(src, tierEl.value);
+      if (seq !== compileSeq) return;
+      lastResult = res;
+      dlBtn.disabled = false;
+      patchGoBtn.disabled = false;
+      const astSec = res.sections.find(s => s.name === "karyon.ast");
+      const codeSec = res.sections.find(s => s.name === "code");
+      metricsEl.innerHTML = `
+        <span>Check: <b>${res.timings.checkMs} ms</b></span>
+        <span>Build .wasm: <b>${res.timings.buildMs} ms</b></span>
+        <span>Wasm Run: <b>${res.timings.runMs} ms</b></span>
+        <span>Binary: <b>${res.packedWasm.length} B</b> (code ${codeSec.totalBytes} B, ast ${astSec.data.length} B)</span>
+        <span>Merkle: <b>#${res.mod.merkleRoot.slice(0,12)}</b></span>
+      `;
+      outEl.innerHTML = renderRunOutput(res);
+      selectedSecIdx = res.sections.findIndex(s => s.name === "karyon.ast");
+      if (selectedSecIdx < 0) selectedSecIdx = 0;
+      renderBin(res);
+      await renderIdx(res);
+      viewEl.textContent = res.pseudo;
+      watEl.textContent = res.wat;
+    } catch (err) {
+      if (seq !== compileSeq) return;
+      clearStaleState();
+      const isStatic = Boolean(err && err.diagnostics);
+      const diags = isStatic ? err.diagnostics : [{ code: "E_RUNTIME", message: String(err) }];
+      metricsEl.innerHTML = `<span style="color:#ef4444;"><b>${isStatic ? "Compilation rejected statically" : "WebAssembly build/runtime error"}</b> (${diags.length} diagnostic${diags.length > 1 ? "s" : ""})</span>`;
+      outEl.innerHTML = `<div class="pg-err"><b>${isStatic ? "Static Checker Output (JSON):" : "Runtime / Emitter Error:"}</b><pre class="pg-pre" style="margin-top:8px;">${esc(JSON.stringify({ ok: false, errors: diags }, null, 2))}</pre></div>`;
+      switchTab("out");
+    }
+  }
+
+  const keys = Object.keys(KP.EXAMPLES);
+  presetsEl.innerHTML = keys.map((k, i) => `<button class="pg-pill ${i===0?"active":""}" data-preset="${k}">${esc(KP.EXAMPLES[k].label)}</button>`).join("");
+  function loadPreset(k) {
+    document.querySelectorAll(".pg-pill").forEach(p => p.classList.toggle("active", p.dataset.preset === k));
+    descEl.textContent = KP.EXAMPLES[k].desc;
+    edEl.value = KP.EXAMPLES[k].code;
+    runSource(edEl.value);
+  }
+  presetsEl.addEventListener("click", (e) => {
+    if (e.target.dataset && e.target.dataset.preset) loadPreset(e.target.dataset.preset);
+  });
+
+  document.getElementById("pg-run").addEventListener("click", () => runSource(edEl.value));
+  tierEl.addEventListener("change", () => runSource(edEl.value));
+
+  dlBtn.addEventListener("click", () => {
+    if (!lastResult) return;
+    const blob = new Blob([lastResult.packedWasm], { type: "application/wasm" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${lastResult.mod.name}.karyon.wasm`;
+    a.click();
+    URL.revokeObjectURL(url);
+  });
+
+  patchGoBtn.addEventListener("click", async () => {
+    if (!lastResult) return;
+    const prevHash = lastResult.mod.merkleRoot;
+    try {
+      const patched = await KP.patchBinary(lastResult.packedWasm, patchSel.value, patchEd.value, tierEl.value);
+      lastResult = patched;
+      edEl.value = patched.canonSrc;
+      const astSec = patched.sections.find(s => s.name === "karyon.ast");
+      const codeSec = patched.sections.find(s => s.name === "code");
+      metricsEl.innerHTML = `
+        <span>Rebuilt: <b>${patched.timings.buildMs} ms</b></span>
+        <span>Wasm Run: <b>${patched.timings.runMs} ms</b></span>
+        <span>Binary: <b>${patched.packedWasm.length} B</b> (code ${codeSec.totalBytes} B, ast ${astSec.data.length} B)</span>
+        <span>Merkle: <b>#${patched.mod.merkleRoot.slice(0,12)}</b></span>
+      `;
+      if (patched.trapError || patched.runtimeError) {
+        patchStat.innerHTML = renderRunOutput(patched);
+      } else {
+        patchStat.innerHTML = `<div style="font-size:13px;padding:10px 12px;border-radius:8px;background:var(--accent-soft);border:1px solid var(--accent);">
+          <b>Binary-to-binary rebuild succeeded!</b> Merkle root updated: <code>#${prevHash.slice(0,12)}</code> &rarr; <code>#${patched.mod.merkleRoot.slice(0,12)}</code>.
+          New stdout: <code>${esc(patched.stdout.join(" ") || "(no stdout)")}</code>
+        </div>`;
+      }
+      renderBin(patched);
+      await renderIdx(patched);
+      viewEl.textContent = patched.pseudo;
+      watEl.textContent = patched.wat;
+      outEl.innerHTML = renderRunOutput(patched);
+    } catch (err) {
+      const diags = err && err.diagnostics ? err.diagnostics : [{ code: "E_PATCH", message: String(err) }];
+      patchStat.innerHTML = `<div class="pg-err"><b>Patch rejected:</b><pre class="pg-pre" style="margin-top:6px;">${esc(JSON.stringify({ ok: false, errors: diags }, null, 2))}</pre></div>`;
+    }
+  });
+
+  loadPreset("sieve");
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,510 @@
+\documentclass[11pt]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage[T1]{fontenc}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,fit}
+\usepackage[colorlinks=true,linkcolor=blue!60!black,citecolor=blue!60!black,urlcolor=blue!60!black]{hyperref}
+
+\definecolor{codebg}{RGB}{248,249,251}
+\definecolor{codeframe}{RGB}{216,222,233}
+\definecolor{kwcolor}{RGB}{26,86,168}
+\definecolor{cmcolor}{RGB}{100,116,139}
+
+\lstset{
+  basicstyle=\ttfamily\small,
+  backgroundcolor=\color{codebg},
+  frame=single,
+  rulecolor=\color{codeframe},
+  breaklines=true,
+  columns=fullflexible,
+  keepspaces=true,
+  aboveskip=7pt,
+  belowskip=7pt,
+  commentstyle=\color{cmcolor},
+  keywordstyle=\color{kwcolor}\bfseries
+}
+
+\title{\textbf{Karyon: A Canonical Systems Language and\\Self-Carrying ELF64 Binary Container for AI Agents}}
+
+\author{
+  David Kaplan \\
+  \small Origin Technology \\
+  \small \texttt{\{david@originhq.com, davkaplan@gmail.com\}}
+}
+
+\date{December 2026}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+Conventional ahead-of-time compilation typically discards high-level types, side-effect boundaries, and contracts when emitting native executables. When autonomous AI agents inspect or maintain deployed binaries without an external source tree, reading disassembled machine code bloats LLM context windows by an order of magnitude while erasing intent, whereas interpreted runtimes retain source at substantial execution-speed cost.
+
+We present \textbf{Karyon}, an experimental canonical systems language and self-carrying ELF64 binary container. Karyon pairs a compact, unambiguous S-expression language---featuring static typing with local inference, explicit effect annotations (\texttt{alloc}, \texttt{write}, \texttt{io}), alpha-normalized 256-bit content hashing, and pure \texttt{pre}/\texttt{post} contracts---with a two-tier LLVM ahead-of-time compiler and non-loadable (\texttt{SHF\_ALLOC}-free) ELF64 sections carrying per-function \texttt{zstd}-compressed canonical source slices, a seekable interface index, and integrity digests over all \texttt{SHF\_ALLOC} sections.
+
+Across three compute kernels (\texttt{sieve}, \texttt{mandelbrot}, \texttt{matmul}) on \texttt{x86\_64}, Karyon Tier~1 achieves $0.92\times$--$1.04\times$ of hand-written \texttt{clang -O3} C runtime (where the $0.92\times$ \texttt{mandelbrot} advantage depends on FMA contraction, and \texttt{internal} linkage closes a $1.24\times$ \texttt{matmul} regression to $1.01\times$), with packed-vs.-clean runtime deltas ($-0.051$ to $+0.131\,\text{ms}$) smaller than run-to-run IQR. Under a 128K-vocabulary BPE tokenizer, Karyon's compact agent interface view (\texttt{inspect -{}-agent}) is $15.9\times$--$70.9\times$ smaller than non-duplicated Karyon \texttt{x86\_64} disassembly, while formatted Karyon source uses more BPE tokens than Rust, JavaScript, and Python on all three benchmarks. An exhaustive 132-mutant static and Tier-0 fault-injection study catches 100\% of rule-violating type, immutability, and effect under-declaration faults statically (75/75), 2/13 realistic structural slips (both effect widenings caught via caller checks; 0/6 \texttt{set}$\to$\texttt{let} and 0/5 use-site variable swaps), and 2/44 executed semantic operator faults via runtime contracts (58.3\% overall static rejection). Finally, a live Claude Code feasibility case study demonstrates zero-source binary inspection, single-function lazy unfolding (74 of 321 compressed bytes), offline binary-to-binary rebuild, and in-session program synthesis. The prototype language is not memory-safe (buffer accesses and lifetimes are unchecked), and our agent evaluation is a single-model feasibility demonstration rather than a controlled multi-model benchmark.
+\end{abstract}
+
+\noindent\textbf{Keywords:} AI-native programming languages, self-carrying binaries, content-addressed code, effect annotations, AOT compilation, ELF64 container formats, coding agents.
+
+% ==========================================================================
+\section{Introduction}
+\label{sec:intro}
+
+Conventional software engineering separates human-authored source repositories from deployed native executables. When autonomous coding agents read, audit, and evolve deployed binaries, this detachment introduces three concrete friction points:
+
+\begin{enumerate}
+  \item \textbf{Context-Window Cost of Machine Code:} Feeding disassembled \texttt{x86\_64} machine code to an LLM consumes large context budgets and strips high-level structure. Across our three benchmark kernels, user-function \texttt{objdump} disassembly consumes $2{,}813$--$14{,}314$ real BPE tokens for C ($8.7\times$--$27.8\times$ larger than C source) and $2{,}479$--$14{,}314$ tokens for non-duplicated Karyon ($15.9\times$--$70.9\times$ larger than Karyon's \texttt{inspect -{}-agent} interface view; Section~\ref{sec:eval}).
+  \item \textbf{Source/Binary Detachment:} Inspecting or modifying a deployed executable normally requires locating the matching repository revision, reproducing build flags, and verifying that the binary corresponds to the checked-out commit.
+  \item \textbf{Stochastic Generation Errors:} LLMs sample tokens probabilistically. Stripping structural constraints from a language narrows the separation between valid programs so accidental token slips are more likely to compile silently as wrong programs, whereas static type, mutability, and effect rules reject broad classes of structural errors deterministically before execution.
+\end{enumerate}
+
+A natural question follows: \emph{can a deployed native executable carry a compact, seekable, lazily unfoldable, content-addressed representation of its own semantics so that an AI agent can inspect, verify, and rebuild it directly from the binary without sacrificing native execution speed?}
+
+To test this question concretely, we built \textbf{Karyon} (Greek: \emph{nucleus}), a vertical prototype consisting of a ${\sim}2{,}050$-line Python frontend, LLVM~IR backend, and ELF64 container toolchain (open source at \url{https://github.com/originsec/karyon}). We deliberately separate the prototype's \emph{verified properties} from its \emph{limitations}: Karyon achieves C-parity native speed and supports end-to-end source-less inspection, per-function lazy seeking/unfolding, section-digest integrity checking, and offline binary-to-binary rebuild, but its language is \textbf{not memory-safe} (raw buffers lack bounds and lifetime checks), its integrity check detects corruption rather than adversarial forgery without external signing, and its live agent evaluation is a small feasibility demonstration.
+
+\paragraph{Contributions.}
+\begin{itemize}
+  \item \textbf{Language and Two-Tier LLVM AOT Compiler (Section~\ref{sec:design}):} An unambiguous prefix S-expression systems language (complete 899-token LLM specification in Appendix~\ref{app:spec}) with strict static types, explicit effect annotations (\texttt{alloc}, \texttt{write}, \texttt{io}), scope-safe alpha-normalized 256-bit SHA-256 content hashing with Tarjan strongly-connected-component (SCC) handling for mutual recursion, overflow-safe counted loops, and pure \texttt{pre}/\texttt{post} contracts enforced as JSON traps in Tier~0 (\texttt{fast}) and cleanly elided in Tier~1 (\texttt{release}).
+  \item \textbf{Self-Carrying Non-\texttt{ALLOC} ELF64 Container (Section~\ref{sec:elf}):} Three non-loadable ELF sections---\texttt{.karyon.idx} (seekable interface index), \texttt{.karyon.ast} (per-function independently \texttt{zstd}-compressed canonical source slices), and \texttt{.karyon.prov} (integrity digests over all \texttt{SHF\_ALLOC} ELF sections and canonical AST Merkle root)---supporting offline binary-to-binary rebuild (\texttt{inspect} $\to$ \texttt{unfold} $\to$ \texttt{patch} $\to$ \texttt{verify}).
+  \item \textbf{Honest Empirical Evaluation (Section~\ref{sec:eval}):} Benchmarks on \texttt{x86\_64} comparing Karyon against Python~3 ($N=3$), Node.js V8 (in-process and subprocess, $N=15$), \texttt{clang -O0/-O3} C ($N=15$), and \texttt{rustc -O3} Rust ($N=15$) across runtime ($N=30$ for packed/clean Karyon, with controlled FMA and linkage ablations), compile and CLI/in-process inspection latency, real 128K-vocab BPE token density, ELF footprint versus an \texttt{objcopy .src.zst} C baseline, strip survival (GNU \texttt{strip} vs.\ \texttt{llvm-strip}), and an exhaustive 132-mutant static and Tier-0 fault-injection study.
+  \item \textbf{Live Coding-Agent Feasibility Case Study (Section~\ref{sec:agent}):} An end-to-end execution of Claude Code (\texttt{claude-opus-5-6}) in an isolated directory containing only a compiled binary, \texttt{karyon.py}, and \texttt{SPEC.md}, demonstrating zero-source lazy unfolding, verified binary rebuild, and in-session program synthesis.
+\end{itemize}
+
+% ==========================================================================
+\section{Prior Art and Cross-Disciplinary Motivation}
+\label{sec:related}
+
+Karyon combines mechanisms from five established lines of research into a single agent-facing native toolchain (Table~\ref{tab:prior_art}).
+
+\begin{table}[t]
+\centering
+\caption{Comparison of Karyon against related systems across content addressing, native execution, static checking, embedded representations, and lazy interfaces.}
+\label{tab:prior_art}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+\textbf{System} & \textbf{Content} & \textbf{Native} & \textbf{Memory} & \textbf{Effects /} & \textbf{Embedded} & \textbf{Lazy} \\
+ & \textbf{Hash} & \textbf{AOT} & \textbf{Safe} & \textbf{Contracts} & \textbf{Payload} & \textbf{Index} \\
+\midrule
+Slim Binaries~\cite{franz1997slim} & $\times$ & Load-time & $\checkmark$ & Types & Compressed AST & $\times$ \\
+SafeTSA~\cite{amme2001safetsa} & $\times$ & JIT/AOT & $\checkmark$ & Types & Typed SSA & $\times$ \\
+TAL~\cite{morrisett1998tal} & $\times$ & $\checkmark$ & $\checkmark$ & Typed asm & Type annotations & $\times$ \\
+PCC~\cite{necula1996safe,necula1997pcc} & $\times$ & $\checkmark$ & $\checkmark$ & Formal proof & Proof object & $\times$ \\
+WebAssembly~\cite{haas2017wasm} & $\times$ & JIT/AOT & $\checkmark$ & Types & Custom sections & $\times$ \\
+Unison~\cite{unison2024} & $\checkmark$ & Exp.\ (GC) & $\checkmark$ & Abilities & $\times$ (ext.\ DB) & UCM \\
+Koka~\cite{leijen2017koka} & $\times$ & $\checkmark$ & $\checkmark$ & Alg.\ effects & $\times$ & $\times$ \\
+MoonBit~\cite{fei2024moonbit} & $\times$ & $\checkmark$ & $\checkmark$ & Types/errors & $\times$ & \texttt{.mbti} \\
+Mog~\cite{moglang2026} & $\times$ & $\checkmark$ & $\checkmark$ & Capabilities & $\times$ & $\times$ \\
+LLVM \texttt{-gembed-source}~\cite{dwarf5} & $\times$ & $\checkmark$ & Lang-dep. & $\times$ & Raw text (DWARF) & $\times$ \\
+\midrule
+\textbf{Karyon (prototype)} & $\checkmark$ & $\checkmark$ & $\times$ & Eff.\ + contracts & Per-fn \texttt{zstd} AST & $\checkmark$ \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+\paragraph{Mobile Code, Typed IRs, and Self-Carrying Binaries.} \emph{Slim Binaries}~\cite{franz1997slim} pioneered shipping compressed, portable ASTs compiled at load time; \emph{SafeTSA}~\cite{amme2001safetsa} refined this idea into type-safe SSA form. \emph{Proof-Carrying Code} (PCC)~\cite{necula1996safe,necula1997pcc} attaches explicit machine-checkable proof objects to native code, whereas \emph{Typed Assembly Language} (TAL)~\cite{morrisett1998tal} encodes safety directly inside a typed assembly type system---both providing load-time memory safety far stronger than Karyon's unchecked buffers. \emph{WebAssembly}~\cite{haas2017wasm} (introduced at PLDI~2017; W3C Recommendation~2019) provides sandboxed portable binaries with arbitrary custom sections. On native ELF/Mach-O targets, LLVM's \texttt{-gembed-source} vendor extension to DWARF~5~\cite{dwarf5} embeds raw source text inside \texttt{.debug\_line\_str}, Apple bitcode and CUDA fatbins embed lower-level IR/PTX, and SLSA~\cite{slsa2023} standardizes build provenance. Karyon pairs a per-function seekable compressed canonical source payload with an agent-oriented interface index and \texttt{SHF\_ALLOC} section-digest verification.
+
+\paragraph{Content-Addressed Code and Projectional Views.} Unison~\cite{unison2024} (a garbage-collected language with an experimental native backend) identifies immutable AST definitions by content hash in an external database; Maziarz et al.~\cite{maziarz2021hashing} formalized efficient hashing modulo alpha-equivalence. Karyon applies alpha-normalized 256-bit hashing (with Tarjan SCC cycle hashing) inside the compiled binary itself. Treating human-readable syntax as a deterministic view projected over canonical structure follows structure-editing systems such as Hazel~\cite{omar2019hazel}.
+
+\paragraph{Effect Systems and AI-Oriented Languages.} Karyon's static effect annotations follow the Lucassen--Gifford~\cite{lucassen1988effects} tradition rather than algebraic effects with resumable handlers as in Koka~\cite{leijen2017koka}. Recent AI-oriented language research includes MoonBit~\cite{fei2024moonbit} (fast incremental builds and \texttt{.mbti} interface files), Mog~\cite{moglang2026} (compact capability-sandboxed plugin scripting), TypeFly/MiniSpec~\cite{chen2023typefly} (low-token robotic plans), Compiler.next~\cite{cogo2025compilernext} (search-based foundation-model compilation), token-efficient grammars~\cite{sun2024aicoders}, and type-constrained LLM decoding~\cite{mundler2025typeconstrained}.
+
+\paragraph{Cross-Disciplinary Design Analogies.} Three non-CS analogies informed Karyon's architecture (as engineering intuition, not formal claims):
+(1) \emph{Molecular biology:} Crick's Central Dogma~\cite{crick1970central} states that sequence information does not transfer backward from protein sequence to nucleic acid; independently, eukaryotic cells co-package DNA in the nucleus (with a ${\sim}3\times 10^9$\,bp human haploid genome; ${\sim}6\times 10^9$\,bp diploid) and pack most chromatin selectively so regulatory regions open on demand, transcribing blueprints to build proteins on cytoplasmic ribosomes. Karyon mirrors blueprint co-packaging via non-\texttt{ALLOC} ELF sections and selective unfolding via \texttt{.karyon.idx}.
+(2) \emph{Computational chemistry:} \textsc{InChI}~\cite{heller2015inchi} canonicalizes molecular connectivity into a deterministic identifier whose fixed-length SHA-256 hash is \textsc{InChIKey}, while \textsc{SELFIES}~\cite{krenn2020selfies} guarantees syntactic and valence-constrained molecular graph validity (not chemical stability) at a character-length cost---motivating a compact canonical grammar paired with fast deterministic checking.
+(3) \emph{Coding theory:} Inspired by noisy transmission models~\cite{shannon1948mathematical}, error detection relies on separating valid codewords so perturbed strings fall into invalid space. Karyon itself still has global minimum edit distance~1 (e.g., changing literal \texttt{2} to \texttt{3}), but static types, immutability, and effect annotations act as error-\emph{detecting} checks that catch broad structural fault classes before execution. Future cross-module compression could draw on wake-sleep library learning (DreamCoder~\cite{ellis2021dreamcoder}) or corpus-guided top-down library synthesis (Stitch~\cite{bowers2023stitch}).
+
+% ==========================================================================
+\section{The Karyon Language and Compiler}
+\label{sec:design}
+
+\subsection{Grammar, Static Semantics, and Unchecked Behaviors}
+
+Karyon uses an unambiguous prefix S-expression grammar whose LLM-ready specification fits in 899 real BPE tokens (Appendix~\ref{app:spec}):
+\begin{align*}
+\text{module} &\;::=\; \texttt{(mod}\;\mathit{id}\;\text{fn}^+\texttt{)} \\
+\text{fn} &\;::=\; \texttt{(fn}\;\mathit{id}\;\texttt{(}(\mathit{id}\;\tau_{\text{val}})^*\texttt{)}\;\tau\;\texttt{(}\varepsilon^*\texttt{)}\;\text{contract}^*\;e^+\texttt{)} \\
+\tau_{\text{val}} &\;::=\; \texttt{i64}\mid\texttt{f64}\mid\texttt{u8}\mid\texttt{bool}\mid\texttt{buf\_u8}\mid\texttt{buf\_f64}, \qquad \tau \;::=\; \tau_{\text{val}}\mid\texttt{void} \\
+\varepsilon &\;::=\; \texttt{alloc}\mid\texttt{write}\mid\texttt{io} \qquad (\text{empty } \texttt{()} = \text{effect-free})
+\end{align*}
+Identifiers match \texttt{[A-Za-z\_][A-Za-z0-9\_]*} and exclude reserved keywords (including \texttt{res}). Float literals must be finite IEEE-754 \texttt{f64} values (non-finite overflows such as \texttt{1e999} are rejected at lex time). Local bindings distinguish immutable \texttt{(let x [$\tau_{\text{val}}$] e)} from mutable \texttt{(mut x [$\tau_{\text{val}}$] e)} updated via \texttt{(set x e)}, with local type inference. Numeric conversions are strictly explicit (\texttt{i2f}, \texttt{f2i}, \texttt{i2u8}, \texttt{u82i}); ordering comparisons accept \texttt{i64}, \texttt{f64}, or \texttt{u8}, equality also accepts \texttt{bool}, and buffers are not comparable. Counted loops \texttt{(for (i start end [step]) body...)} support positive, negative, and zero steps and use \texttt{@llvm.sadd.with.overflow.i64} so stepping past \texttt{INT64\_MIN}/\texttt{INT64\_MAX} exits without wraparound. Floating-point \texttt{!=} lowers to \texttt{fcmp une} so \texttt{(!= NaN NaN)} is \texttt{true}.
+
+\paragraph{Static Effect-Set Checking.} Each function declares an effect subset $E_f \subseteq \{\texttt{alloc}, \texttt{write}, \texttt{io}\}$. Buffer allocation/deallocation (\texttt{new\_u8}, \texttt{new\_f64}, \texttt{free}) requires $\texttt{alloc} \in E_f$; buffer mutation (\texttt{put}) requires $\texttt{write} \in E_f$; printing requires $\texttt{io} \in E_f$. Function calls enforce subset inclusion under a global signature environment $\Sigma$:
+\[
+  \frac{\Sigma(g) = (\tau_1, \dots, \tau_k) \xrightarrow{E_g} \tau \qquad \forall i \in \{1,\dots,k\},\; \Gamma; E_f \vdash e_i : \tau_i \qquad E_g \subseteq E_f}{\Gamma; E_f \vdash (g\; e_1 \dots e_k) : \tau}
+\]
+Because \texttt{put} requires \texttt{write}, empty effect sets \texttt{()} prohibit allocation, I/O, and buffer writes transitively (while still permitting local \texttt{mut} state and reads from caller-supplied buffers). Contracts \texttt{(pre e)} and \texttt{(post e)} must typecheck as \texttt{bool} under $E = \emptyset$. Postconditions evaluate against the function's \emph{original entry parameter bindings} plus \texttt{res} bound to $\tau_{\text{ret}}$ (for buffer parameters, this preserves the pointer binding, not a snapshot of entry-time buffer contents). All parser, checker, verifier, and CLI argument errors emit structured JSON diagnostics and exit with status~1.
+
+\paragraph{Explicit Safety and Semantics Caveats.} Karyon is an experimental prototype, not a memory-safe language: buffer reads/writes (\texttt{get}/\texttt{put}) perform no bounds checks, \texttt{free} does not guard against use-after-free or double-free, \texttt{calloc} failures are unchecked, signed integer division/remainder by zero, \texttt{INT64\_MIN / -1}, \texttt{INT64\_MIN \% -1}, and out-of-range \texttt{f2i} inherit LLVM UB, and contracts do not check termination.
+
+\subsection{Concrete Example Programs and Projectional Views}
+
+Listing~\ref{lst:sieve} shows the complete Sieve of Eratosthenes benchmark. Effect boundaries appear directly in each signature: \texttt{mark\_composites} mutates its caller's buffer (\texttt{(write)}), \texttt{count\_primes} allocates and frees scratch memory (\texttt{(alloc write)}), and \texttt{main} adds printing (\texttt{(alloc io write)}). Listing~\ref{lst:mandel} shows an effect-free (\texttt{()}) floating-point kernel with early return (\texttt{ret}) and a disjunction postcondition.
+
+\begin{lstlisting}[caption={Complete Sieve of Eratosthenes module (\texttt{sieve.krn}, 254 real BPE tokens formatted).},label={lst:sieve}]
+(mod sieve
+  (fn mark_composites ((flags buf_u8) (n i64)) void (write)
+    (pre (> n 1))
+    (mut p 2)
+    (while (<= (* p p) n)
+      (if (== (get flags p) (i2u8 0))
+        (for (m (* p p) (+ n 1) p)
+          (put flags m (i2u8 1))))
+      (set p (+ p 1))))
+
+  (fn count_primes ((n i64)) i64 (alloc write)
+    (pre (> n 1))
+    (post (>= res 0))
+    (let flags (new_u8 (+ n 1)))
+    (mark_composites flags n)
+    (mut cnt 0)
+    (for (i 2 (+ n 1))
+      (if (== (get flags i) (i2u8 0))
+        (set cnt (+ cnt 1))))
+    (free flags)
+    cnt)
+
+  (fn main () i64 (alloc io write)
+    (print_i64 (count_primes 5000000))
+    0))
+\end{lstlisting}
+
+\begin{lstlisting}[caption={Effect-free \texttt{()} floating-point escape kernel from \texttt{mandelbrot.krn}.},label={lst:mandel}]
+(fn in_set ((cr f64) (ci f64) (max_iter i64)) i64 ()
+  (pre (> max_iter 0))
+  (post (|| (== res 0) (== res 1)))
+  (mut zr 0.0)
+  (mut zi 0.0)
+  (for (k 0 max_iter)
+    (let zr2 (* zr zr))
+    (let zi2 (* zi zi))
+    (if (> (+ zr2 zi2) 4.0)
+      (ret 0))
+    (set zi (+ (* (* 2.0 zr) zi) ci))
+    (set zr (+ (- zr2 zi2) cr)))
+  1)
+\end{lstlisting}
+
+Because human readability is treated as a deterministic projection rather than the storage format, \texttt{karyon view} reconstructs readable pseudocode directly from any compiled binary (Listing~\ref{lst:proj}), while static violations return structured JSON diagnostics (Listing~\ref{lst:diag}).
+
+\begin{lstlisting}[caption={Deterministic pseudocode projected from the compiled \texttt{sieve} ELF binary via \texttt{karyon view}.},label={lst:proj}]
+fn count_primes(n: i64) -> i64  // #64625ead2e4c [alloc+write]
+  requires (n > 1)
+  ensures  (res >= 0)
+{
+  let flags = new_u8((n + 1))
+  mark_composites(flags, n)
+  let mut cnt = 0
+  for i in 2..(n + 1) {
+    if (flags[i] == i2u8(0)) {
+      cnt = (cnt + 1)
+    }
+  }
+  free(flags)
+  cnt
+}
+\end{lstlisting}
+
+\begin{lstlisting}[caption={Structured JSON diagnostic emitted when an effect-free function attempts \texttt{io}.},label={lst:diag}]
+{"ok": false, "errors": [{
+  "code": "E_EFFECT", "fn": "in_set",
+  "node": "(print_i64 k)", "expected": "io", "actual": "[]",
+  "message": "Operation requires effect 'io' not declared in function signature"
+}]}
+\end{lstlisting}
+
+\subsection{Alpha-Normalized 256-Bit Content Hashing}
+
+Each function $f$ is normalized to a canonical S-expression $\mathcal{N}(f)$ using a lexical scope stack covering parameters, \texttt{let}/\texttt{mut}, \texttt{for}, \texttt{do}, \texttt{if} branches, and \texttt{while} bodies, assigning deterministic positional slots \texttt{\$0}, \texttt{\$1}, $\dots$ (binding-order alpha-normalization rather than classical de Bruijn indices~\cite{debruijn1972lambda}). Non-recursive callees are replaced by their full 64-hex SHA-256 content hashes \texttt{\#$H(g)$}. Mutually recursive cycles are detected via Tarjan's SCC algorithm (excluding loop binders from call edges), ordered by structural pre-hash (breaking symmetric ties by function name in codepoint order), labeled \texttt{\#scc0}, \texttt{\#scc1}, $\dots$, hashed together into a cycle digest, and re-hashed per member so modifying any member of a cycle updates every member's hash. The module Merkle root is $\text{SHA256}(\text{sort}(\{(name_i, H(f_i))\}))$ (full 256 bits). Ambiguous hash prefixes in CLI commands are rejected with \texttt{E\_AMBIGUOUS}.
+
+\subsection{Two-Tier LLVM AOT Compilation}
+
+Karyon emits LLVM~IR~\cite{lattner2004llvm} directly (opaque pointers, entry-block \texttt{alloca}, IEEE-754 hex floats, \texttt{internal} linkage for all \texttt{krn\_*} functions so LLVM can inline helpers and \texttt{krn\_main} into C's \texttt{@main} without emitting dead duplicate copies, and optional FMA \texttt{contract} flags controllable via \texttt{-{}-no-fma}):
+\begin{itemize}
+  \item \textbf{Tier~0 (\texttt{fast}):} Compiles via \texttt{clang -O0} and lowers every \texttt{pre} and \texttt{post} contract to runtime checks that print JSON diagnostics and exit with status~101 on violation.
+  \item \textbf{Tier~1 (\texttt{release}):} Compiles via \texttt{clang -O3 -march=native} and \emph{cleanly elides} both \texttt{pre} and \texttt{post} contract expressions without emitting \texttt{@llvm.assume}. We deliberately avoid \texttt{@llvm.assume} lowering because turning unverified LLM-authored preconditions into LLVM assumptions introduces undefined behavior~\cite{lee2017undef} if a precondition is violated at runtime.
+\end{itemize}
+During \texttt{build}, the compiler re-parses its own serialized canonical payload (including scientific-notation floats such as \texttt{1e-05}) and asserts Merkle root equality before succeeding.
+
+% ==========================================================================
+\section{Self-Carrying ELF64 Container Architecture}
+\label{sec:elf}
+
+After native compilation, Karyon attaches three custom non-loadable sections via \texttt{objcopy} with flags \texttt{contents,readonly} (omitting \texttt{SHF\_ALLOC}) so the OS loader ignores them when mapping \texttt{PT\_LOAD} segments (Figure~\ref{fig:elf}).
+
+\begin{figure}[t]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[
+  font=\sffamily\footnotesize,
+  >=Stealth,
+  hdr/.style={draw=black!60, fill=gray!14, minimum width=5.9cm, minimum height=0.62cm, align=center, rounded corners=1.5pt},
+  loadcell/.style={draw=blue!55!black, fill=blue!10, minimum width=1.90cm, minimum height=0.82cm, align=center, rounded corners=1.5pt},
+  ksec/.style={draw=orange!75!black, fill=orange!11, minimum width=5.9cm, minimum height=0.64cm, align=center, rounded corners=1.5pt},
+  actor/.style={draw=black!65, fill=white, rounded corners=3pt, minimum width=3.3cm, minimum height=1.15cm, align=center, thick},
+  osbox/.style={actor, draw=blue!60!black, fill=blue!5},
+  aibox/.style={actor, draw=orange!75!black, fill=orange!5}
+]
+  \node[hdr] (elfhdr) {\textbf{ELF64 Header \& Program Headers}};
+
+  \node[loadcell, below=8pt of elfhdr.south west, anchor=north west] (text) {\texttt{.text}\\{\scriptsize machine code}};
+  \node[loadcell, right=0.10cm of text] (rodata) {\texttt{.rodata}\\{\scriptsize constants}};
+  \node[loadcell, right=0.10cm of rodata] (data) {\texttt{.data}\\{\scriptsize globals}};
+
+  \node[draw=blue!55!black, dashed, rounded corners=2.5pt, inner sep=4pt, fit=(text)(rodata)(data)] (ptload) {};
+
+  \node[ksec, below=34pt of ptload] (kidx) {\texttt{.karyon.idx} \quad {\scriptsize JSON $\cdot$ 854--1,325\,B}};
+  \node[ksec, below=3.5pt of kidx]  (kast) {\texttt{.karyon.ast} \quad {\scriptsize per-fn zstd $\cdot$ 384--622\,B}};
+  \node[ksec, below=3.5pt of kast]  (kprov) {\texttt{.karyon.prov} \quad {\scriptsize JSON $\cdot$ 541--546\,B}};
+
+  \node[draw=orange!75!black, dashed, rounded corners=2.5pt, inner sep=4pt, fit=(kidx)(kast)(kprov)] (nonalloc) {};
+
+  \node[font=\sffamily\scriptsize\bfseries, text=blue!60!black, rotate=90, anchor=south] (lblpt) at ([xshift=-3pt]ptload.west) {\texttt{PT\_LOAD}};
+  \node[font=\sffamily\scriptsize\bfseries, text=orange!75!black, rotate=90, anchor=south] (lblna) at ([xshift=-3pt]nonalloc.west) {Non-\texttt{ALLOC} (\texttt{0x0})};
+
+  \node[draw=black!70, thick, rounded corners=4pt, inner sep=8pt, fit=(elfhdr)(ptload)(nonalloc)(lblpt)(lblna),
+        label={[font=\sffamily\small\bfseries, yshift=2pt]above:Self-Carrying ELF64 Binary (on disk)}] (elfbox) {};
+
+  \node[osbox, right=1.55cm of ptload] (osload) {\textbf{OS Kernel Loader}\\{\scriptsize \texttt{mmap} \texttt{PT\_LOAD} only}};
+  \node[osbox, right=0.85cm of osload] (proc) {\textbf{Process Memory}\\{\scriptsize Native AOT speed}\\{\scriptsize \textbf{0\,B} Karyon \texttt{PT\_LOAD}}};
+
+  \node[aibox, right=1.55cm of nonalloc, minimum height=1.35cm] (agent) {\textbf{AI Agent / CLI}\\{\scriptsize \texttt{inspect -{}-agent} (0.04\,ms seek)}\\{\scriptsize \texttt{unfold} 1 fn / \texttt{verify}}};
+  \node[aibox, right=0.85cm of agent, minimum height=1.35cm] (patch) {\textbf{Karyon Compiler}\\{\scriptsize \texttt{patch} $\to$ check ($<1$\,ms)}\\{\scriptsize LLVM rebuild \& repack}};
+
+  \draw[->, very thick, blue!60!black] (ptload.east) -- (osload.west);
+  \draw[->, very thick, blue!60!black] (osload.east) -- (proc.west);
+
+  \draw[->, very thick, orange!75!black] (nonalloc.east) -- (agent.west);
+  \draw[->, very thick, orange!75!black] (agent.east) -- (patch.west);
+
+  \path (ptload.south) -- coordinate (ymid) (nonalloc.north);
+  \draw[dotted, thick, black!40] ([xshift=0.55cm]elfbox.east |- ymid) -- ([xshift=0.15cm]proc.east |- ymid)
+    node[pos=0.99, above, anchor=south east, font=\sffamily\scriptsize\itshape, text=blue!60!black] {Runtime execution plane}
+    node[pos=0.99, below, anchor=north east, font=\sffamily\scriptsize\itshape, text=orange!75!black] {Inspection \& rebuild plane};
+
+  \coordinate (loop_bot) at ([yshift=-0.65cm]elfbox.south);
+  \draw[->, thick, dashed, orange!75!black]
+    (patch.south) |- (loop_bot -| elfbox.south)
+    node[pos=0.75, below=2pt, font=\sffamily\scriptsize, text=orange!75!black] {offline binary-to-binary rebuild (\texttt{bin\_v2})}
+    -- (elfbox.south);
+\end{tikzpicture}%
+}
+\caption{Dual-plane ELF64 layout. The kernel maps only \texttt{PT\_LOAD} segments, while agent tools seek directly to non-\texttt{ALLOC} sections on disk to inspect interfaces, lazily unfold single function slices, verify digests, and perform offline binary-to-binary rebuilds.}
+\label{fig:elf}
+\end{figure}
+
+\begin{itemize}
+  \item \textbf{\texttt{.karyon.idx} (Interface Index, JSON, 854--1,325\,B):} Stores per-function names, 256-bit hashes, parameter/return types, effect sets, \texttt{pre}/\texttt{post} contracts, and byte offsets \texttt{(ast\_offset, ast\_zstd\_len)} into \texttt{.karyon.ast}. \texttt{karyon inspect} seeks directly to \texttt{.karyon.idx} and \texttt{.karyon.prov} on disk without reading \texttt{.text} or decompressing any function bodies; \texttt{karyon inspect -{}-agent} renders a compact S-expression summary optimized for LLM contexts.
+  \item \textbf{\texttt{.karyon.ast} (Per-Function \texttt{zstd} Canonical Source Slices, 384--622\,B):} Stores each function's canonical whitespace-normalized source compressed independently with \texttt{zstd} (level~12). \texttt{karyon unfold <bin> <fn-or-hash>} seeks directly to \texttt{sh\_offset + ast\_offset} on disk and decompresses \emph{only} that function's slice.
+  \item \textbf{\texttt{.karyon.prov} (Integrity Metadata, JSON, 541--546\,B):} Records format version, module name, Merkle root, a SHA-256 section digest (\texttt{alloc\_\allowbreak sections\_\allowbreak sha256}) computed over every \texttt{SHF\_ALLOC} ELF section in table order, build tier, \texttt{target\_arch}, compiler version, flags, and an optional \texttt{snapshot\_uri} string (no external store is implemented). Under \texttt{-{}-no-embed}, both \texttt{.karyon.ast} and \texttt{.karyon.idx} are omitted (note that \texttt{-{}-no-embed} does not strip native symbol tables or Tier-0 \texttt{.rodata} contract trap strings; full symbol confidentiality requires Tier-1 builds plus symbol stripping).
+\end{itemize}
+
+\paragraph{Integrity Model and Strip Behavior.} \texttt{karyon verify} checks \texttt{SHF\_ALLOC == 0} and uniqueness on all \texttt{.karyon.*} sections, recomputes \texttt{alloc\_\allowbreak sections\_\allowbreak sha256} over every \texttt{SHF\_ALLOC} ELF section (note: this covers \texttt{SHF\_ALLOC} sections, not ELF/program headers or entry points), verifies format version and provenance flags, validates every per-function slice individually (contiguous non-overlapping partition, single \texttt{zstd} frame, exact parsed function name matching its index entry), recomputes the Merkle root, and cross-checks every interface field in \texttt{.karyon.idx} against the AST (exiting~1 on any mismatch). When stripped via \texttt{-{}-no-embed}, \texttt{verify} reports \texttt{"skipped\_\allowbreak stripped"}. Two operational limits apply: (1) without an external signature or reproducible build, self-contained digests detect accidental corruption and partial tampering, not an adversary who replaces both \texttt{.text} and \texttt{.karyon.prov}; (2) GNU \texttt{strip -{}-strip-all} preserves \texttt{.karyon.*} sections, whereas \texttt{llvm-strip -{}-strip-all} removes them. Finally, \texttt{karyon patch} performs an \emph{offline binary-to-binary rebuild} via \texttt{clang}, not in-memory live patching.
+
+% ==========================================================================
+\section{Empirical Evaluation}
+\label{sec:eval}
+
+We evaluate Karyon on an AMD Ryzen~9 7900X (\texttt{x86\_64}, Linux~7.3.6, glibc~2.44) with \texttt{clang 23.1.5}, \texttt{rustc 1.97.1}, \texttt{Node.js v26.13.1}, and \texttt{Python 3.14.10} across three compute kernels verified for exact matching printed outputs across all 11 targets per benchmark: \texttt{sieve} ($N=5\times 10^6$, output \texttt{348513}, 3 functions), \texttt{mandelbrot} ($800\times 800$, 200 iterations, output \texttt{108635}, 3 functions), and \texttt{matmul} ($240\times 240$ dense \texttt{f64} checksum, output \texttt{3382138.612070}, 5 functions). Runtime numbers report medians and interquartile ranges (IQR) over $N=30$ runs for Karyon Tier~1 packed/clean, $N=15$ for other native and V8 targets (separating Node's $19.47\,\text{ms}$ empty startup), and $N=3$ for Python; compile times report medians over $N=5$ warm-cache builds (Karyon in-process \texttt{build\_binary()} vs.\ external \texttt{clang}/\texttt{rustc} subprocesses). Real BPE token counts are measured using \texttt{llama-tokenize} (\texttt{llama.cpp} b12632) with a 128K-vocabulary BPE model (\texttt{humanizer-mini-14b-\allowbreak Q4\_K\_M.gguf}).
+
+\subsection{Runtime Speed, Ablations, and Compile/Inspection Latency}
+
+\begin{table}[t]
+\centering
+\caption{Median runtime (ms, with IQR) and compile latency (ms, $N=5$). Bold marks the fastest value in each row. Ratio column reports consistent $\text{Karyon T1 packed} / \text{C -O3}$ ($<1.0$ means Karyon is faster).}
+\label{tab:perf}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lrrrrrrrrrr@{}}
+\toprule
+\textbf{Benchmark} & \textbf{Py3} & \textbf{V8} & \textbf{V8} & \textbf{C} & \textbf{C} & \textbf{Rust} & \textbf{Karyon} & \textbf{Karyon T1} & \textbf{T1 ext /} & \textbf{T1 / C} \\
+ & \textbf{in-proc} & \textbf{subproc} & \textbf{in-proc} & \textbf{-O0} & \textbf{-O3} & \textbf{-O3} & \textbf{T0} & \textbf{packed (clean)} & \textbf{no-FMA} & \textbf{ratio} \\
+\midrule
+\texttt{sieve} run & 311.52 & 35.41 & 10.14 & 23.83 & \textbf{6.41} & 8.30 & 27.93 & 6.68 (6.55) & 6.51 / 6.62 & $1.04\times$ \\
+\quad \textit{IQR} & \textit{4.06} & \textit{2.27} & \textit{0.32} & \textit{1.02} & \textit{0.41} & \textit{0.43} & \textit{1.33} & \textit{0.46 (0.51)} & \textit{0.51 / 0.78} & \\
+\texttt{mandelbrot} run & 1978.64 & 69.14 & 43.12 & 123.55 & 43.26 & 44.66 & 123.49 & \textbf{39.94} (39.99) & 40.32 / 44.53 & $0.92\times$ \\
+\quad \textit{IQR} & \textit{46.71} & \textit{3.40} & \textit{0.50} & \textit{0.98} & \textit{0.34} & \textit{0.51} & \textit{0.64} & \textit{0.40 (0.62)} & \textit{0.52 / 0.63} & \\
+\texttt{matmul} run & 1488.78 & 40.79 & 11.71 & 19.18 & 1.84 & 2.14 & 20.92 & 1.86 (\textbf{1.82}) & 2.28 / 1.89 & $1.01\times$ \\
+\quad \textit{IQR} & \textit{42.49} & \textit{3.98} & \textit{0.70} & \textit{4.04} & \textit{0.22} & \textit{0.20} & \textit{0.57} & \textit{0.12 (0.14)} & \textit{0.15 / 0.10} & \\
+\midrule
+\texttt{sieve} compile & --- & --- & --- & \textbf{46.81} & 58.73 & 68.00 & 54.92 & 69.03 & --- & --- \\
+\texttt{mandelbrot} compile & --- & --- & --- & \textbf{45.48} & 51.83 & 61.32 & 55.78 & 63.70 & --- & --- \\
+\texttt{matmul} compile & --- & --- & --- & \textbf{46.44} & 66.60 & 82.32 & 55.12 & 78.99 & --- & --- \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+Table~\ref{tab:perf} highlights four findings:
+\begin{enumerate}
+  \item \textbf{C-Parity Native Speed and Controlled Ablations:} Both Karyon and C compile through \texttt{clang 23.1.5 -O3 -march=native}; Karyon Tier~1 lands at $0.92\times$--$1.04\times$ of C. Controlled ablations isolate two backend effects: (a) toggling \texttt{internal} linkage off on \texttt{matmul} increases runtime from $1.86\,\text{ms}$ ($1.01\times$ C) to $2.28\,\text{ms}$ ($1.24\times$ C); (b) disabling FMA contraction (\texttt{-{}-no-fma}) shifts \texttt{mandelbrot} from $39.94\,\text{ms}$ ($0.92\times$ C) to $44.53\,\text{ms}$ ($1.03\times$ C), showing the $0.92\times$ advantage comes from FMA contraction. Compared to warmed in-process V8, Karyon is $1.08\times$--$6.29\times$ faster, and $46.6\times$--$800\times$ faster than scalar Python loops.
+  \item \textbf{No Measurable Packed-vs.-Clean Runtime Penalty:} Across $N=30$ runs, packed ELF binaries differ from stripped clean builds by $+0.131\,\text{ms}$ (\texttt{sieve}), $-0.051\,\text{ms}$ (\texttt{mandelbrot}), and $+0.040\,\text{ms}$ (\texttt{matmul})---all smaller than run-to-run IQRs ($0.12$--$0.62\,\text{ms}$).
+  \item \textbf{Honest Compile Latency:} Karyon's Python frontend (parsing, checking, hashing, round-trip check, and IR emission) runs in $0.76$--$1.42\,\text{ms}$ in-process, but invoking \texttt{clang} and \texttt{objcopy} makes Tier~0 ($54.9$--$55.8\,\text{ms}$) ${\sim}8$--$10\,\text{ms}$ slower than \texttt{clang -O0} and Tier~1 ($63.7$--$79.0\,\text{ms}$) ${\sim}10$--$12\,\text{ms}$ slower than \texttt{clang -O3}.
+  \item \textbf{In-Process Seek vs.\ Fresh CLI Latency:} In-process \texttt{seek()} reads take $0.042$--$0.050\,\text{ms}$ for \texttt{read\_index\_only} and $0.045$--$0.052\,\text{ms}$ for \texttt{unfold\_single\_fn} ($N=30$), whereas invoking a fresh Python CLI subprocess (\texttt{python3 karyon.py inspect -{}-agent}) takes $54.2$--$56.0\,\text{ms}$ ($N=10$) due to Python interpreter startup.
+\end{enumerate}
+
+\subsection{Real BPE Token Density and ELF Container Footprint}
+
+\begin{table}[t]
+\centering
+\caption{Real 128K-vocab BPE token counts (\texttt{llama-tokenize}) and ELF64 disk footprint (bytes). Bold marks the smallest full-source token count and smallest agent index in each row. Minified C preserves preprocessor directives and passes \texttt{clang -fsyntax-only}.}
+\label{tab:tokens}
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lrrrrrrrrrrr@{}}
+\toprule
+ & \multicolumn{7}{c}{\textbf{Real 128K BPE Tokens (Formatted / Agent / Disasm)}} & \multicolumn{4}{c}{\textbf{ELF64 Disk Footprint (Bytes)}} \\
+\cmidrule(lr){2-8} \cmidrule(lr){9-12}
+\textbf{Bench.} & \textbf{\texttt{inspect}} & \textbf{Krn} & \textbf{C} & \textbf{Rust} & \textbf{JS} & \textbf{Py3} & \textbf{Krn / C} & \textbf{\texttt{.ast}} & \textbf{All 3} & \textbf{Krn $\Delta$} & \textbf{C \texttt{.src.zst}} \\
+ & \textbf{\texttt{-{}-agent}} & \textbf{(min)} & \textbf{fmt} & \textbf{fmt} & \textbf{fmt} & \textbf{fmt} & \textbf{Disasm} & \textbf{\texttt{zstd}} & \textbf{secs} & \textbf{disk} & \textbf{$\Delta$ disk} \\
+\midrule
+\texttt{sieve} & \textbf{117} & 254 (231) & 235 & 185 & \textbf{156} & 158 & 5,575 / 5,012 & 384 & 1,779 & +2,000 & +400 \\
+\texttt{mandel.} & \textbf{156} & 357 (329) & 322 & 297 & 255 & \textbf{236} & 2,479 / 2,813 & 432 & 1,871 & +2,104 & +464 \\
+\texttt{matmul} & \textbf{202} & 499 (456) & 514 & 422 & 387 & \textbf{327} & 14,314 / 14,314 & 622 & 2,489 & +2,712 & +536 \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+Measuring with a real 128K-vocab BPE tokenizer yields three concrete findings (Table~\ref{tab:tokens}):
+\begin{itemize}
+  \item \textbf{Token Cost of Karyon Source on This Tokenizer:} Under this single 128K BPE vocabulary, formatted Karyon source uses \emph{more} tokens than Rust, JS, and Python on all three benchmarks (and slightly more than C on \texttt{sieve} and \texttt{mandelbrot}); note also that our Karyon files include explicit effect sets and \texttt{pre}/\texttt{post} contracts absent from the baseline files.
+  \item \textbf{Interface Folding vs.\ Non-Duplicated Disassembly:} With \texttt{internal} linkage on \texttt{krn\_main} eliminating duplicate functions in \texttt{.text}, Karyon's \texttt{inspect -{}-agent} view requires 117--202 BPE tokens---$2.2\times$--$2.5\times$ smaller than full Karyon source and $15.9\times$--$70.9\times$ smaller than Karyon \texttt{x86\_64} disassembly ($2{,}479$--$14{,}314$ tokens; C disassembly is $2{,}813$--$14{,}314$).
+  \item \textbf{Comparison to Plain \texttt{objcopy .src.zst}:} Embedding raw \texttt{zstd}-compressed C source adds $+400$--$+536\,\text{B}$ to disk, whereas Karyon's three sections add $+2{,}000$--$+2{,}712\,\text{B}$ ($+1{,}600$--$+2{,}176\,\text{B}$ extra). For small kernels, \texttt{.karyon.idx} (854--1,325\,B) is larger than \texttt{.karyon.ast} (384--622\,B); the extra $1.6$--$2.2\,\text{KB}$ buys seekable per-function lazy decompression, 256-bit content hashes, pre-parsed effect/contract headers, and \texttt{SHF\_ALLOC} section-digest verification.
+\end{itemize}
+
+\subsection{Exhaustive 132-Mutant Fault-Injection Study}
+
+We exhaustively enumerated all 132 distinct single-site mutants generated by our mutation operators across all three benchmarks (no sampling with replacement)---including three realistic structural slip sub-classes (\texttt{set}$\to$\texttt{let} shadowing, use-site variable swaps \texttt{zr}$\to$\texttt{zi} and \texttt{cr}$\to$\texttt{ci}, and effect widening)---and executed all 44 semantic operator mutants under Tier~0 on reduced inputs (\texttt{sieve} $N=1{,}000$, \texttt{mandelbrot} $60\times 60\times 50$, \texttt{matmul} $16\times 16$; $1.5\,\text{s}$ timeout; Table~\ref{tab:mutation}). Note that classes 1--3 violate static checker rules by construction, and some semantic mutants access out-of-bounds memory under Karyon's unchecked buffers.
+
+\begin{table}[t]
+\centering
+\caption{Exhaustive 132-mutant static and Tier-0 fault-injection study (median static check time $0.237\,\text{ms}$, IQR $0.154\,\text{ms}$ across all 132 mutants).}
+\label{tab:mutation}
+\footnotesize
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+\textbf{Fault Class} & \textbf{Distinct} & \textbf{Caught Static} & \textbf{Tier-0 Trap} & \textbf{Timeout/Crash} & \textbf{Silent / Same Out} \\
+\midrule
+Type \& explicit cast faults (\texttt{1}$\leftrightarrow$\texttt{1.0}, dropped casts) & 52 & 52 (100\%) & --- & --- & 0 \\
+Immutability \& undefined identifier faults & 12 & 12 (100\%) & --- & --- & 0 \\
+Effect under-declaration faults (all verified \texttt{E\_EFFECT}) & 11 & 11 (100\%) & --- & --- & 0 \\
+Structural slips: \texttt{set}$\to$\texttt{let} (0/6), var swap (0/5), widen (2/2) & 13 & 2 (15.4\%) & --- & --- & 11 passed static \\
+Semantic operator faults (Tier-0 exec on reduced inputs) & 44 & 0 (0\%) & 2 (4.5\%) & 6 & 30 wrong, 6 same out \\
+\midrule
+\textbf{Total across all 132 distinct mutants} & \textbf{132} & \textbf{77 (58.3\%)} & \textbf{2} & \textbf{6} & \textbf{47} \\
+\bottomrule
+\end{tabular}%
+}
+\end{table}
+
+The results delineate Karyon's static boundary honestly:
+(1) Rule-violating type, cast, immutability, undefined-name, and effect under-declaration faults are rejected 100\% (75/75), with overall median static check time $0.237\,\text{ms}$ across all 132 mutants (note Rust similarly rejects type, mutability, and undefined-name faults statically while also preventing memory errors via ownership checks and runtime bounds checks).
+(2) Among realistic structural slips, both effect-widening mutants (2/2) were caught because callers lacked the widened effect set, while \texttt{set}$\to$\texttt{let} shadowing (0/6) and same-type use-site variable swaps (0/5) passed silently.
+(3) Lightweight numeric postconditions (e.g., \texttt{(>= res 0)}) trapped only 2/44 semantic operator faults at runtime (6 timed out or crashed, 30 silently produced wrong outputs, and 6 produced the same printed output on the reduced inputs without establishing semantic equivalence).
+
+% ==========================================================================
+\section{Live Coding-Agent Feasibility Case Study}
+\label{sec:agent}
+
+To verify end-to-end agent feasibility, we ran Claude Code (\texttt{claude-opus-5-6}, \texttt{-{}-effort medium}) in an isolated directory containing \emph{only} a compiled executable (\texttt{metrics\_bin}, four functions, zero \texttt{.krn} files), \texttt{karyon.py}, and \texttt{SPEC.md}. Across both tasks, Claude used 6 core Bash invocations (which included 2 CLI/shell retries: an invalid \texttt{compile -{}-help} subcommand in Step~2 and a zsh alias collision on \texttt{r()} in Step~5) and read \texttt{SPEC.md} plus \texttt{karyon.py} CLI help and excerpts from disk.
+
+\begin{itemize}
+  \item \textbf{Task 1 (Zero-Source Binary Rebuild):} Asked to inspect \texttt{metrics\_bin} (which prints \texttt{110}), change \texttt{score\_item} from doubling to squaring without unpacking unrelated functions, verify, and rebuild to \texttt{metrics\_v2}, Claude ran \texttt{verify} (which checked the whole module), ran \texttt{inspect -{}-agent}, and prior to patching unfolded \emph{only} \texttt{score\_item} by hash prefix \texttt{360017ce} (decompressing 74 of 321 bytes in \texttt{.karyon.ast}). It created \texttt{score\_item.patch.krn} replacing \texttt{(* x 2)} with \texttt{(* x x)}, ran \texttt{patch} to rebuild \texttt{metrics\_v2}, verified \texttt{"ok": true}, confirmed output \texttt{385} ($\sum_{i=1}^{10} i^2$ vs.\ $2\sum_{i=1}^{10} i = 110$), and afterwards ran \texttt{view ./metrics\_v2} to inspect all four projected functions. Unprompted, it noted that \texttt{sum\_window} and \texttt{main} received new content hashes transitively while unrelated \texttt{clamp} kept its original hash.
+  \item \textbf{Task 2 (In-Session Synthesis):} Within the same session, asked to write \texttt{coprime.krn} counting ordered coprime pairs $(a,b)$ with $1 \le a,b \le 200$ using pure recursive \texttt{gcd} with \texttt{pre}/\texttt{post} contracts, Claude wrote valid Karyon with zero Karyon compiler, type, or effect errors, built \texttt{coprime\_bin} in $51.64\,\text{ms}$ (build only), verified \texttt{"ok": true}, and produced the exact ground-truth output \texttt{24463}.
+\end{itemize}
+
+We emphasize that this is a single-model feasibility demonstration on two small programs, not a controlled benchmark against Rust, C, or DWARF \texttt{-gembed-source} across multiple models and larger tasks.
+
+% ==========================================================================
+\section{Limitations, Threats to Validity, and Future Work}
+\label{sec:discussion}
+
+\paragraph{Limitations.} (1) \textbf{No memory safety:} unchecked raw buffers mean Karyon currently offers weaker safety guarantees than Rust or WebAssembly. (2) \textbf{Small single-module benchmarks:} our three numeric kernels have 3--5 functions each, no strings, structs, closures, or FFI (our repository includes a separate minimal C-ABI FFI prototype in \texttt{ffi\_demo/}); at larger scale, net interface savings depend on call-graph filtering rather than dumping every module symbol. (3) \textbf{Tokenizer overhead on tested vocab:} on the single 128K BPE tokenizer tested, formatted Karyon source uses more tokens than Rust, JS, and Python. (4) \textbf{Security model:} embedding agent-readable metadata inside untrusted binaries creates a prompt-injection and forged-contract surface unless paired with external signatures or reproducible builds.
+
+\paragraph{Future Work.} Four concrete next steps stand out: (1) adding tracked buffer lengths and affine ownership so memory safety and LLVM \texttt{noalias} follow together; (2) applying the \texttt{.karyon.idx}, \texttt{.karyon.ast}, and \texttt{.karyon.prov} container format in a \emph{language-agnostic} manner to C and Rust binaries; (3) controlled multi-model agent benchmarks comparing Karyon containers against DWARF \texttt{-gembed-source}, raw source tarballs, and decompilers; and (4) SMT-discharged contracts so only proven invariants feed optimization passes.
+
+% ==========================================================================
+\section{Conclusion}
+\label{sec:conclusion}
+
+Karyon demonstrates that native ahead-of-time executables can carry their own seekable, lazily unfoldable, content-addressed source slices, static effect/contract interfaces, and \texttt{SHF\_ALLOC} section integrity digests with C-parity execution speed and no measurable runtime penalty across our benchmarks. Our evaluation also highlights honest trade-offs: formatted Karyon source uses more tokens than Rust, JS, and Python on the tested BPE vocabulary, static rules catch structural rule violations but miss same-type slips and semantic bugs, and memory safety remains essential future work. Equipping deployed binaries with compact, machine-navigable semantic payloads nevertheless offers a practical foundation for source-less agent inspection and maintenance.
+
+{\small
+\bibliographystyle{plain}
+\bibliography{references}
+}
+
+\clearpage
+\appendix
+\section{Complete Karyon Language Specification (LLM Prompt Reference)}
+\label{app:spec}
+
+Listing~\ref{lst:llmspec} reproduces \texttt{SPEC.md} verbatim (2,718 characters; 899 real BPE tokens under \texttt{llama-\allowbreak tokenize}).
+
+\begin{lstlisting}[basicstyle=\ttfamily\footnotesize,caption={Complete Karyon language specification (\texttt{SPEC.md}, 899 real BPE tokens).},label={lst:llmspec}]
+# Karyon Language Spec (Canonical S-Expression Systems Language)
+Write exactly one top-level module: (mod <name> <fn>...)
+Comments start with ';' to end of line. No infix operators, no implicit casts.
+
+## Function Definition
+  (fn <name> ((<param> <type>)...) <ret_type> (<effect>...)
+    [(pre <pure_bool_expr>)...]
+    [(post <pure_bool_expr>)...]   ; 'res' binds to return value (non-void fns)
+    <expr>...)                     ; last expr is implicit return value
+
+## Types & Effects
+  Value types: i64 | f64 | u8 | bool | buf_u8 | buf_f64  (void is return-only)
+  Effects:     () = pure | (alloc) | (write) | (io) | any subset e.g. (alloc write io)
+  Rule:        Calling g from f requires effects(g) subset of effects(f).
+               Contracts (pre/post) must be strictly pure () bool expressions.
+
+## Literals & Bindings
+  Ints: 42, -7 (signed 64-bit i64) | Floats: 0.0, 3.14, 1e-5 (finite f64) | Bools: true, false
+  (let x [<type>] <expr>)   ; immutable local (type inferred if omitted)
+  (mut x [<type>] <expr>)   ; mutable local (type inferred if omitted)
+  (set x <expr>)            ; mutate a 'mut' local (returns void)
+
+## Operators & Explicit Casts
+  Arith (i64|f64; % is i64 only): (+ a b) (- a b) (* a b) (/ a b) (% a b)
+  Order (i64|f64|u8 -> bool):     (< a b) (<= a b) (> a b) (>= a b)
+  Eq (i64|f64|u8|bool -> bool):   (== a b) (!= a b)  ; buffers are not comparable
+  Logic (short-circuit bool):     (&& a b) (|| a b) (! a)
+  Unary / Casts: (neg x) (i2f x) (f2i x) (i2u8 x) (u82i x)
+
+## Control Flow
+  (if <bool> <then> [<else>])             ; value expr if both branches share non-void type
+  (while <bool> <expr>...)
+  (for (<var> <start> <end> [<step>]) <expr>...) ; i64 [start, end), step 1 (neg step, overflow-safe)
+  (do <expr>...)                          ; lexical block, returns last expr
+  (ret [<expr>])                          ; early return (runs post contracts in Tier 0)
+
+## Buffers, I/O & Unchecked Operations
+  (new_u8 <len_i64>) -> buf_u8            ; zeroed calloc [requires: alloc] (null unchecked)
+  (new_f64 <len_i64>) -> buf_f64          ; zeroed calloc [requires: alloc] (null unchecked)
+  (free <buf>) -> void                    ; [requires: alloc] (use-after-free/double-free unchecked)
+  (get <buf> <idx_i64>) -> u8|f64         ; element read (bounds unchecked)
+  (put <buf> <idx_i64> <val>) -> void     ; element write (bounds unchecked) [requires: write]
+  (print_i64 <i64>) | (print_f64 <f64>)   ; [requires: io]
+  Unchecked UB: / and % by 0, INT64_MIN / -1, INT64_MIN % -1, out-of-range f2i.
+
+## Entrypoint & Function Calls
+  (fn main () i64 (<effects>) ... 0)      ; or (fn main () void (<effects>) ...)
+  Call any function with (<fn_name> <arg1> <arg2> ...)
+\end{lstlisting}
+
+\end{document}

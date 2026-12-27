@@ -1,0 +1,809 @@
+{
+  "environment": {
+    "cpu": "AMD Ryzen 9 7900X 12-Core Processor",
+    "arch": "x86_64",
+    "os": "Linux-7.3.6-17-omarchy-x86_64-with-glibc2.44",
+    "clang": "clang version 23.1.5",
+    "rustc": "rustc 1.97.1 (8bab26f4f 2026-07-14)",
+    "node": "v26.13.1",
+    "python": "3.14.10",
+    "node_empty_startup_ms": {
+      "n": 15,
+      "median_ms": 19.468,
+      "iqr_ms": 1.588,
+      "min_ms": 18.074,
+      "max_ms": 24.577
+    }
+  },
+  "benchmarks": [
+    {
+      "name": "sieve",
+      "verified_output": "348513",
+      "compile_ms": {
+        "clang_o0": {
+          "n": 5,
+          "median_ms": 46.809,
+          "iqr_ms": 0.339,
+          "min_ms": 44.142,
+          "max_ms": 49.72
+        },
+        "clang_o3": {
+          "n": 5,
+          "median_ms": 58.725,
+          "iqr_ms": 0.908,
+          "min_ms": 57.785,
+          "max_ms": 59.46
+        },
+        "rustc_o3": {
+          "n": 5,
+          "median_ms": 68.004,
+          "iqr_ms": 0.611,
+          "min_ms": 66.469,
+          "max_ms": 70.162
+        },
+        "karyon_t0": {
+          "n": 5,
+          "median_ms": 54.92,
+          "iqr_ms": 0.9,
+          "min_ms": 53.84,
+          "max_ms": 57.91
+        },
+        "karyon_t0_frontend": {
+          "n": 5,
+          "median_ms": 0.81,
+          "iqr_ms": 0.09,
+          "min_ms": 0.69,
+          "max_ms": 0.93
+        },
+        "karyon_t1": {
+          "n": 5,
+          "median_ms": 69.03,
+          "iqr_ms": 1.36,
+          "min_ms": 67.64,
+          "max_ms": 69.63
+        },
+        "karyon_t1_frontend": {
+          "n": 5,
+          "median_ms": 0.76,
+          "iqr_ms": 0.21,
+          "min_ms": 0.66,
+          "max_ms": 1.04
+        },
+        "inspect_read_ms": {
+          "n": 30,
+          "median_ms": 0.042,
+          "iqr_ms": 0.002,
+          "min_ms": 0.041,
+          "max_ms": 0.085
+        },
+        "unfold_single_fn_ms": {
+          "n": 30,
+          "median_ms": 0.045,
+          "iqr_ms": 0.003,
+          "min_ms": 0.044,
+          "max_ms": 0.077
+        },
+        "inspect_cli_subprocess_ms": {
+          "n": 10,
+          "median_ms": 54.254,
+          "iqr_ms": 1.182,
+          "min_ms": 52.409,
+          "max_ms": 55.589
+        }
+      },
+      "runtime_ms": {
+        "python3_inproc": {
+          "n": 3,
+          "median_ms": 311.521,
+          "iqr_ms": 4.055,
+          "min_ms": 307.724,
+          "max_ms": 311.779
+        },
+        "node_v8_subprocess": {
+          "n": 15,
+          "median_ms": 35.406,
+          "iqr_ms": 2.269,
+          "min_ms": 33.429,
+          "max_ms": 37.985
+        },
+        "node_v8_inproc": {
+          "n": 15,
+          "median_ms": 10.144,
+          "iqr_ms": 0.323,
+          "min_ms": 10.019,
+          "max_ms": 16.154
+        },
+        "clang_o0": {
+          "n": 15,
+          "median_ms": 23.832,
+          "iqr_ms": 1.022,
+          "min_ms": 22.622,
+          "max_ms": 24.856
+        },
+        "clang_o3": {
+          "n": 15,
+          "median_ms": 6.412,
+          "iqr_ms": 0.413,
+          "min_ms": 6.166,
+          "max_ms": 7.402
+        },
+        "rustc_o3": {
+          "n": 15,
+          "median_ms": 8.299,
+          "iqr_ms": 0.425,
+          "min_ms": 7.82,
+          "max_ms": 9.021
+        },
+        "karyon_t0": {
+          "n": 15,
+          "median_ms": 27.926,
+          "iqr_ms": 1.328,
+          "min_ms": 26.698,
+          "max_ms": 28.831
+        },
+        "karyon_t1_fma_packed": {
+          "n": 30,
+          "median_ms": 6.681,
+          "iqr_ms": 0.464,
+          "min_ms": 6.224,
+          "max_ms": 7.174
+        },
+        "karyon_t1_fma_clean": {
+          "n": 30,
+          "median_ms": 6.55,
+          "iqr_ms": 0.507,
+          "min_ms": 6.062,
+          "max_ms": 7.304
+        },
+        "karyon_t1_nofma": {
+          "n": 15,
+          "median_ms": 6.624,
+          "iqr_ms": 0.78,
+          "min_ms": 6.272,
+          "max_ms": 7.967
+        },
+        "karyon_t1_ext_linkage": {
+          "n": 15,
+          "median_ms": 6.514,
+          "iqr_ms": 0.505,
+          "min_ms": 6.101,
+          "max_ms": 7.16
+        }
+      },
+      "ratios": {
+        "karyon_t1_vs_clang_o3": 1.042,
+        "karyon_t1_nofma_vs_clang_o3": 1.033,
+        "karyon_t1_ext_vs_clang_o3": 1.016,
+        "packed_vs_clean_delta_ms": 0.131,
+        "python_vs_karyon_t1_speedup": 46.6,
+        "v8_inproc_vs_karyon_t1_speedup": 1.52
+      },
+      "elf_container": {
+        "clean_elf_bytes": 16072,
+        "final_elf_bytes": 18072,
+        "disk_delta_bytes": 2000,
+        "text_bytes": 1527,
+        "ast_raw_bytes": 509,
+        "ast_zstd_bytes": 384,
+        "idx_bytes": 854,
+        "prov_bytes": 541,
+        "all_karyon_sections_bytes": 1779,
+        "c_baseline_src_zstd_bytes": 324,
+        "c_baseline_disk_delta_bytes": 400,
+        "gnu_strip_all_keeps": [
+          ".karyon.ast",
+          ".karyon.idx",
+          ".karyon.prov"
+        ],
+        "llvm_strip_all_keeps": [],
+        "verify_ok": true
+      }
+    },
+    {
+      "name": "mandelbrot",
+      "verified_output": "108635",
+      "compile_ms": {
+        "clang_o0": {
+          "n": 5,
+          "median_ms": 45.481,
+          "iqr_ms": 1.432,
+          "min_ms": 43.621,
+          "max_ms": 46.463
+        },
+        "clang_o3": {
+          "n": 5,
+          "median_ms": 51.834,
+          "iqr_ms": 0.735,
+          "min_ms": 50.969,
+          "max_ms": 53.435
+        },
+        "rustc_o3": {
+          "n": 5,
+          "median_ms": 61.317,
+          "iqr_ms": 0.085,
+          "min_ms": 60.047,
+          "max_ms": 61.429
+        },
+        "karyon_t0": {
+          "n": 5,
+          "median_ms": 55.78,
+          "iqr_ms": 0.47,
+          "min_ms": 55.47,
+          "max_ms": 57.65
+        },
+        "karyon_t0_frontend": {
+          "n": 5,
+          "median_ms": 1.01,
+          "iqr_ms": 0.2,
+          "min_ms": 0.89,
+          "max_ms": 1.17
+        },
+        "karyon_t1": {
+          "n": 5,
+          "median_ms": 63.7,
+          "iqr_ms": 0.84,
+          "min_ms": 62.2,
+          "max_ms": 63.84
+        },
+        "karyon_t1_frontend": {
+          "n": 5,
+          "median_ms": 0.96,
+          "iqr_ms": 0.1,
+          "min_ms": 0.8,
+          "max_ms": 1.06
+        },
+        "inspect_read_ms": {
+          "n": 30,
+          "median_ms": 0.046,
+          "iqr_ms": 0.002,
+          "min_ms": 0.045,
+          "max_ms": 0.081
+        },
+        "unfold_single_fn_ms": {
+          "n": 30,
+          "median_ms": 0.049,
+          "iqr_ms": 0.002,
+          "min_ms": 0.048,
+          "max_ms": 0.079
+        },
+        "inspect_cli_subprocess_ms": {
+          "n": 10,
+          "median_ms": 56.006,
+          "iqr_ms": 2.252,
+          "min_ms": 53.771,
+          "max_ms": 57.63
+        }
+      },
+      "runtime_ms": {
+        "python3_inproc": {
+          "n": 3,
+          "median_ms": 1978.635,
+          "iqr_ms": 46.707,
+          "min_ms": 1940.682,
+          "max_ms": 1987.389
+        },
+        "node_v8_subprocess": {
+          "n": 15,
+          "median_ms": 69.139,
+          "iqr_ms": 3.401,
+          "min_ms": 65.829,
+          "max_ms": 72.772
+        },
+        "node_v8_inproc": {
+          "n": 15,
+          "median_ms": 43.118,
+          "iqr_ms": 0.495,
+          "min_ms": 42.711,
+          "max_ms": 44.731
+        },
+        "clang_o0": {
+          "n": 15,
+          "median_ms": 123.55,
+          "iqr_ms": 0.979,
+          "min_ms": 122.682,
+          "max_ms": 124.373
+        },
+        "clang_o3": {
+          "n": 15,
+          "median_ms": 43.259,
+          "iqr_ms": 0.337,
+          "min_ms": 42.902,
+          "max_ms": 43.79
+        },
+        "rustc_o3": {
+          "n": 15,
+          "median_ms": 44.66,
+          "iqr_ms": 0.507,
+          "min_ms": 44.267,
+          "max_ms": 45.275
+        },
+        "karyon_t0": {
+          "n": 15,
+          "median_ms": 123.489,
+          "iqr_ms": 0.644,
+          "min_ms": 122.358,
+          "max_ms": 124.392
+        },
+        "karyon_t1_fma_packed": {
+          "n": 30,
+          "median_ms": 39.935,
+          "iqr_ms": 0.402,
+          "min_ms": 39.487,
+          "max_ms": 40.495
+        },
+        "karyon_t1_fma_clean": {
+          "n": 30,
+          "median_ms": 39.986,
+          "iqr_ms": 0.62,
+          "min_ms": 39.328,
+          "max_ms": 40.855
+        },
+        "karyon_t1_nofma": {
+          "n": 15,
+          "median_ms": 44.531,
+          "iqr_ms": 0.628,
+          "min_ms": 43.965,
+          "max_ms": 45.473
+        },
+        "karyon_t1_ext_linkage": {
+          "n": 15,
+          "median_ms": 40.321,
+          "iqr_ms": 0.524,
+          "min_ms": 39.644,
+          "max_ms": 40.771
+        }
+      },
+      "ratios": {
+        "karyon_t1_vs_clang_o3": 0.923,
+        "karyon_t1_nofma_vs_clang_o3": 1.029,
+        "karyon_t1_ext_vs_clang_o3": 0.932,
+        "packed_vs_clean_delta_ms": -0.051,
+        "python_vs_karyon_t1_speedup": 49.5,
+        "v8_inproc_vs_karyon_t1_speedup": 1.08
+      },
+      "elf_container": {
+        "clean_elf_bytes": 15968,
+        "final_elf_bytes": 18072,
+        "disk_delta_bytes": 2104,
+        "text_bytes": 787,
+        "ast_raw_bytes": 669,
+        "ast_zstd_bytes": 432,
+        "idx_bytes": 893,
+        "prov_bytes": 546,
+        "all_karyon_sections_bytes": 1871,
+        "c_baseline_src_zstd_bytes": 387,
+        "c_baseline_disk_delta_bytes": 464,
+        "gnu_strip_all_keeps": [
+          ".karyon.ast",
+          ".karyon.idx",
+          ".karyon.prov"
+        ],
+        "llvm_strip_all_keeps": [],
+        "verify_ok": true
+      }
+    },
+    {
+      "name": "matmul",
+      "verified_output": "3382138.612070",
+      "compile_ms": {
+        "clang_o0": {
+          "n": 5,
+          "median_ms": 46.442,
+          "iqr_ms": 0.245,
+          "min_ms": 46.196,
+          "max_ms": 49.549
+        },
+        "clang_o3": {
+          "n": 5,
+          "median_ms": 66.596,
+          "iqr_ms": 0.374,
+          "min_ms": 65.968,
+          "max_ms": 69.082
+        },
+        "rustc_o3": {
+          "n": 5,
+          "median_ms": 82.317,
+          "iqr_ms": 0.114,
+          "min_ms": 81.924,
+          "max_ms": 82.478
+        },
+        "karyon_t0": {
+          "n": 5,
+          "median_ms": 55.12,
+          "iqr_ms": 1.32,
+          "min_ms": 50.96,
+          "max_ms": 59.11
+        },
+        "karyon_t0_frontend": {
+          "n": 5,
+          "median_ms": 1.42,
+          "iqr_ms": 0.18,
+          "min_ms": 1.27,
+          "max_ms": 1.71
+        },
+        "karyon_t1": {
+          "n": 5,
+          "median_ms": 78.99,
+          "iqr_ms": 3.52,
+          "min_ms": 73.99,
+          "max_ms": 79.58
+        },
+        "karyon_t1_frontend": {
+          "n": 5,
+          "median_ms": 1.42,
+          "iqr_ms": 0.5,
+          "min_ms": 1.22,
+          "max_ms": 2.07
+        },
+        "inspect_read_ms": {
+          "n": 30,
+          "median_ms": 0.05,
+          "iqr_ms": 0.006,
+          "min_ms": 0.047,
+          "max_ms": 0.092
+        },
+        "unfold_single_fn_ms": {
+          "n": 30,
+          "median_ms": 0.052,
+          "iqr_ms": 0.007,
+          "min_ms": 0.051,
+          "max_ms": 0.112
+        },
+        "inspect_cli_subprocess_ms": {
+          "n": 10,
+          "median_ms": 54.21,
+          "iqr_ms": 1.089,
+          "min_ms": 52.367,
+          "max_ms": 62.001
+        }
+      },
+      "runtime_ms": {
+        "python3_inproc": {
+          "n": 3,
+          "median_ms": 1488.779,
+          "iqr_ms": 42.489,
+          "min_ms": 1459.694,
+          "max_ms": 1502.183
+        },
+        "node_v8_subprocess": {
+          "n": 15,
+          "median_ms": 40.792,
+          "iqr_ms": 3.976,
+          "min_ms": 37.539,
+          "max_ms": 44.744
+        },
+        "node_v8_inproc": {
+          "n": 15,
+          "median_ms": 11.708,
+          "iqr_ms": 0.699,
+          "min_ms": 11.26,
+          "max_ms": 16.524
+        },
+        "clang_o0": {
+          "n": 15,
+          "median_ms": 19.175,
+          "iqr_ms": 4.039,
+          "min_ms": 16.996,
+          "max_ms": 22.984
+        },
+        "clang_o3": {
+          "n": 15,
+          "median_ms": 1.841,
+          "iqr_ms": 0.22,
+          "min_ms": 1.683,
+          "max_ms": 2.133
+        },
+        "rustc_o3": {
+          "n": 15,
+          "median_ms": 2.141,
+          "iqr_ms": 0.203,
+          "min_ms": 1.942,
+          "max_ms": 2.396
+        },
+        "karyon_t0": {
+          "n": 15,
+          "median_ms": 20.915,
+          "iqr_ms": 0.572,
+          "min_ms": 20.379,
+          "max_ms": 21.832
+        },
+        "karyon_t1_fma_packed": {
+          "n": 30,
+          "median_ms": 1.861,
+          "iqr_ms": 0.118,
+          "min_ms": 1.718,
+          "max_ms": 2.191
+        },
+        "karyon_t1_fma_clean": {
+          "n": 30,
+          "median_ms": 1.821,
+          "iqr_ms": 0.144,
+          "min_ms": 1.679,
+          "max_ms": 2.222
+        },
+        "karyon_t1_nofma": {
+          "n": 15,
+          "median_ms": 1.89,
+          "iqr_ms": 0.102,
+          "min_ms": 1.778,
+          "max_ms": 2.148
+        },
+        "karyon_t1_ext_linkage": {
+          "n": 15,
+          "median_ms": 2.28,
+          "iqr_ms": 0.153,
+          "min_ms": 2.191,
+          "max_ms": 2.528
+        }
+      },
+      "ratios": {
+        "karyon_t1_vs_clang_o3": 1.011,
+        "karyon_t1_nofma_vs_clang_o3": 1.027,
+        "karyon_t1_ext_vs_clang_o3": 1.238,
+        "packed_vs_clean_delta_ms": 0.04,
+        "python_vs_karyon_t1_speedup": 800.0,
+        "v8_inproc_vs_karyon_t1_speedup": 6.29
+      },
+      "elf_container": {
+        "clean_elf_bytes": 16072,
+        "final_elf_bytes": 18784,
+        "disk_delta_bytes": 2712,
+        "text_bytes": 3725,
+        "ast_raw_bytes": 940,
+        "ast_zstd_bytes": 622,
+        "idx_bytes": 1325,
+        "prov_bytes": 542,
+        "all_karyon_sections_bytes": 2489,
+        "c_baseline_src_zstd_bytes": 462,
+        "c_baseline_disk_delta_bytes": 536,
+        "gnu_strip_all_keeps": [
+          ".karyon.ast",
+          ".karyon.idx",
+          ".karyon.prov"
+        ],
+        "llvm_strip_all_keeps": [],
+        "verify_ok": true
+      }
+    }
+  ],
+  "fault_injection": {
+    "total_distinct_mutants": 132,
+    "total_caught_static": 77,
+    "overall_static_catch_pct": 58.3,
+    "static_check_time_ms": {
+      "n": 132,
+      "median_ms": 0.237,
+      "iqr_ms": 0.154,
+      "min_ms": 0.127,
+      "max_ms": 0.97
+    },
+    "classes": {
+      "type_and_cast_faults": {
+        "distinct_mutants": 52,
+        "caught_static": 52,
+        "passed_static": 0
+      },
+      "immutability_and_undef_faults": {
+        "distinct_mutants": 12,
+        "caught_static": 12,
+        "passed_static": 0
+      },
+      "effect_underdeclaration_faults": {
+        "distinct_mutants": 11,
+        "caught_static": 11,
+        "passed_static": 0
+      },
+      "silent_structural_slips_shadow_swap_widen": {
+        "distinct_mutants": 13,
+        "caught_static": 2,
+        "passed_static": 11,
+        "subclasses": {
+          "set_to_let_shadowing": {
+            "distinct": 6,
+            "caught_static": 0
+          },
+          "in_scope_var_swap_use_sites": {
+            "distinct": 5,
+            "caught_static": 0
+          },
+          "effect_widening": {
+            "distinct": 2,
+            "caught_static": 2
+          }
+        }
+      },
+      "semantic_operator_faults_executed_tier0": {
+        "distinct_mutants": 44,
+        "caught_static": 0,
+        "caught_tier0_contract_trap": 2,
+        "timeout_or_crash": 6,
+        "silent_wrong_output": 30,
+        "same_printed_output": 6,
+        "reduced_exec_inputs": {
+          "sieve": "N=1000",
+          "mandelbrot": "60x60x50",
+          "matmul": "16x16",
+          "timeout_s": 1.5
+        }
+      }
+    }
+  },
+  "tokenizer": {
+    "tool": "llama-tokenize (llama.cpp b12632)",
+    "model_vocab": "humanizer-mini-14b-Q4_K_M.gguf (128K BPE)",
+    "counts": {
+      "spec_md": {
+        "chars": 2718,
+        "bpe_tokens": 899
+      },
+      "sieve:karyon_formatted": {
+        "chars": 628,
+        "bpe_tokens": 254
+      },
+      "sieve:karyon_minified": {
+        "chars": 523,
+        "bpe_tokens": 231
+      },
+      "sieve:karyon_inspect_agent": {
+        "chars": 249,
+        "bpe_tokens": 117
+      },
+      "sieve:karyon_idx_fns_compact": {
+        "chars": 677,
+        "bpe_tokens": 347
+      },
+      "sieve:karyon_inspect_cli_compact": {
+        "chars": 1429,
+        "bpe_tokens": 714
+      },
+      "sieve:c_formatted": {
+        "chars": 663,
+        "bpe_tokens": 235
+      },
+      "sieve:c_minified": {
+        "chars": 551,
+        "bpe_tokens": 218
+      },
+      "sieve:rust_formatted": {
+        "chars": 577,
+        "bpe_tokens": 185
+      },
+      "sieve:rust_minified": {
+        "chars": 414,
+        "bpe_tokens": 163
+      },
+      "sieve:js_formatted": {
+        "chars": 414,
+        "bpe_tokens": 156
+      },
+      "sieve:js_minified": {
+        "chars": 363,
+        "bpe_tokens": 142
+      },
+      "sieve:python_formatted": {
+        "chars": 464,
+        "bpe_tokens": 158
+      },
+      "sieve:disasm_karyon_o3": {
+        "chars": 8687,
+        "bpe_tokens": 5575
+      },
+      "sieve:disasm_c_o3": {
+        "chars": 7828,
+        "bpe_tokens": 5012
+      },
+      "mandelbrot:karyon_formatted": {
+        "chars": 823,
+        "bpe_tokens": 357
+      },
+      "mandelbrot:karyon_minified": {
+        "chars": 688,
+        "bpe_tokens": 329
+      },
+      "mandelbrot:karyon_inspect_agent": {
+        "chars": 309,
+        "bpe_tokens": 156
+      },
+      "mandelbrot:karyon_idx_fns_compact": {
+        "chars": 720,
+        "bpe_tokens": 360
+      },
+      "mandelbrot:karyon_inspect_cli_compact": {
+        "chars": 1473,
+        "bpe_tokens": 750
+      },
+      "mandelbrot:c_formatted": {
+        "chars": 852,
+        "bpe_tokens": 322
+      },
+      "mandelbrot:c_minified": {
+        "chars": 716,
+        "bpe_tokens": 301
+      },
+      "mandelbrot:rust_formatted": {
+        "chars": 719,
+        "bpe_tokens": 297
+      },
+      "mandelbrot:rust_minified": {
+        "chars": 564,
+        "bpe_tokens": 272
+      },
+      "mandelbrot:js_formatted": {
+        "chars": 591,
+        "bpe_tokens": 255
+      },
+      "mandelbrot:js_minified": {
+        "chars": 526,
+        "bpe_tokens": 236
+      },
+      "mandelbrot:python_formatted": {
+        "chars": 622,
+        "bpe_tokens": 236
+      },
+      "mandelbrot:disasm_karyon_o3": {
+        "chars": 4229,
+        "bpe_tokens": 2479
+      },
+      "mandelbrot:disasm_c_o3": {
+        "chars": 4778,
+        "bpe_tokens": 2813
+      },
+      "matmul:karyon_formatted": {
+        "chars": 1170,
+        "bpe_tokens": 499
+      },
+      "matmul:karyon_minified": {
+        "chars": 957,
+        "bpe_tokens": 456
+      },
+      "matmul:karyon_inspect_agent": {
+        "chars": 390,
+        "bpe_tokens": 202
+      },
+      "matmul:karyon_idx_fns_compact": {
+        "chars": 1139,
+        "bpe_tokens": 591
+      },
+      "matmul:karyon_inspect_cli_compact": {
+        "chars": 1901,
+        "bpe_tokens": 983
+      },
+      "matmul:c_formatted": {
+        "chars": 1390,
+        "bpe_tokens": 514
+      },
+      "matmul:c_minified": {
+        "chars": 1152,
+        "bpe_tokens": 478
+      },
+      "matmul:rust_formatted": {
+        "chars": 1007,
+        "bpe_tokens": 422
+      },
+      "matmul:rust_minified": {
+        "chars": 782,
+        "bpe_tokens": 389
+      },
+      "matmul:js_formatted": {
+        "chars": 898,
+        "bpe_tokens": 387
+      },
+      "matmul:js_minified": {
+        "chars": 791,
+        "bpe_tokens": 358
+      },
+      "matmul:python_formatted": {
+        "chars": 880,
+        "bpe_tokens": 327
+      },
+      "matmul:disasm_karyon_o3": {
+        "chars": 21326,
+        "bpe_tokens": 14314
+      },
+      "matmul:disasm_c_o3": {
+        "chars": 21326,
+        "bpe_tokens": 14314
+      }
+    }
+  }
+}

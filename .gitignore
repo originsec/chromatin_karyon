@@ -1,0 +1,16 @@
+__pycache__/
+*.pyc
+ecohuman_server.log
+ecohuman_log.json
+run_ecohuman.py
+blog_ecohuman_raw.md
+reviews/
+agent_demo/claude_demo_stream.jsonl
+bench/*_bin
+ffi_demo/http_server_bin
+ffi_demo/*.so
+paper/*.aux
+paper/*.bbl
+paper/*.blg
+paper/*.log
+paper/*.out
