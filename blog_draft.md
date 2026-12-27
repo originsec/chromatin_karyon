@@ -1,5 +1,5 @@
 ---
-title: "Every Binary Should Carry Its Own Genome: Programming Languages in the Era of AI"
+title: "Beyond Human Ergonomics: Programming Languages in the Era of AI"
 subtitle: "What biology, chemistry, coding theory, and a working LLVM prototype taught me about self-carrying native executables for AI agents."
 author: "David Kaplan"
 date: "2026-12-27"
