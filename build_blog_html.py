@@ -158,22 +158,25 @@ def main() -> None:
 <script>
 (() => {
 "use strict";
+"use strict";
 const debuggerWindow = `
 <style>
 .kdbg {
   --bg:#0e1117; --bar:#151a23; --line:#1c2330; --edge:#303a49; --fg:#e6edf3;
   --dim:#8b949e; --blue:#58a6ff; --amber:#e3a857; --green:#3fb950; --purple:#bc8cff; --red:#f85149;
   display:block; container-type:inline-size; color-scheme:dark; isolation:isolate;
-  position:relative; left:50%; transform:translateX(-50%);
-  width:calc(100vw - 48px); max-width:calc(100vw - 48px);
-  min-width:0; margin:28px 0; border:1px solid #374253; border-radius:5px;
+  width:100%; min-width:0; margin:28px auto; border:1px solid #374253; border-radius:5px;
   background:var(--bg); color:var(--fg); overflow:hidden; text-align:left;
   font:11.5px/1.35 'JetBrains Mono','Cascadia Mono','SF Mono','Consolas','Liberation Mono',monospace;
   font-variant-numeric:tabular-nums; font-variant-ligatures:none; letter-spacing:0;
-  box-shadow:0 12px 32px rgba(20, 18, 16, 0.14);
+}
+.kdbg.wide {
+  position:relative; left:50%; transform:translateX(-50%);
+  width:calc(100vw - 48px); max-width:calc(100vw - 48px); margin:28px 0;
+  box-shadow:0 14px 36px rgba(20, 18, 16, 0.18);
 }
 @media (max-width:640px) {
-  .kdbg { width:calc(100vw - 16px); max-width:calc(100vw - 16px); }
+  .kdbg.wide { width:calc(100vw - 16px); max-width:calc(100vw - 16px); }
 }
 .kdbg * { box-sizing:border-box; scrollbar-width:thin; scrollbar-color:#344156 var(--bg) }
 .kdbg [hidden] { display:none!important }
@@ -213,9 +216,27 @@ const debuggerWindow = `
 .kdbg .tier button[aria-pressed=true] { background:#183354; border-color:#345e88; color:#91caff }
 .kdbg .run { border-color:#296841; background:#163923; color:#71de8c; font-weight:600 }
 .kdbg .run svg { fill:currentColor; stroke:none }
-.kdbg .grid { display:grid; grid-template-columns:minmax(0,46fr) minmax(0,54fr); gap:1px; background:var(--edge) }
-.kdbg .pane { display:flex; flex-direction:column; min-width:0; height:303px; background:var(--bg); overflow:hidden }
-.kdbg .bottom { height:278px }
+.kdbg .icon-btn { padding:4px 7px; display:inline-flex; align-items:center; gap:5px }
+.kdbg .icon-btn svg { margin-right:0 }
+.kdbg .icon-btn[aria-pressed=true] { background:#183354; border-color:#345e88; color:#91caff }
+.kdbg .grid {
+  --col:46%; --top-h:310px; --bot-h:285px;
+  display:grid;
+  grid-template-columns:minmax(220px, var(--col)) 5px minmax(220px, 1fr);
+  grid-template-rows:var(--top-h) 5px var(--bot-h);
+  background:var(--bg);
+}
+.kdbg.wide .grid { --top-h:370px; --bot-h:320px }
+.kdbg .pane { display:flex; flex-direction:column; min-width:0; min-height:0; height:100%; background:var(--bg); overflow:hidden }
+.kdbg .p-tl { grid-column:1; grid-row:1 }
+.kdbg .p-tr { grid-column:3; grid-row:1 }
+.kdbg .p-bl { grid-column:1; grid-row:3 }
+.kdbg .p-br { grid-column:3; grid-row:3 }
+.kdbg .split-v { grid-column:2; grid-row:1 / 4; cursor:col-resize; background:linear-gradient(90deg, transparent 2px, var(--edge) 2px, var(--edge) 3px, transparent 3px); touch-action:none; z-index:2 }
+.kdbg .split-h { grid-column:1 / 4; grid-row:2; cursor:row-resize; background:linear-gradient(180deg, transparent 2px, var(--edge) 2px, var(--edge) 3px, transparent 3px); touch-action:none; z-index:2 }
+.kdbg .split-v:hover,.kdbg .split-v.drag { background:linear-gradient(90deg, transparent 1px, var(--blue) 1px, var(--blue) 4px, transparent 4px) }
+.kdbg .split-h:hover,.kdbg .split-h.drag { background:linear-gradient(180deg, transparent 1px, var(--blue) 1px, var(--blue) 4px, transparent 4px) }
+.kdbg.resizing { user-select:none }
 .kdbg .tabs { flex:none; display:flex; align-items:center; min-height:30px; background:var(--bar); border-bottom:1px solid var(--edge); padding-right:7px; overflow-x:auto; white-space:nowrap }
 .kdbg .tabs button { padding:7px 10px; border:none; border-radius:0; background:none; color:#aeb9c9 }
 .kdbg .tabs [aria-pressed=true] { color:white; background:var(--bg); box-shadow:inset 0 2px var(--blue) }
@@ -270,15 +291,19 @@ const debuggerWindow = `
 .kdbg .patch { padding:8px; display:flex; flex-direction:column; gap:7px }
 .kdbg .patch textarea { flex:1; min-height:74px; width:100%; border:1px solid var(--edge); padding:6px; resize:none; color:#d8e6fa; background:#0b0e13 }
 .kdbg .patch select { max-width:100% }
+.kdbg .struct { padding:8px 10px; font-size:11px; line-height:1.45 }
+.kdbg .struct-head { display:flex; align-items:center; flex-wrap:wrap; gap:6px; padding-bottom:7px; margin-bottom:8px; border-bottom:1px solid var(--line) }
+.kdbg .struct-kv { display:grid; grid-template-columns:minmax(115px, auto) 1fr; gap:3px 10px; margin-bottom:9px; padding:6px 8px; background:#121720; border:1px solid var(--line); border-radius:3px }
+.kdbg .struct-kv b { color:var(--dim); font-weight:400 }
+.kdbg .struct-kv span { overflow-wrap:anywhere }
+.kdbg .struct-card { padding:6px 8px; margin-bottom:6px; background:#11161f; border:1px solid var(--line); border-radius:3px }
+.kdbg .struct-json { margin:8px 0 0; padding:7px 8px; background:#0b0e13; border:1px solid var(--line); border-radius:3px; white-space:pre-wrap; overflow-wrap:anywhere; font-size:10.5px; line-height:1.4; color:#c8d6e8 }
+.kdbg .jk { color:#79c0ff } .kdbg .js { color:#a5d6ff } .kdbg .jn { color:#e3a857 } .kdbg .jb { color:#bc8cff }
 .kdbg .foot { border:0; border-top:1px solid var(--edge); font-size:11px; padding:5px 9px }
-@container (min-width:1100px) {
-  .kdbg .grid { grid-template-columns:minmax(0,50fr) minmax(0,50fr) }
-  .kdbg .pane { height:370px }
-  .kdbg .bottom { height:320px }
-}
 @container (max-width:775px) {
-  .kdbg .grid { grid-template-columns:minmax(0,1fr) }
-  .kdbg .pane { height:275px }
+  .kdbg .grid { grid-template-columns:minmax(0,1fr); grid-template-rows:auto; gap:1px; background:var(--edge) }
+  .kdbg .p-tl,.kdbg .p-tr,.kdbg .p-bl,.kdbg .p-br { grid-column:1; grid-row:auto; height:275px }
+  .kdbg .split-v,.kdbg .split-h { display:none }
   .kdbg .title .push,.kdbg .tools .push,.kdbg .title .time { margin-left:0 }
   .kdbg .title { justify-content:flex-start }
 }
@@ -326,10 +351,10 @@ const debuggerWindow = `
   <div class="tier"><button data-tier="fast">T0:Contracts</button><button data-tier="release">T1:Elided</button></div>
   <button class="run" data-cmd="g"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 1v14l12-7z"/></svg>F5 Build &amp; Run</button>
   <button data-cmd="!verify" data-binary><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m8 1 6 2v5q0 4-6 7-6-3-6-7V3zM5 8l2 2 4-5"/></svg>Verify (!verify)</button>
-  <button class="push" data-el="download" data-binary><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1v9m-4-4 4 4 4-4M2 10v4h12v-4"/></svg>Download .wasm</button>
+  <button class="push icon-btn" data-el="expand" aria-pressed="false" title="Stretch to full window width" aria-label="Stretch to full window width"><svg data-el="expand-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M10 2h4v4m0-4-4.5 4.5M6 14H2v-4m0 4 4.5-4.5M2 6V2h4M2 2l4.5 4.5M14 10v4h-4m4 0-4.5-4.5"/></svg></button>
 </div>
-<div class="grid">
-  <div class="pane">
+<div class="grid" data-el="grid">
+  <div class="pane p-tl">
     <div class="tabs">
       <button data-tab="source">Source</button><button data-tab="disasm">Disasm (u)</button><button data-tab="pseudo">Pseudo (!view)</button>
       <span class="dim push compact" data-el="position"></span>
@@ -344,7 +369,8 @@ const debuggerWindow = `
     <div class="scroll listing" data-panel="disasm"></div>
     <div class="scroll listing" data-panel="pseudo"></div>
   </div>
-  <div class="pane">
+  <div class="split-v" data-el="split-v" role="separator" aria-orientation="vertical" title="Drag to resize columns (double-click to reset)"></div>
+  <div class="pane p-tr">
     <div class="tabs">
       <button data-tab="symbols">!chromatin</button><button data-tab="sections">Sections (lm)</button>
       <span class="push ast ram" title="Wasm custom sections occupy no linear memory">0 B runtime RAM</span>
@@ -353,7 +379,8 @@ const debuggerWindow = `
     <div class="scroll" data-panel="symbols"></div>
     <div class="scroll" data-panel="sections"></div>
   </div>
-  <div class="pane bottom">
+  <div class="split-h" data-el="split-h" role="separator" aria-orientation="horizontal" title="Drag to resize rows (double-click to reset)"></div>
+  <div class="pane p-bl bottom">
     <div class="tabs"><span class="caption"><span class="runtime">&gt;_</span> Command</span><button class="push" data-cmd="help">? Help</button><button data-cmd="cls">Clear</button></div>
     <div class="scroll log" data-el="log" role="log" aria-label="Command output"></div>
     <div class="chips mini row">
@@ -361,9 +388,9 @@ const debuggerWindow = `
     </div>
     <label class="prompt row">0:000&gt;<input data-el="command" aria-label="Debugger command" placeholder="Enter command or ? for help" spellcheck="false" autocomplete="off" autocapitalize="off"></label>
   </div>
-  <div class="pane bottom">
+  <div class="pane p-br bottom">
     <div class="tabs">
-      <button data-tab="hex">Hex Dump (db)</button><button data-tab="patch">Live Patcher (!patch)</button>
+      <button data-tab="hex">Hex Dump (db)</button><button data-tab="struct">Structured</button><button data-tab="patch">Live Patcher (!patch)</button>
       <span class="dim push compact" data-el="offset"></span>
     </div>
     <div data-panel="hex" style="display:flex;flex-direction:column;min-height:0;flex:1">
@@ -373,6 +400,7 @@ const debuggerWindow = `
       </div>
       <div data-el="hex" class="scroll hex" tabindex="0" aria-label="Wasm hex and ASCII"></div>
     </div>
+    <div data-panel="struct" class="scroll struct" aria-label="Structured section viewer"></div>
     <div data-panel="patch" class="scroll patch">
       <div class="row"><select data-el="target" aria-label="Patch function"></select><button data-el="load" data-binary>Unfold Slice into Editor</button></div>
       <textarea data-el="replacement" aria-label="Patch source" spellcheck="false" placeholder="Select a function and explicitly unfold its slice." disabled></textarea>
@@ -404,6 +432,7 @@ function mountDebugger(root, api, compileSeqRef) {
     let tier = 'fast';
     let result = null;
     let selected = '';
+    let inspectedSection = 'karyon.idx';
     let range = null;
     let page = 0;
     const pageSize = 256;
@@ -415,6 +444,16 @@ function mountDebugger(root, api, compileSeqRef) {
     // Escape user input before adding markup for lexical tokens. Identifiers in
     // the binary are restricted to ASCII letters, digits and underscores.
     const escape = (s) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+    function highlightJson(obj) {
+        const raw = escape(JSON.stringify(obj, null, 2));
+        return raw.replace(/("(?:\\.|[^"\\])*")(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d+)?/g, (m, str, colon, bool) => {
+            if (str)
+                return `<span class="${colon ? 'jk' : 'js'}">${str}</span>${colon ?? ''}`;
+            if (bool)
+                return `<span class="jb">${m}</span>`;
+            return `<span class="jn">${m}</span>`;
+        });
+    }
     function highlight(text) {
         return text.replace(/[&<>]|\/\/.*|;[^\n]*|\b(?:mod|fn|pre|post|let|mut|set|if|else|while|for|in|step|do|ret|return|requires|ensures|i64|f64|bool|u8|buf_u8|buf_f64|void|true|false|io|alloc|write|print_i64|print_f64|\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)\b/g, token => {
             if (/^[&<>]/.test(token))
@@ -497,9 +536,111 @@ function mountDebugger(root, api, compileSeqRef) {
         const runtimeSize = 8 + r.sections.reduce((n, s) => n + (s.runtimeLoaded ? s.totalBytes : 0), 0);
         const groups = [{ name: 'hdr', label: 'Runtime', size: runtimeSize },
             ...r.sections.filter(s => !s.runtimeLoaded).map(s => ({ name: s.name, label: s.name, size: s.totalBytes }))];
-        el('map').innerHTML = '<div class="bar">' + groups.map(({ name, label, size }) => `<button class="${color(section(name))}" style="flex:${size}" data-jump="${name}" title="${label} • ${size} B" aria-label="Jump to ${label}"></button>`).join('') + '</div><div class="row legend">' + groups.map(({ name, label, size }) => `<span class="${color(section(name))}">${label} <b>${size} B</b></span>`).join('') + '</div>';
+        el('map').innerHTML = '<div class="bar">' + groups.map(({ name, label, size }) => `<button class="${color(section(name))}" style="flex:${size}" data-inspect="${name}" title="${label} • ${size} B (click to inspect)" aria-label="Inspect ${label}"></button>`).join('') + '</div><div class="row legend">' + groups.map(({ name, label, size }) => `<span class="${color(section(name))}">${label} <b>${size} B</b></span>`).join('') + '</div>';
         panel('sections').innerHTML = `<div class="sections"><div class="section dim"><span>ID</span><span>Name</span><span>Start</span><span title="Exclusive end offset">End</span><span>Bytes</span><span>Loader</span></div>` +
-            r.sections.map(s => `<button class="section" data-jump="${s.name}"><span>${s.id}</span><span class="${color(s)}">${s.name}</span><span class="dim">${hex(s.offset)}</span><span class="dim">${hex(s.offset + s.totalBytes)}</span><span>${s.totalBytes}</span><span>${s.runtimeLoaded ? 'MAPPED' : 'NON-LOADED'}</span></button>`).join('') + '</div>';
+            r.sections.map(s => `<button class="section${s.name === inspectedSection ? ' selected' : ''}" data-inspect="${s.name}"><span>${s.id}</span><span class="${color(s)}">${s.name}</span><span class="dim">${hex(s.offset)}</span><span class="dim">${hex(s.offset + s.totalBytes)}</span><span>${s.totalBytes}</span><span>${s.runtimeLoaded ? 'MAPPED' : 'NON-LOADED'}</span></button>`).join('') + '</div>';
+    }
+    function renderStructured(name = inspectedSection, reveal = false) {
+        const view = panel('struct');
+        if (!result) {
+            view.textContent = 'Build a module first.';
+            return;
+        }
+        inspectedSection = name || 'karyon.idx';
+        if (reveal)
+            show('struct');
+        panel('sections').querySelectorAll('[data-inspect]').forEach(row => {
+            row.classList.toggle('selected', row.dataset.inspect === inspectedSection);
+        });
+        const sec = section(inspectedSection);
+        const cls = color(sec);
+        const offset = sec ? sec.offset : 0;
+        const pills = ['hdr', 'code', 'karyon.idx', 'karyon.ast', 'karyon.prov']
+            .map(k => {
+            const s = section(k);
+            const active = k === inspectedSection ? ' style="border-color:var(--blue);background:#183354"' : '';
+            return `<button data-inspect="${k}" class="${color(s)}"${active}>${k === 'hdr' ? 'hdr' : k}</button>`;
+        }).join('');
+        const header = `<div class="struct-head mini">
+      <b class="${cls}" style="font-size:12px">${escape(inspectedSection === 'hdr' ? 'wasm header' : inspectedSection)}</b>
+      <span class="dim">${sec ? `0x${hex(sec.offset, 4)} · ${sec.totalBytes} B (${sec.payloadBytes} B payload)` : '0x0000 · 8 B magic + version'}</span>
+      <span class="fold ${!sec || sec.runtimeLoaded ? 'runtime' : 'ast'}">${!sec || sec.runtimeLoaded ? 'RUNTIME MAPPED' : 'NON-LOADED · 0 B RAM'}</span>
+      <button class="push" data-jump="${escape(inspectedSection)}">Hex @0x${hex(offset, 4)}</button>
+    </div><div class="row mini" style="gap:4px;margin-bottom:8px">${pills}</div>`;
+        if (inspectedSection === 'karyon.idx') {
+            const idx = result.idxObj;
+            const kv = `<div class="struct-kv">
+        <b>format</b><span>${escape(idx.format)}</span>
+        <b>module</b><span>${escape(idx.module)}</span>
+        <b>merkle_root</b><span class="idx">#${escape(idx.merkle_root)}</span>
+        <b>functions</b><span>${idx.functions.length} (${idx.order.map(escape).join(', ')})</span>
+      </div>`;
+            const cards = idx.functions.map(f => {
+                const isOpen = opened.has(f.name);
+                const sig = `(${f.params.map(([p, t]) => `${p}: ${t}`).join(', ')}) → ${f.ret}`;
+                const contracts = [...f.pre.map(c => `pre ${c}`), ...f.post.map(c => `post ${c}`)].join('  ·  ');
+                return `<div class="struct-card">
+          <div class="row"><b class="runtime">${escape(f.name)}</b><span class="dim">${escape(sig)}</span><span class="ast">(${escape(f.effects.join(' '))})</span>
+            <span class="push row mini"><span class="fold ${isOpen ? 'ast' : 'idx'}">[${isOpen ? 'UNFOLDED' : 'FOLDED'}]</span><button data-cmd="!unfold ${escape(f.name)}">Unfold</button></span></div>
+          <div class="dim" style="margin-top:3px">#${f.hash.slice(0, 16)}…  ·  slice +${f.ast_offset}[${f.ast_len} B]${contracts ? '  ·  ' + escape(contracts) : ''}</div>
+        </div>`;
+            }).join('');
+            view.innerHTML = header + kv + cards + `<pre class="struct-json">${highlightJson(idx)}</pre>`;
+        }
+        else if (inspectedSection === 'karyon.ast') {
+            const prov = result.provObj;
+            const astSec = section('karyon.ast');
+            const payloadBase = astSec.offset + astSec.totalBytes - astSec.data.length;
+            const ratio = prov.ast_compressed_bytes ? (prov.ast_raw_bytes / prov.ast_compressed_bytes).toFixed(2) + '×' : '—';
+            const kv = `<div class="struct-kv">
+        <b>compression</b><span>${escape(prov.ast_compression)} (per-function independent slices)</span>
+        <b>raw / packed</b><span>${prov.ast_raw_bytes} B → ${prov.ast_compressed_bytes} B (${ratio})</span>
+        <b>unfolded</b><span>${opened.size} / ${result.idxObj.functions.length} functions unpacked (explicit lazy unfold only)</span>
+      </div>`;
+            const cards = result.idxObj.functions.map(f => {
+                const src = opened.get(f.name);
+                const abs = payloadBase + f.ast_offset;
+                return `<div class="struct-card">
+          <div class="row"><b class="ast">${escape(f.name)}</b><span class="dim">@0x${hex(abs, 4)} · +${f.ast_offset}[${f.ast_len} B]</span>
+            <span class="push row mini"><span class="fold ${src ? 'ast' : 'idx'}">[${src ? 'UNFOLDED' : 'FOLDED'}]</span><button data-cmd="!unfold ${escape(f.name)}">${src ? 'Highlight Hex' : 'Unfold Slice'}</button></span></div>
+          ${src ? `<div class="slice">${highlight(src)}</div>` : `<div class="dim" style="margin-top:3px">Compressed bytes stay folded on disk until explicitly unfolded.</div>`}
+        </div>`;
+            }).join('');
+            view.innerHTML = header + kv + cards;
+        }
+        else if (inspectedSection === 'karyon.prov') {
+            const prov = result.provObj;
+            const kv = `<div class="struct-kv">
+        <b>format</b><span>${escape(prov.format)}</span>
+        <b>module / tier</b><span>${escape(prov.module)} · ${escape(prov.tier)}</span>
+        <b>merkle_root</b><span class="prov">#${escape(prov.merkle_root)}</span>
+        <b>clean_wasm_sha256</b><span class="runtime">${escape(prov.clean_wasm_sha256)}</span>
+        <b>ast_bytes</b><span>${prov.ast_raw_bytes} B raw / ${prov.ast_compressed_bytes} B (${escape(prov.ast_compression)})</span>
+        <b>snapshot_uri</b><span>${escape(prov.snapshot_uri)}</span>
+      </div>`;
+            view.innerHTML = header + kv + `<pre class="struct-json">${highlightJson(prov)}</pre>`;
+        }
+        else if (inspectedSection === 'code' && sec) {
+            const dis = api.disassemble(result);
+            const kv = `<div class="struct-kv">
+        <b>section_id</b><span>${sec.id} (Wasm code)</span>
+        <b>functions</b><span>${dis.length} compiled function bodies</span>
+        <b>size</b><span>${sec.totalBytes} B total (${sec.payloadBytes} B payload)</span>
+      </div>`;
+            const cards = dis.map(({ name, rows }) => {
+                const start = rows[0]?.offset ?? sec.offset;
+                return `<div class="struct-card"><div class="row"><b class="runtime">${escape(result.idxObj.module)}!${escape(name)}</b><span class="dim">@0x${hex(start, 4)} · ${rows.length} ops</span><button class="push mini" data-cmd="u ${escape(name)}">Disassemble</button></div></div>`;
+            }).join('');
+            view.innerHTML = header + kv + cards;
+        }
+        else {
+            const detail = inspectedSection === 'hdr'
+                ? `<div class="struct-kv"><b>magic</b><span class="runtime">00 61 73 6d ("\\0asm")</span><b>version</b><span>01 00 00 00 (Wasm 1.0)</span><b>total_file</b><span>${result.packedWasm.length} B (${result.sections.length} sections)</span></div>`
+                : sec
+                    ? `<div class="struct-kv"><b>section_id</b><span>${sec.id}</span><b>name</b><span>${escape(sec.name)}</span><b>file_range</b><span>0x${hex(sec.offset, 4)} .. 0x${hex(sec.offset + sec.totalBytes, 4)}</span><b>bytes</b><span>${sec.totalBytes} B total (${sec.payloadBytes} B payload)</span><b>loader</b><span>${sec.runtimeLoaded ? 'Mapped by Wasm runtime' : 'Ignored by Wasm runtime'}</span></div><pre class="struct-json">${escape(Array.from(sec.data.slice(0, 192), b => b >= 32 && b < 127 ? String.fromCharCode(b) : '.').join(''))}</pre>`
+                    : '<div class="dim">Section not present in this build.</div>';
+            view.innerHTML = header + detail;
+        }
     }
     function renderSymbols() {
         if (!result)
@@ -557,13 +698,13 @@ function mountDebugger(root, api, compileSeqRef) {
         opened.clear();
         selected = '';
         range = null;
-        for (const key of ['disasm', 'pseudo', 'symbols', 'sections'])
+        for (const key of ['disasm', 'pseudo', 'symbols', 'sections', 'struct'])
             panel(key).textContent = 'Build a module first.';
         for (const key of ['time', 'root', 'file', 'hex', 'offset', 'map', 'target'])
             el(key).replaceChildren();
         el('root').title = '';
         resetPatch('');
-        root.querySelectorAll('[data-binary],[data-jump],[data-tab]:not([data-tab="source"]),[data-el="prev"],[data-el="next"],[data-el="quick"]').forEach(b => { b.disabled = true; });
+        root.querySelectorAll('[data-binary],[data-jump],[data-inspect],[data-tab]:not([data-tab="source"]),[data-el="prev"],[data-el="next"],[data-el="quick"]').forEach(b => { b.disabled = true; });
         show('source');
         show('symbols');
         show('hex');
@@ -588,6 +729,7 @@ function mountDebugger(root, api, compileSeqRef) {
         }
         renderMap(r);
         renderSymbols();
+        renderStructured(inspectedSection, false);
         jump(0, false);
         write(`Loaded ${r.idxObj.module}.wasm  ${r.packedWasm.length} B  #${r.idxObj.merkle_root.slice(0, 8)}`, 'runtime');
         write(`${r.idxObj.functions.length} folded symbols · ${r.provObj.ast_compression} · 0 B runtime RAM for custom sections`, 'dim');
@@ -682,11 +824,13 @@ function mountDebugger(root, api, compileSeqRef) {
             selected = entry.name;
             opened.set(selected, src);
             renderSymbols();
+            renderStructured(inspectedSection, false);
             if (loadEditor || target.value !== selected || replacement.disabled)
                 resetPatch(selected);
-            if (!loadEditor)
+            const stayStruct = !loadEditor && !panel('struct').hidden;
+            if (!loadEditor && !stayStruct)
                 show('symbols');
-            jump(start, !loadEditor);
+            jump(start, !loadEditor && !stayStruct);
             write(`os.pread(fd, ${bytesRead}, 0x${hex(start)})  ${selected}\nkaryon.ast +${entry.ast_offset}[${bytesRead} B] / ${totalAstBytes} B`, 'ast');
             if (!loadEditor)
                 write(src);
@@ -806,7 +950,7 @@ function mountDebugger(root, api, compileSeqRef) {
         root.querySelectorAll('[data-tier]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.tier === tier)));
     }
     // Bind to the window's own nodes so multiple article embeds stay independent.
-    const frame = root.querySelector('.grid');
+    const frame = el('grid');
     function onClick(event) {
         const element = event.target;
         const symbol = element.closest('[data-symbol]')?.dataset.symbol;
@@ -815,15 +959,21 @@ function mountDebugger(root, api, compileSeqRef) {
         const button = element.closest('button');
         if (!button)
             return;
-        const { cmd, tab, jump: name, tier: value } = button.dataset;
+        const { cmd, tab, jump: name, inspect, tier: value } = button.dataset;
         if (cmd)
             command(cmd);
         if (tab === 'disasm' || tab === 'pseudo')
             listing(tab, selected);
+        else if (tab === 'struct')
+            renderStructured(inspectedSection, true);
         else if (tab)
             show(tab);
+        if (inspect && result) {
+            jump(section(inspect)?.offset ?? 0, false);
+            renderStructured(inspect, true);
+        }
         if (name && result)
-            jump(section(name)?.offset ?? 0);
+            jump(section(name)?.offset ?? 0, true);
         if (value) {
             setTier(value);
             void build();
@@ -831,6 +981,72 @@ function mountDebugger(root, api, compileSeqRef) {
     }
     frame.onclick = onClick;
     root.querySelector('.tools').onclick = onClick;
+    // Optional stretch-to-window-width toggle icon.
+    const expandBtn = el('expand');
+    const expandIcon = el('expand-icon');
+    const EXPAND_PATH = '<path d="M10 2h4v4m0-4-4.5 4.5M6 14H2v-4m0 4 4.5-4.5M2 6V2h4M2 2l4.5 4.5M14 10v4h-4m4 0-4.5-4.5"/>';
+    const SHRINK_PATH = '<path d="M14 6h-4V2m0 4 4.5-4.5M2 10h4v4m0-4-4.5 4.5M6 2v4H2m4 0L1.5 1.5M10 14v-4h4m-4 0 4.5 4.5"/>';
+    expandBtn.onclick = () => {
+        const wide = root.classList.toggle('wide');
+        expandBtn.setAttribute('aria-pressed', String(wide));
+        const label = wide ? 'Shrink to article width' : 'Stretch to full window width';
+        expandBtn.title = label;
+        expandBtn.setAttribute('aria-label', label);
+        expandIcon.innerHTML = wide ? SHRINK_PATH : EXPAND_PATH;
+    };
+    // Draggable vertical & horizontal pane splitters.
+    const splitV = el('split-v');
+    const splitH = el('split-h');
+    splitV.onpointerdown = event => {
+        event.preventDefault();
+        splitV.setPointerCapture(event.pointerId);
+        splitV.classList.add('drag');
+        root.classList.add('resizing');
+        const rect = frame.getBoundingClientRect();
+        const move = (e) => {
+            const pct = Math.min(78, Math.max(22, ((e.clientX - rect.left) / rect.width) * 100));
+            frame.style.setProperty('--col', pct.toFixed(2) + '%');
+        };
+        const up = () => {
+            splitV.classList.remove('drag');
+            root.classList.remove('resizing');
+            splitV.onpointermove = null;
+            splitV.onpointerup = splitV.onpointercancel = null;
+        };
+        splitV.onpointermove = move;
+        splitV.onpointerup = splitV.onpointercancel = up;
+    };
+    splitV.ondblclick = () => frame.style.removeProperty('--col');
+    splitH.onpointerdown = event => {
+        event.preventDefault();
+        splitH.setPointerCapture(event.pointerId);
+        splitH.classList.add('drag');
+        root.classList.add('resizing');
+        const topEl = frame.querySelector('.p-tl');
+        const botEl = frame.querySelector('.p-bl');
+        const startY = event.clientY;
+        const startTop = topEl.getBoundingClientRect().height;
+        const startBot = botEl.getBoundingClientRect().height;
+        const total = startTop + startBot;
+        const move = (e) => {
+            const dy = e.clientY - startY;
+            const nextTop = Math.min(total - 160, Math.max(160, startTop + dy));
+            frame.style.setProperty('--top-h', Math.round(nextTop) + 'px');
+            frame.style.setProperty('--bot-h', Math.round(total - nextTop) + 'px');
+        };
+        const up = () => {
+            splitH.classList.remove('drag');
+            root.classList.remove('resizing');
+            splitH.onpointermove = null;
+            splitH.onpointerup = splitH.onpointercancel = null;
+        };
+        splitH.onpointermove = move;
+        splitH.onpointerup = splitH.onpointercancel = up;
+    };
+    splitH.ondblclick = () => {
+        frame.style.removeProperty('--top-h');
+        frame.style.removeProperty('--bot-h');
+    };
     source.onscroll = source.onkeyup = source.onclick = source.onselect = syncEditor;
     source.oninput = () => {
         compileSeqRef.current++;
@@ -854,15 +1070,6 @@ function mountDebugger(root, api, compileSeqRef) {
     el('quick').onclick = () => command('!unfold ' + (selected || target.value));
     el('prev').onclick = () => jump(Math.max(0, page - pageSize));
     el('next').onclick = () => jump(page + pageSize);
-    el('download').onclick = () => {
-        if (!result)
-            return;
-        const a = document.createElement('a');
-        a.href = URL.createObjectURL(new Blob([new Uint8Array(result.packedWasm)], { type: 'application/wasm' }));
-        a.download = result.idxObj.module + '.karyon.wasm';
-        a.click();
-        setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-    };
     prompt.onkeydown = event => {
         if (event.key === 'Enter' && !event.metaKey && !event.ctrlKey) {
             command(prompt.value);
