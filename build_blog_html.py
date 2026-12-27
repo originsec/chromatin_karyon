@@ -164,10 +164,16 @@ const debuggerWindow = `
   --bg:#0e1117; --bar:#151a23; --line:#1c2330; --edge:#303a49; --fg:#e6edf3;
   --dim:#8b949e; --blue:#58a6ff; --amber:#e3a857; --green:#3fb950; --purple:#bc8cff; --red:#f85149;
   display:block; container-type:inline-size; color-scheme:dark; isolation:isolate;
-  min-width:0; margin:28px auto; border:1px solid #374253; border-radius:5px;
+  position:relative; left:50%; transform:translateX(-50%);
+  width:calc(100vw - 48px); max-width:calc(100vw - 48px);
+  min-width:0; margin:28px 0; border:1px solid #374253; border-radius:5px;
   background:var(--bg); color:var(--fg); overflow:hidden; text-align:left;
   font:11.5px/1.35 'JetBrains Mono','Cascadia Mono','SF Mono','Consolas','Liberation Mono',monospace;
   font-variant-numeric:tabular-nums; font-variant-ligatures:none; letter-spacing:0;
+  box-shadow:0 12px 32px rgba(20, 18, 16, 0.14);
+}
+@media (max-width:640px) {
+  .kdbg { width:calc(100vw - 16px); max-width:calc(100vw - 16px); }
 }
 .kdbg * { box-sizing:border-box; scrollbar-width:thin; scrollbar-color:#344156 var(--bg) }
 .kdbg [hidden] { display:none!important }
@@ -265,6 +271,11 @@ const debuggerWindow = `
 .kdbg .patch textarea { flex:1; min-height:74px; width:100%; border:1px solid var(--edge); padding:6px; resize:none; color:#d8e6fa; background:#0b0e13 }
 .kdbg .patch select { max-width:100% }
 .kdbg .foot { border:0; border-top:1px solid var(--edge); font-size:11px; padding:5px 9px }
+@container (min-width:1100px) {
+  .kdbg .grid { grid-template-columns:minmax(0,50fr) minmax(0,50fr) }
+  .kdbg .pane { height:370px }
+  .kdbg .bottom { height:320px }
+}
 @container (max-width:775px) {
   .kdbg .grid { grid-template-columns:minmax(0,1fr) }
   .kdbg .pane { height:275px }
