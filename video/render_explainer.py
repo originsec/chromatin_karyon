@@ -1,609 +1,558 @@
 #!/usr/bin/env python3
-"""Render a crisp 1080p 30fps animated explainer video for Karyon using Pillow + NumPy piped directly to ffmpeg."""
+"""
+Visual-First Minimal Explainer Video for Self-Carrying Chromatin Containers & Karyon.
+60 seconds, 1920x1080 @ 30fps, clean motion-graphics style with minimal text and bold diagrams.
+"""
 
 from __future__ import annotations
 
 import math
 import subprocess
 from pathlib import Path
-import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 W, H = 1920, 1080
 FPS = 30
-TOTAL_SEC = 75
-TOTAL_FRAMES = TOTAL_SEC * FPS
+OUT_MP4 = Path(__file__).parent / "karyon_explainer.mp4"
+PREVIEW_DIR = Path(__file__).parent / "previews"
 
-OUT_DIR = Path(__file__).resolve().parent
-OUT_MP4 = OUT_DIR / "karyon_explainer.mp4"
+# Clean studio palette (deep slate canvas + luminous editorial accents)
+BG = (13, 17, 26)
+CARD = (22, 28, 42)
+CARD_ALT = (30, 38, 56)
+LINE = (52, 65, 92)
+INK = (244, 247, 252)
+MUTED = (146, 160, 184)
+BLUE = (88, 166, 255)
+BLUE_DIM = (26, 52, 88)
+TEAL = (52, 211, 153)
+TEAL_DIM = (18, 66, 54)
+AMBER = (251, 191, 36)
+AMBER_DIM = (82, 58, 18)
+RED = (248, 113, 113)
+RED_DIM = (84, 28, 34)
+PURPLE = (192, 132, 252)
+PURPLE_DIM = (62, 34, 92)
 
-# Palette (modern dark systems-editorial aesthetic)
-BG = (11, 15, 23)
-PANEL = (19, 25, 38)
-PANEL_ALT = (24, 32, 49)
-BORDER = (45, 58, 82)
-INK = (238, 243, 250)
-MUTED = (142, 158, 184)
-BLUE = (59, 130, 246)
-BLUE_SOFT = (30, 58, 110)
-AMBER = (245, 158, 11)
-AMBER_SOFT = (102, 64, 15)
-TEAL = (20, 184, 166)
-TEAL_SOFT = (17, 78, 76)
-RED = (239, 68, 68)
-RED_SOFT = (105, 30, 35)
-GREEN = (34, 197, 94)
-PURPLE = (168, 85, 247)
-
-FONT_SANS = "/usr/share/fonts/liberation/LiberationSans-Regular.ttf"
-FONT_SANS_B = "/usr/share/fonts/liberation/LiberationSans-Bold.ttf"
+FONT_SANS = "/usr/share/fonts/noto/NotoSans-Regular.ttf"
+FONT_SANS_B = "/usr/share/fonts/noto/NotoSans-Bold.ttf"
 FONT_MONO = "/usr/share/fonts/TTF/JetBrainsMonoNerdFont-Regular.ttf"
 FONT_MONO_B = "/usr/share/fonts/TTF/JetBrainsMonoNerdFont-Bold.ttf"
 
-_font_cache: dict[tuple[str, int], ImageFont.FreeTypeFont] = {}
+_FC: dict[tuple[str, int], ImageFont.FreeTypeFont] = {}
 
 
 def F(path: str, size: int) -> ImageFont.FreeTypeFont:
     key = (path, size)
-    if key not in _font_cache:
-        _font_cache[key] = ImageFont.truetype(path, size)
-    return _font_cache[key]
+    if key not in _FC:
+        _FC[key] = ImageFont.truetype(path, size)
+    return _FC[key]
 
 
 def clamp01(x: float) -> float:
-    return 0.0 if x < 0.0 else (1.0 if x > 1.0 else x)
+    return max(0.0, min(1.0, x))
 
 
 def ease(x: float) -> float:
-    x = clamp01(x)
-    return x * x * (3.0 - 2.0 * x)
-
-
-def ease_out(x: float) -> float:
-    x = clamp01(x)
-    return 1.0 - (1.0 - x) ** 3
+    t = clamp01(x)
+    return 1.0 - (1.0 - t) ** 3
 
 
 def lerp(a: float, b: float, t: float) -> float:
-    return a + (b - a) * t
+    return a + (b - a) * clamp01(t)
 
 
-def mix_col(c1: tuple[int, int, int], c2: tuple[int, int, int], t: float) -> tuple[int, int, int]:
-    t = clamp01(t)
-    return (int(lerp(c1[0], c2[0], t)), int(lerp(c1[1], c2[1], t)), int(lerp(c1[2], c2[2], t)))
+def mix(c1: tuple[int, int, int], c2: tuple[int, int, int], t: float) -> tuple[int, int, int]:
+    u = clamp01(t)
+    return (
+        int(c1[0] + (c2[0] - c1[0]) * u),
+        int(c1[1] + (c2[1] - c1[1]) * u),
+        int(c1[2] + (c2[2] - c1[2]) * u),
+    )
 
 
-def alpha_col(col: tuple[int, int, int], a: float, bg: tuple[int, int, int] = BG) -> tuple[int, int, int]:
-    return mix_col(bg, col, a)
+def fade_c(col: tuple[int, int, int], a: float) -> tuple[int, int, int]:
+    return mix(BG, col, a)
 
 
-def draw_grid_bg(draw: ImageDraw.ImageDraw, t: float) -> None:
-    # Subtle animated technical grid + top accent line
-    step = 64
-    shift = int((t * 8) % step)
-    gc = (18, 24, 36)
-    for x in range(-step + shift, W + step, step):
-        draw.line([(x, 0), (x, H)], fill=gc, width=1)
-    for y in range(0, H, step):
-        draw.line([(0, y), (W, y)], fill=gc, width=1)
+def centered(draw: ImageDraw.ImageDraw, cx: float, y: float, text: str, font: ImageFont.FreeTypeFont, fill: tuple[int, int, int]) -> None:
+    bb = draw.textbbox((0, 0), text, font=font)
+    tw = bb[2] - bb[0]
+    draw.text((cx - tw / 2, y), text, font=font, fill=fill)
 
 
-def draw_header(draw: ImageDraw.ImageDraw, tag: str, title: str, sec_idx: int, sec_total: int, fade: float) -> None:
-    draw.rounded_rectangle([80, 46, 80 + 18 + len(tag) * 12, 82], radius=18, fill=alpha_col(BLUE_SOFT, fade), outline=alpha_col(BLUE, fade), width=2)
-    draw.text((96, 53), tag, font=F(FONT_MONO_B, 19), fill=alpha_col(BLUE, fade))
-    draw.text((80, 96), title, font=F(FONT_SANS_B, 46), fill=alpha_col(INK, fade))
-    # Subtle progress indicator top-right
-    px = W - 80 - sec_total * 28
-    for i in range(sec_total):
-        col = BLUE if i == sec_idx else (BORDER if i > sec_idx else TEAL)
-        draw.rounded_rectangle([px + i * 28, 60, px + i * 28 + 20, 68], radius=4, fill=col)
+def draw_bg_grid(draw: ImageDraw.ImageDraw) -> None:
+    for x in range(96, W, 96):
+        draw.line([(x, 0), (x, H)], fill=(18, 24, 36), width=1)
+    for y in range(96, H, 96):
+        draw.line([(0, y), (W, y)], fill=(18, 24, 36), width=1)
 
 
-def draw_footer(draw: ImageDraw.ImageDraw, caption: str, fade: float) -> None:
-    draw.line([(80, H - 72), (W - 80, H - 72)], fill=BORDER, width=1)
-    draw.text((80, H - 54), caption, font=F(FONT_SANS, 22), fill=alpha_col(MUTED, fade))
-    draw.text((W - 430, H - 52), "Origin Technology  ·  Karyon", font=F(FONT_MONO, 19), fill=alpha_col(MUTED, fade * 0.8))
+def draw_top_bar(draw: ImageDraw.ImageDraw, tag: str, title: str, step_idx: int, total_steps: int, fade: float) -> None:
+    # Minimal top tag + short punchy title + progress dots
+    draw.text((96, 56), tag, font=F(FONT_MONO_B, 20), fill=fade_c(AMBER, fade))
+    draw.text((96, 92), title, font=F(FONT_SANS_B, 52), fill=fade_c(INK, fade))
+    for i in range(total_steps):
+        cx = W - 96 - (total_steps - 1 - i) * 30
+        cy = 84
+        r = 7 if i == step_idx else 4
+        col = TEAL if i == step_idx else (LINE if i > step_idx else BLUE)
+        draw.ellipse([cx - r, cy - r, cx + r, cy + r], fill=fade_c(col, fade))
 
 
-def arrow(draw: ImageDraw.ImageDraw, x1: float, y1: float, x2: float, y2: float, col: tuple[int, int, int], width: int = 4) -> None:
-    draw.line([(x1, y1), (x2, y2)], fill=col, width=width)
-    ang = math.atan2(y2 - y1, x2 - x1)
-    hl = 14
-    p1 = (x2 - hl * math.cos(ang - 0.45), y2 - hl * math.sin(ang - 0.45))
-    p2 = (x2 - hl * math.cos(ang + 0.45), y2 - hl * math.sin(ang + 0.45))
-    draw.polygon([(x2, y2), p1, p2], fill=col)
+def arrow(draw: ImageDraw.ImageDraw, x0: float, y0: float, x1: float, y1: float, col: tuple[int, int, int], width: int = 6) -> None:
+    draw.line([(x0, y0), (x1, y1)], fill=col, width=width)
+    ang = math.atan2(y1 - y0, x1 - x0)
+    hs = 18
+    p1 = (x1 - hs * math.cos(ang - 0.45), y1 - hs * math.sin(ang - 0.45))
+    p2 = (x1 - hs * math.cos(ang + 0.45), y1 - hs * math.sin(ang + 0.45))
+    draw.polygon([(x1, y1), p1, p2], fill=col)
 
 
-# ---------------- SCENES ----------------
-
-def scene1_intro(draw: ImageDraw.ImageDraw, lt: float, dur: float) -> None:
-    fade = min(ease(lt / 0.8), ease((dur - lt) / 0.7))
-    # Big title card -> shifts up to reveal the Semantic Cliff problem
-    p_shift = ease((lt - 1.8) / 1.0)
-    ty = lerp(340, 110, p_shift)
-    draw.text((120, ty - 42), "ORIGIN TECHNOLOGY  ·  SYSTEMS & AI RESEARCH", font=F(FONT_MONO_B, 22), fill=alpha_col(AMBER, fade))
-    draw.text((120, ty), "KARYON", font=F(FONT_SANS_B, int(lerp(116, 78, p_shift))), fill=alpha_col(INK, fade))
-    draw.text((120, ty + lerp(128, 92, p_shift)), "Self-Carrying Native Binaries for AI Agents", font=F(FONT_SANS, int(lerp(42, 34, p_shift))), fill=alpha_col(MUTED, fade))
-
-    p_cards = ease((lt - 2.6) / 1.0) * fade
-    if p_cards > 0.01:
-        # Left card: Disassembly context explosion
-        y0 = 330
-        draw.rounded_rectangle([120, y0, 920, 770], radius=18, fill=alpha_col(PANEL, p_cards), outline=alpha_col(RED, p_cards * 0.8), width=2)
-        draw.text((156, y0 + 28), "PROBLEM 1 · OPAQUE NATIVE BINARIES", font=F(FONT_MONO_B, 20), fill=alpha_col(RED, p_cards))
-        draw.text((156, y0 + 66), "x86_64 Disassembly Explodes Context", font=F(FONT_SANS_B, 30), fill=alpha_col(INK, p_cards))
-        # Animated surging bars
-        b_prog = ease_out((lt - 3.3) / 1.6)
-        bars = [
-            ("Karyon inspect --agent", 202, TEAL),
-            ("C source (matmul)", 514, BLUE),
-            ("x86_64 disassembly", 14314, RED),
-        ]
-        for idx, (lbl, val, col) in enumerate(bars):
-            by = y0 + 145 + idx * 92
-            draw.text((156, by), lbl, font=F(FONT_MONO, 20), fill=alpha_col(INK, p_cards))
-            max_w = 560
-            # log-like visual scale so small bars are visible while 14423 dominates
-            frac = (math.log10(val) / math.log10(16000)) ** 1.8
-            bw = max(14, int(max_w * frac * b_prog))
-            draw.rounded_rectangle([156, by + 32, 156 + bw, by + 64], radius=8, fill=alpha_col(col, p_cards))
-            shown = int(val * b_prog)
-            draw.text((156 + bw + 14, by + 34), f"{shown:,} BPE tok", font=F(FONT_MONO_B, 21), fill=alpha_col(col, p_cards))
-
-        # Right card: Interpreted speed penalty
-        draw.rounded_rectangle([980, y0, 1800, 770], radius=18, fill=alpha_col(PANEL, p_cards), outline=alpha_col(AMBER, p_cards * 0.8), width=2)
-        draw.text((1016, y0 + 28), "PROBLEM 2 · INTERPRETED OVERHEAD", font=F(FONT_MONO_B, 20), fill=alpha_col(AMBER, p_cards))
-        draw.text((1016, y0 + 66), "Keeping Source Costs 47x-800x Speed", font=F(FONT_SANS_B, 30), fill=alpha_col(INK, p_cards))
-        rbars = [
-            ("Karyon Tier 1 (LLVM AOT)", 1.86, TEAL),
-            ("Node.js V8 (in-process)", 11.71, BLUE),
-            ("Python 3 (scalar matmul)", 1488.78, AMBER),
-        ]
-        for idx, (lbl, val, col) in enumerate(rbars):
-            by = y0 + 145 + idx * 92
-            draw.text((1016, by), lbl, font=F(FONT_MONO, 20), fill=alpha_col(INK, p_cards))
-            frac = (math.log10(val + 1.0) / math.log10(900.0)) ** 1.6
-            bw = max(16, int(540 * frac * b_prog))
-            draw.rounded_rectangle([1016, by + 32, 1016 + bw, by + 64], radius=8, fill=alpha_col(col, p_cards))
-            draw.text((1016 + bw + 14, by + 34), f"{val * b_prog:.2f} ms", font=F(FONT_MONO_B, 21), fill=alpha_col(col, p_cards))
-
-    p_q = ease((lt - 6.0) / 1.0) * fade
-    if p_q > 0.01:
-        draw.rounded_rectangle([240, 825, 1680, 930], radius=16, fill=alpha_col(BLUE_SOFT, p_q), outline=alpha_col(BLUE, p_q), width=2)
-        draw.text((310, 858), "What if a native executable carried its own compact, lazily readable blueprint?", font=F(FONT_SANS_B, 33), fill=alpha_col(INK, p_q))
+def draw_hexagon(draw: ImageDraw.ImageDraw, cx: float, cy: float, r: float, rot: float, fill, outline, width: int = 4) -> list[tuple[float, float]]:
+    pts = [(cx + r * math.cos(rot + k * math.pi / 3), cy + r * math.sin(rot + k * math.pi / 3)) for k in range(6)]
+    draw.polygon(pts, fill=fill, outline=outline)
+    for k in range(6):
+        draw.line([pts[k], pts[(k + 1) % 6]], fill=outline, width=width)
+    return pts
 
 
+def draw_gear(draw: ImageDraw.ImageDraw, cx: float, cy: float, r: float, rot: float, col: tuple[int, int, int], inner_col: tuple[int, int, int]) -> None:
+    teeth = 8
+    pts = []
+    for k in range(teeth * 2):
+        ang = rot + k * math.pi / teeth
+        rad = r * (1.18 if k % 2 == 0 else 0.88)
+        pts.append((cx + rad * math.cos(ang), cy + rad * math.sin(ang)))
+    draw.polygon(pts, fill=col)
+    draw.ellipse([cx - r * 0.42, cy - r * 0.42, cx + r * 0.42, cy + r * 0.42], fill=inner_col)
+
+
+# ---------------------------------------------------------------------------
+# Scene 1 (0–9s): The One-Way Compilation Cliff (Pure Visual Comparison)
+# ---------------------------------------------------------------------------
+def scene1_problem(draw: ImageDraw.ImageDraw, lt: float, dur: float) -> None:
+    fade = min(ease(lt / 0.6), ease((dur - lt) / 0.6))
+    draw_top_bar(draw, "01 · THE PROBLEM", "Binaries Forget Their Source", 0, 6, fade)
+
+    # Top flow: Source Card -> One-Way Compile -> Locked Binary
+    p1 = ease(lt / 0.9) * fade
+    # Source card with stylized code lines (no real text clutter!)
+    draw.rounded_rectangle([120, 240, 460, 490], radius=22, fill=fade_c(CARD, p1), outline=fade_c(TEAL, p1), width=3)
+    centered(draw, 290, 265, "SOURCE", F(FONT_MONO_B, 24), fade_c(TEAL, p1))
+    for i, w_bar in enumerate([220, 170, 250, 140, 210]):
+        y = 320 + i * 28
+        draw.rounded_rectangle([160, y, 160 + w_bar, y + 12], radius=6, fill=fade_c(TEAL_DIM if i % 2 else LINE, p1))
+
+    # One-way arrow
+    p2 = ease((lt - 0.8) / 0.9) * fade
+    if p2 > 0.01:
+        arrow(draw, 490, 365, 760, 365, fade_c(BLUE, p2), width=8)
+        centered(draw, 625, 315, "AOT COMPILE", F(FONT_MONO_B, 20), fade_c(BLUE, p2))
+        # Animated traveling dot
+        dot_x = lerp(500, 745, (lt * 0.9) % 1.0)
+        draw.ellipse([dot_x - 8, 357, dot_x + 8, 373], fill=fade_c(INK, p2))
+
+    # Locked ELF Binary box
+    p3 = ease((lt - 1.4) / 0.9) * fade
+    if p3 > 0.01:
+        draw.rounded_rectangle([790, 240, 1130, 490], radius=22, fill=fade_c(CARD_ALT, p3), outline=fade_c(RED, p3), width=3)
+        centered(draw, 960, 265, "ELF BINARY", F(FONT_MONO_B, 24), fade_c(INK, p3))
+        # Padlock icon
+        draw.arc([922, 312, 998, 392], start=180, end=360, fill=fade_c(RED, p3), width=8)
+        draw.rounded_rectangle([910, 352, 1010, 434], radius=14, fill=fade_c(RED_DIM, p3), outline=fade_c(RED, p3), width=4)
+        draw.ellipse([950, 382, 970, 402], fill=fade_c(RED, p3))
+
+    # Reverse arrow with big X (no going back)
+    p4 = ease((lt - 2.3) / 0.8) * fade
+    if p4 > 0.01:
+        arrow(draw, 1160, 365, 1430, 365, fade_c(RED, p4), width=8)
+        centered(draw, 1295, 315, "DISASSEMBLE?", F(FONT_MONO_B, 20), fade_c(RED, p4))
+        # AI Agent node
+        draw.rounded_rectangle([1460, 240, 1800, 490], radius=22, fill=fade_c(CARD, p4), outline=fade_c(AMBER, p4), width=3)
+        centered(draw, 1630, 270, "AI AGENT", F(FONT_MONO_B, 24), fade_c(AMBER, p4))
+        # Simple glowing robot/node emblem
+        draw.rounded_rectangle([1565, 326, 1695, 418], radius=18, fill=fade_c(AMBER_DIM, p4), outline=fade_c(AMBER, p4), width=4)
+        draw.ellipse([1595, 356, 1615, 376], fill=fade_c(AMBER, p4))
+        draw.ellipse([1645, 356, 1665, 376], fill=fade_c(AMBER, p4))
+        draw.line([(1605, 396), (1655, 396)], fill=fade_c(AMBER, p4), width=4)
+
+    # Bottom visual bar chart: 14,306 tokens vs 202 tokens (71x!)
+    p5 = ease((lt - 3.3) / 1.4) * fade
+    if p5 > 0.01:
+        draw.rounded_rectangle([120, 580, 1800, 960], radius=26, fill=fade_c(CARD, p5), outline=fade_c(LINE, p5), width=2)
+        draw.text((170, 622), "CONTEXT COST  (240x240 Matrix Multiply)", font=F(FONT_MONO_B, 22), fill=fade_c(MUTED, p5))
+
+        # Huge red bar
+        red_w = int(lerp(0, 1260, ease((lt - 3.6) / 1.3)))
+        draw.rounded_rectangle([170, 690, 170 + max(14, red_w), 770], radius=14, fill=fade_c(RED, p5))
+        draw.text((195, 714), "x86_64 DISASSEMBLY", font=F(FONT_SANS_B, 26), fill=fade_c(BG, p5))
+        draw.text((1460, 706), "14,306 tokens", font=F(FONT_MONO_B, 34), fill=fade_c(RED, p5))
+
+        # Tiny green bar
+        grn_w = int(lerp(0, 44, ease((lt - 4.4) / 0.8)))
+        draw.rounded_rectangle([170, 825, 170 + max(14, grn_w), 905], radius=14, fill=fade_c(TEAL, p5))
+        draw.text((240, 848), "CHROMATIN INDEX", font=F(FONT_SANS_B, 26), fill=fade_c(TEAL, p5))
+        draw.text((620, 840), "202 tokens", font=F(FONT_MONO_B, 34), fill=fade_c(TEAL, p5))
+
+        # Big 71x callout badge
+        p_badge = ease((lt - 5.2) / 0.8) * fade
+        if p_badge > 0.01:
+            draw.rounded_rectangle([1420, 808, 1730, 916], radius=20, fill=fade_c(TEAL_DIM, p_badge), outline=fade_c(TEAL, p_badge), width=3)
+            centered(draw, 1575, 834, "71x SMALLER", F(FONT_MONO_B, 34), fade_c(TEAL, p_badge))
+
+
+# ---------------------------------------------------------------------------
+# Scene 2 (9–20s): Biology — Cell Nucleus, Chromatin Folding, Unspool One Gene
+# ---------------------------------------------------------------------------
 def scene2_biology(draw: ImageDraw.ImageDraw, lt: float, dur: float) -> None:
-    fade = min(ease(lt / 0.7), ease((dur - lt) / 0.7))
-    draw_header(draw, "DISCIPLINE 1 · MOLECULAR BIOLOGY", "Central Dogma Co-Packaging & Chromatin Folding", 1, 7, fade)
+    fade = min(ease(lt / 0.6), ease((dur - lt) / 0.6))
+    draw_top_bar(draw, "02 · BIOLOGY", "Keep the Genome Inside. Unfold One Gene.", 1, 6, fade)
 
-    # Left: Rotating DNA double helix -> one-way arrow -> folded protein machine
-    draw.rounded_rectangle([80, 180, 930, 960], radius=18, fill=alpha_col(PANEL, fade), outline=alpha_col(BORDER, fade), width=2)
-    draw.text((115, 208), "Crick's Central Dogma (1970): Information Flows One Way", font=F(FONT_SANS_B, 26), fill=alpha_col(TEAL, fade))
-    draw.text((115, 246), "Sequence doesn't flow protein -> DNA. Cells co-package DNA inside.", font=F(FONT_SANS, 21), fill=alpha_col(MUTED, fade))
+    # Outer eukaryotic cell membrane (large glowing rounded oval on left-center)
+    cx, cy = 620, 600
+    draw.ellipse([cx - 460, cy - 350, cx + 460, cy + 350], fill=fade_c((17, 25, 39), fade), outline=fade_c(BLUE, fade * 0.6), width=4)
+    draw.text((210, 265), "CELL", font=F(FONT_MONO_B, 22), fill=fade_c(BLUE, fade * 0.8))
 
-    # Draw animated DNA helix vertically on left half of box
-    hx, hy0, hy1 = 270, 320, 880
-    pts1, pts2 = [], []
-    phase = lt * 2.2
-    for i in range(44):
-        u = i / 43.0
-        y = lerp(hy0, hy1, u)
-        ang = u * 4.5 * math.pi + phase
-        x1 = hx + math.sin(ang) * 76
-        x2 = hx - math.sin(ang) * 76
-        pts1.append((x1, y))
-        pts2.append((x2, y))
-        if i % 3 == 0:
-            rung_col = TEAL if math.cos(ang) > 0 else BLUE
-            draw.line([(x1, y), (x2, y)], fill=alpha_col(rung_col, fade * 0.65), width=3)
-    draw.line(pts1, fill=alpha_col(TEAL, fade), width=6)
-    draw.line(pts2, fill=alpha_col(BLUE, fade), width=6)
-    draw.text((170, 900), "Compact Blueprint (DNA)", font=F(FONT_MONO_B, 18), fill=alpha_col(TEAL, fade))
+    # Nucleus circle inside the cell
+    nx, ny, nr = 540, 600, 240
+    draw.ellipse([nx - nr, ny - nr, nx + nr, ny + nr], fill=fade_c(CARD, fade), outline=fade_c(AMBER, fade), width=5)
+    centered(draw, nx, ny - nr - 42, "NUCLEUS (CHROMATIN)", F(FONT_MONO_B, 22), fade_c(AMBER, fade))
 
-    # One-way arrow to folded protein
-    arrow(draw, 385, 590, 545, 590, alpha_col(AMBER, fade), width=6)
-    draw.text((396, 546), "Compile / Fold", font=F(FONT_MONO_B, 18), fill=alpha_col(AMBER, fade))
-    draw.text((392, 610), "One-Way Only", font=F(FONT_MONO, 16), fill=alpha_col(RED, fade))
-
-    # Folded protein blob (animated organic polygon)
-    px, py = 748, 590
-    p_pts = []
-    for k in range(36):
-        a = k * 2 * math.pi / 36
-        r = 104 + 18 * math.sin(3 * a + lt * 1.4) + 12 * math.cos(5 * a - lt * 1.1)
-        p_pts.append((px + r * math.cos(a), py + r * math.sin(a)))
-    draw.polygon(p_pts, fill=alpha_col(BLUE_SOFT, fade), outline=alpha_col(BLUE, fade))
-    draw.text((676, 564), "Folded Enzyme", font=F(FONT_SANS_B, 22), fill=alpha_col(INK, fade))
-    draw.text((654, 596), "(Native Machine Code)", font=F(FONT_MONO, 16), fill=alpha_col(MUTED, fade))
-    draw.text((618, 900), "Peak Execution Speed", font=F(FONT_MONO_B, 18), fill=alpha_col(BLUE, fade))
-
-    # Right: Eukaryotic Chromatin Folding -> Lazy Single-Function Unfolding
-    draw.rounded_rectangle([970, 180, 1840, 960], radius=18, fill=alpha_col(PANEL, fade), outline=alpha_col(BORDER, fade), width=2)
-    draw.text((1005, 208), "Eukaryotic Chromatin (~2 Gya): Fold Almost Everything", font=F(FONT_SANS_B, 26), fill=alpha_col(AMBER, fade))
-    draw.text((1005, 246), "Expose tiny regulatory indexes; unfold only the target gene.", font=F(FONT_SANS, 21), fill=alpha_col(MUTED, fade))
-
-    unfold_p = ease((lt - 3.6) / 1.8)
-    genes = [
-        ("clamp", "#e08afccd", "78 B", False),
-        ("score_item", "#360017ce", "74 B", True),
-        ("sum_window", "#3cff5901", "96 B", False),
-        ("main", "#32bfcf39", "73 B", False),
-    ]
-    cy = 315
-    for name, hsh, sz, active in genes:
-        if active:
-            box_h = int(lerp(92, 235, unfold_p))
-            col = AMBER if unfold_p > 0.1 else BORDER
-            bg = alpha_col(AMBER_SOFT, fade * (0.35 + 0.55 * unfold_p))
+    # 6 histone spools arranged in a ring inside nucleus; 5 stay dim/coiled, spool #0 opens!
+    open_t = ease((lt - 2.2) / 1.8)
+    for k in range(6):
+        ang = -0.35 + k * (2 * math.pi / 6)
+        sx = nx + 135 * math.cos(ang)
+        sy = ny + 135 * math.sin(ang)
+        is_active = (k == 0)
+        if is_active:
+            col = mix(LINE, TEAL, open_t)
+            fill_c = mix(CARD_ALT, TEAL_DIM, open_t)
+            pulse = 1.0 + 0.12 * math.sin(lt * 6) * open_t
+            rad = int(38 * pulse)
         else:
-            box_h = 88
-            col = BORDER
-            bg = alpha_col(PANEL_ALT, fade)
-        draw.rounded_rectangle([1010, cy, 1800, cy + box_h], radius=14, fill=bg, outline=alpha_col(col, fade), width=2)
-        badge = "OPEN (LAZILY UNFOLDED)" if (active and unfold_p > 0.5) else "FOLDED (zstd slice)"
-        bcol = AMBER if (active and unfold_p > 0.5) else MUTED
-        draw.text((1036, cy + 16), f"(sig {name} ... {hsh})", font=F(FONT_MONO_B, 21), fill=alpha_col(INK, fade))
-        draw.text((1036, cy + 50), f"{badge}  ·  {sz} on disk", font=F(FONT_MONO, 17), fill=alpha_col(bcol, fade))
-        if active and unfold_p > 0.35:
-            a2 = ease((unfold_p - 0.35) / 0.65) * fade
-            draw.rounded_rectangle([1036, cy + 92, 1774, cy + box_h - 16], radius=10, fill=alpha_col(BG, a2), outline=alpha_col(AMBER, a2), width=1)
-            draw.text((1054, cy + 108), "(fn score_item ((x i64)) i64 ()", font=F(FONT_MONO, 19), fill=alpha_col(TEAL, a2))
-            draw.text((1054, cy + 138), "  (pre (>= x 0)) (post (>= res 0))", font=F(FONT_MONO, 19), fill=alpha_col(MUTED, a2))
-            draw.text((1054, cy + 168), "  (* x 2))   ; read 74 / 321 bytes!", font=F(FONT_MONO_B, 19), fill=alpha_col(AMBER, a2))
-        cy += box_h + 18
+            col = LINE
+            fill_c = CARD_ALT
+            rad = 34
+        draw.ellipse([sx - rad, sy - rad, sx + rad, sy + rad], fill=fade_c(fill_c, fade), outline=fade_c(col, fade), width=4)
+        # Coiled DNA ring around each histone
+        draw.arc([sx - rad - 10, sy - rad - 10, sx + rad + 10, sy + rad + 10], start=20, end=300, fill=fade_c(AMBER if is_active else MUTED, fade * (1.0 if is_active else 0.45)), width=4)
 
-    draw_footer(draw, "Karyon mirrors cells: .karyon.idx stays compact (0.04 ms read); unfold decompresses only one slice.", fade)
+    # Label on folded spools
+    centered(draw, nx - 20, ny + 16, "95% FOLDED", F(FONT_MONO_B, 22), fade_c(MUTED, fade))
+
+    # Unspooling glowing RNA/blueprint strand exiting nucleus -> Ribosome -> Protein Gear!
+    if open_t > 0.05:
+        start_x, start_y = nx + 160, ny - 55
+        end_x = lerp(start_x, 1210, open_t)
+        pts = []
+        steps = 48
+        for s in range(steps + 1):
+            u = s / steps
+            px = lerp(start_x, end_x, u)
+            py = lerp(start_y, 540, u) + math.sin(u * 14 - lt * 8) * 18 * open_t
+            pts.append((px, py))
+        if len(pts) >= 2:
+            draw.line(pts, fill=fade_c(TEAL, fade), width=7)
+        centered(draw, 990, 468, "1 GENE UNFOLDED", F(FONT_MONO_B, 22), fade_c(TEAL, open_t * fade))
+
+    # Right side: Ribosome -> Folded Native Machine (spinning gears!)
+    p_rib = ease((lt - 4.0) / 1.0) * fade
+    if p_rib > 0.01:
+        draw.rounded_rectangle([1210, 410, 1480, 670], radius=28, fill=fade_c(CARD, p_rib), outline=fade_c(AMBER, p_rib), width=3)
+        centered(draw, 1345, 442, "RIBOSOME", F(FONT_MONO_B, 22), fade_c(AMBER, p_rib))
+        centered(draw, 1345, 480, "(Compiler)", F(FONT_SANS, 22), fade_c(MUTED, p_rib))
+        draw_gear(draw, 1345, 582, 46, lt * 1.6, fade_c(AMBER, p_rib), fade_c(CARD, p_rib))
+
+        arrow(draw, 1495, 540, 1585, 540, fade_c(BLUE, p_rib), width=7)
+
+        draw.rounded_rectangle([1595, 410, 1840, 670], radius=28, fill=fade_c(BLUE_DIM, p_rib), outline=fade_c(BLUE, p_rib), width=4)
+        centered(draw, 1718, 442, "PROTEIN", F(FONT_MONO_B, 22), fade_c(INK, p_rib))
+        centered(draw, 1718, 480, "(Native Code)", F(FONT_SANS, 22), fade_c(BLUE, p_rib))
+        draw_gear(draw, 1685, 584, 38, -lt * 3.0, fade_c(BLUE, p_rib), fade_c(BLUE_DIM, p_rib))
+        draw_gear(draw, 1756, 560, 28, lt * 4.0, fade_c(TEAL, p_rib), fade_c(BLUE_DIM, p_rib))
+
+    # Minimal bottom key
+    p_bot = ease((lt - 5.5) / 0.8) * fade
+    if p_bot > 0.01:
+        centered(draw, W / 2, 985, "Don't reverse-engineer the machine. Carry the blueprint and rebuild fast.", F(FONT_SANS_B, 28), fade_c(INK, p_bot))
 
 
-def scene3_chemistry(draw: ImageDraw.ImageDraw, lt: float, dur: float) -> None:
-    fade = min(ease(lt / 0.7), ease((dur - lt) / 0.7))
-    draw_header(draw, "DISCIPLINE 2 · COMPUTATIONAL CHEMISTRY", "InChI Canonicalization & Alpha-Normalized 256-Bit Hashing", 2, 7, fade)
+# ---------------------------------------------------------------------------
+# Scene 3 (20–31s): Chemistry (Canonical Hash) + Coding Theory (Guardrails)
+# ---------------------------------------------------------------------------
+def scene3_chem_coding(draw: ImageDraw.ImageDraw, lt: float, dur: float) -> None:
+    fade = min(ease(lt / 0.6), ease((dur - lt) / 0.6))
+    draw_top_bar(draw, "03 · CHEMISTRY & CODING THEORY", "Canonical Identity & Error-Detecting Space", 2, 6, fade)
 
-    # Top two panels: differently named functions -> canonicalized slots -> identical hash
-    draw.rounded_rectangle([80, 185, 860, 475], radius=16, fill=alpha_col(PANEL, fade), outline=alpha_col(BLUE, fade), width=2)
-    draw.text((112, 210), "Version A (Original Variable Names)", font=F(FONT_MONO_B, 20), fill=alpha_col(BLUE, fade))
-    draw.text((112, 255), "(fn scale ((x i64)) i64 ()", font=F(FONT_MONO, 24), fill=alpha_col(INK, fade))
-    draw.text((112, 296), "  (let factor 2)", font=F(FONT_MONO, 24), fill=alpha_col(TEAL, fade))
-    draw.text((112, 337), "  (* x factor))", font=F(FONT_MONO, 24), fill=alpha_col(INK, fade))
-    draw.text((112, 415), "Human names: x, factor", font=F(FONT_SANS, 21), fill=alpha_col(MUTED, fade))
+    # LEFT CARD: Chemistry / InChI -> Two rotated molecules -> 1 identical hash!
+    draw.rounded_rectangle([96, 210, 924, 940], radius=26, fill=fade_c(CARD, fade), outline=fade_c(PURPLE, fade * 0.8), width=3)
+    centered(draw, 510, 244, "CANONICAL HASH  (InChI)", F(FONT_MONO_B, 24), fade_c(PURPLE, fade))
 
-    draw.rounded_rectangle([1060, 185, 1840, 475], radius=16, fill=alpha_col(PANEL, fade), outline=alpha_col(PURPLE, fade), width=2)
-    draw.text((1092, 210), "Version B (Renamed + Reformatted)", font=F(FONT_MONO_B, 20), fill=alpha_col(PURPLE, fade))
-    draw.text((1092, 255), "(fn double_val ((input_num i64)) i64 ()", font=F(FONT_MONO, 23), fill=alpha_col(INK, fade))
-    draw.text((1092, 296), "  (let multiplier 2)", font=F(FONT_MONO, 23), fill=alpha_col(AMBER, fade))
-    draw.text((1092, 337), "  (* input_num multiplier))", font=F(FONT_MONO, 23), fill=alpha_col(INK, fade))
-    draw.text((1092, 415), "Human names: input_num, multiplier", font=F(FONT_SANS, 21), fill=alpha_col(MUTED, fade))
+    rot1 = 0.2 + math.sin(lt * 1.1) * 0.35
+    rot2 = 1.4 - math.sin(lt * 1.1) * 0.35
+    pts1 = draw_hexagon(draw, 310, 460, 95, rot1, fade_c(PURPLE_DIM, fade), fade_c(PURPLE, fade), 5)
+    pts2 = draw_hexagon(draw, 710, 460, 95, rot2, fade_c(PURPLE_DIM, fade), fade_c(BLUE, fade), 5)
+    # Highlight atom nodes with different variable names (x vs val)
+    for k, (px, py) in enumerate(pts1):
+        draw.ellipse([px - 12, py - 12, px + 12, py + 12], fill=fade_c(AMBER if k == 0 else PURPLE, fade))
+    for k, (px, py) in enumerate(pts2):
+        draw.ellipse([px - 12, py - 12, px + 12, py + 12], fill=fade_c(AMBER if k == 2 else BLUE, fade))
+    centered(draw, 310, 580, "fn(x)", F(FONT_MONO_B, 26), fade_c(MUTED, fade))
+    centered(draw, 710, 580, "fn(val)", F(FONT_MONO_B, 26), fade_c(MUTED, fade))
 
-    # Animated molecular hexagon icon between them
-    cx, cy = 960, 330
-    rot = lt * 0.7
-    hex_pts = [(cx + 52 * math.cos(rot + k * math.pi / 3), cy + 52 * math.sin(rot + k * math.pi / 3)) for k in range(6)]
-    draw.polygon(hex_pts, fill=alpha_col(TEAL_SOFT, fade), outline=alpha_col(TEAL, fade))
-    draw.text((925, 318), "InChI", font=F(FONT_MONO_B, 22), fill=alpha_col(INK, fade))
-
-    # Convergence arrows into canonical alpha-normalized form
-    p_conv = ease((lt - 2.0) / 1.4) * fade
+    # Converging arrows to ONE shared 256-bit hash pill
+    p_conv = ease((lt - 1.6) / 1.0) * fade
     if p_conv > 0.01:
-        arrow(draw, 470, 475, 760, 565, alpha_col(BLUE, p_conv), width=5)
-        arrow(draw, 1450, 475, 1160, 565, alpha_col(PURPLE, p_conv), width=5)
-        draw.rounded_rectangle([320, 565, 1600, 745], radius=16, fill=alpha_col(TEAL_SOFT, p_conv), outline=alpha_col(TEAL, p_conv), width=3)
-        draw.text((356, 588), "CANONICAL ALPHA-NORMALIZED FORM (Scope-Safe Positional Slots + Tarjan SCC Cycles)", font=F(FONT_MONO_B, 19), fill=alpha_col(TEAL, p_conv))
-        draw.text((356, 632), "(fn (($0 i64)) i64 () (let $1 2) (* $0 $1))", font=F(FONT_MONO_B, 28), fill=alpha_col(INK, p_conv))
-        draw.text((356, 686), "Identical 256-bit SHA-256 hash -> #7f49c1a0e8b2...  (renaming breaks NOTHING)", font=F(FONT_MONO, 21), fill=alpha_col(AMBER, p_conv))
+        arrow(draw, 350, 625, 470, 720, fade_c(PURPLE, p_conv), 6)
+        arrow(draw, 670, 625, 550, 720, fade_c(BLUE, p_conv), 6)
+        draw.rounded_rectangle([250, 735, 770, 835], radius=20, fill=fade_c(TEAL_DIM, p_conv), outline=fade_c(TEAL, p_conv), width=4)
+        centered(draw, 510, 764, "SAME HASH  #360017ce", F(FONT_MONO_B, 30), fade_c(TEAL, p_conv))
+        centered(draw, 510, 868, "Rename locals -> zero churn", F(FONT_SANS, 24), fade_c(MUTED, p_conv))
 
-    # Bottom callout: SELFIES lesson
-    p_self = ease((lt - 5.2) / 1.2) * fade
-    if p_self > 0.01:
-        draw.rounded_rectangle([180, 790, 1740, 945], radius=16, fill=alpha_col(PANEL_ALT, p_self), outline=alpha_col(AMBER, p_self), width=2)
-        draw.text((216, 814), "THE SELFIES LESSON: Don't Over-Constrain Syntax Into Verbosity", font=F(FONT_MONO_B, 21), fill=alpha_col(AMBER, p_self))
-        draw.text((216, 852), "Instead of a bloated 100%-valid string encoding, Karyon pairs a small unambiguous S-expression grammar", font=F(FONT_SANS, 23), fill=alpha_col(INK, p_self))
-        draw.text((216, 888), "(1,018 BPE tokens in SPEC.md) with a <1 ms deterministic static checker emitting structured JSON diagnostics.", font=F(FONT_SANS, 23), fill=alpha_col(MUTED, p_self))
+    # RIGHT CARD: Coding Theory -> Spaced valid orbs + red rejection space!
+    draw.rounded_rectangle([996, 210, 1824, 940], radius=26, fill=fade_c(CARD, fade), outline=fade_c(TEAL, fade * 0.8), width=3)
+    centered(draw, 1410, 244, "STATIC GUARDRAILS  (Code Distance)", F(FONT_MONO_B, 24), fade_c(TEAL, fade))
 
-    draw_footer(draw, "Inspired by IUPAC InChI & SELFIES (and Unison): hash semantics, not variable names or whitespace.", fade)
+    orbs = [(1180, 440), (1410, 440), (1640, 440), (1295, 635), (1525, 635)]
+    for i, (ox, oy) in enumerate(orbs):
+        is_target = (i == 1)
+        draw.ellipse([ox - 66, oy - 66, ox + 66, oy + 66],
+                     fill=fade_c(TEAL_DIM if is_target else CARD_ALT, fade),
+                     outline=fade_c(TEAL if is_target else LINE, fade), width=4)
+        centered(draw, ox, oy - 14, "VALID" if is_target else f"P{i+1}", F(FONT_MONO_B, 20), fade_c(INK if is_target else MUTED, fade))
 
+    # Animated stochastic slip bouncing into the empty rejection gap between orbs!
+    slip_t = ease((lt - 2.0) / 1.8)
+    bx = lerp(1410, 1525, slip_t) + math.sin(lt * 10) * 5
+    by = lerp(440, 525, slip_t) + math.cos(lt * 9) * 5
+    hit = slip_t > 0.65
+    draw.ellipse([bx - 16, by - 16, bx + 16, by + 16], fill=fade_c(RED if hit else AMBER, fade))
+    if hit:
+        # Pulsing red rejection ring
+        rr = 28 + 14 * abs(math.sin(lt * 7))
+        draw.ellipse([bx - rr, by - rr, bx + rr, by + rr], outline=fade_c(RED, fade), width=4)
 
-def scene4_coding_theory(draw: ImageDraw.ImageDraw, lt: float, dur: float) -> None:
-    fade = min(ease(lt / 0.7), ease((dur - lt) / 0.7))
-    draw_header(draw, "DISCIPLINE 3 · CODING THEORY", "Why Stochastic LLMs Need Code Distance (Static Error Detection)", 3, 7, fade)
-
-    # Left box: Zero-redundancy dense code (distance = 1)
-    draw.rounded_rectangle([80, 185, 920, 810], radius=18, fill=alpha_col(PANEL, fade), outline=alpha_col(RED, fade), width=2)
-    draw.text((114, 212), "HYPER-DENSE CODE (Minimum Distance = 1)", font=F(FONT_MONO_B, 20), fill=alpha_col(RED, fade))
-    draw.text((114, 248), "Zero redundancy -> single-token slip = DIFFERENT valid program", font=F(FONT_SANS, 21), fill=alpha_col(MUTED, fade))
-
-    # Tightly packed touching circles
-    centers_l = [(280, 440), (430, 440), (580, 440), (730, 440), (355, 570), (505, 570), (655, 570)]
-    for i, (cx, cy) in enumerate(centers_l):
-        col = BLUE if i == 1 else PANEL_ALT
-        out = RED if i == 2 else BORDER
-        draw.ellipse([cx - 72, cy - 72, cx + 72, cy + 72], fill=alpha_col(col, fade * 0.7), outline=alpha_col(out, fade), width=3)
-        lbl = "Intended" if i == 1 else ("Wrong!" if i == 2 else f"Prog {i}")
-        draw.text((cx - 38, cy - 10), lbl, font=F(FONT_MONO_B, 17), fill=alpha_col(INK, fade))
-
-    # Animated jittering stochastic token landing silently in Wrong!
-    wiggle = ease((lt - 2.0) / 1.8)
-    tx = lerp(430, 565, wiggle) + math.sin(lt * 11) * 5
-    ty = 440 + math.cos(lt * 9) * 8
-    draw.ellipse([tx - 12, ty - 12, tx + 12, ty + 12], fill=alpha_col(AMBER, fade))
-    if wiggle > 0.7:
-        draw.rounded_rectangle([120, 695, 880, 775], radius=12, fill=alpha_col(RED_SOFT, fade), outline=alpha_col(RED, fade), width=2)
-        draw.text((148, 722), "SILENT FAILURE: Compiles & runs with wrong answer!", font=F(FONT_MONO_B, 20), fill=alpha_col(INK, fade))
-
-    # Right box: Karyon with static checks carving rejection gaps
-    draw.rounded_rectangle([980, 185, 1840, 810], radius=18, fill=alpha_col(PANEL, fade), outline=alpha_col(TEAL, fade), width=2)
-    draw.text((1014, 212), "KARYON STATIC CHECKS (Larger Code Distance)", font=F(FONT_MONO_B, 20), fill=alpha_col(TEAL, fade))
-    draw.text((1014, 248), "Types + immutability + (alloc write io) carve rejection gaps", font=F(FONT_SANS, 21), fill=alpha_col(MUTED, fade))
-
-    centers_r = [(1150, 420), (1410, 420), (1670, 420), (1280, 585), (1540, 585)]
-    for i, (cx, cy) in enumerate(centers_r):
-        col = TEAL_SOFT if i == 1 else PANEL_ALT
-        draw.ellipse([cx - 60, cy - 60, cx + 60, cy + 60], fill=alpha_col(col, fade), outline=alpha_col(TEAL if i == 1 else BORDER, fade), width=3)
-        draw.text((cx - 34, cy - 10), "Valid" if i == 1 else f"P{i}", font=F(FONT_MONO_B, 17), fill=alpha_col(INK, fade))
-
-    # Stochastic slip lands in empty red gap between circles!
-    tx2 = lerp(1410, 1545, wiggle) + math.sin(lt * 11) * 4
-    ty2 = 420 + math.cos(lt * 9) * 6
-    draw.ellipse([tx2 - 12, ty2 - 12, tx2 + 12, ty2 + 12], fill=alpha_col(RED if wiggle > 0.4 else AMBER, fade))
-    if wiggle > 0.7:
-        draw.rounded_rectangle([1014, 675, 1806, 782], radius=12, fill=alpha_col(BG, fade), outline=alpha_col(TEAL, fade), width=2)
-        draw.text((1036, 692), '{"ok": false, "code": "E_EFFECT", "expected": "io"}', font=F(FONT_MONO_B, 19), fill=alpha_col(AMBER, fade))
-        draw.text((1036, 732), "Caught in 0.237 ms -> deterministic JSON repair loop", font=F(FONT_SANS, 20), fill=alpha_col(TEAL, fade))
-
-    # Bottom honest empirical bar (132-mutant exhaustive study)
-    p_hon = ease((lt - 5.0) / 1.0) * fade
-    if p_hon > 0.01:
-        draw.rounded_rectangle([80, 845, 1840, 960], radius=14, fill=alpha_col(PANEL_ALT, p_hon), outline=alpha_col(BORDER, p_hon), width=2)
-        draw.text((112, 868), "EXHAUSTIVE 132-MUTANT STUDY (Honest Boundary):", font=F(FONT_MONO_B, 20), fill=alpha_col(INK, p_hon))
-        draw.text((112, 904), "Rule-violating (type/immut/eff): 75/75 (100%)   |   Structural slips: 2/13 (widen 2/2, set->let 0/6, swap 0/5)   |   Tier-0 contracts: 2/44", font=F(FONT_MONO, 18), fill=alpha_col(MUTED, p_hon))
-
-    draw_footer(draw, "Static rules are error-detecting checks: they filter structural noise fast, while tests verify semantics.", fade)
+    p_rej = ease((lt - 3.6) / 0.8) * fade
+    if p_rej > 0.01:
+        draw.rounded_rectangle([1070, 735, 1750, 835], radius=20, fill=fade_c(RED_DIM, p_rej), outline=fade_c(RED, p_rej), width=3)
+        centered(draw, 1410, 764, "CAUGHT STATICALLY  (0.24 ms)", F(FONT_MONO_B, 28), fade_c(INK, p_rej))
+        centered(draw, 1410, 868, "Types + effects + immutability -> JSON repair", F(FONT_SANS, 24), fade_c(MUTED, p_rej))
 
 
-def scene5_elf64(draw: ImageDraw.ImageDraw, lt: float, dur: float) -> None:
-    fade = min(ease(lt / 0.7), ease((dur - lt) / 0.7))
-    draw_header(draw, "BINARY ARCHITECTURE · ELF64", "Dual-Plane Self-Carrying Executable (Zero Runtime RAM Cost)", 4, 7, fade)
+# ---------------------------------------------------------------------------
+# Scene 4 (31–43s): Dual-Plane Self-Carrying Chromatin Container (ELF64)
+# ---------------------------------------------------------------------------
+def scene4_elf(draw: ImageDraw.ImageDraw, lt: float, dur: float) -> None:
+    fade = min(ease(lt / 0.6), ease((dur - lt) / 0.6))
+    draw_top_bar(draw, "04 · ARCHITECTURE", "Self-Carrying Chromatin Container (ELF64)", 3, 6, fade)
 
-    # Left: ELF64 binary on disk
-    bx0, by0, bx1, by1 = 80, 205, 760, 930
-    draw.rounded_rectangle([bx0, by0, bx1, by1], radius=18, fill=alpha_col(PANEL, fade), outline=alpha_col(INK, fade * 0.6), width=3)
-    draw.text((110, by0 + 18), "Self-Carrying ELF64 Binary on Disk (~18 KB)", font=F(FONT_SANS_B, 24), fill=alpha_col(INK, fade))
+    # Left: Bold ELF64 Container Block
+    draw.rounded_rectangle([96, 210, 680, 950], radius=26, fill=fade_c(CARD, fade), outline=fade_c(INK, fade * 0.5), width=4)
+    centered(draw, 388, 232, "ELF64 EXECUTABLE", F(FONT_MONO_B, 24), fade_c(INK, fade))
 
-    # Header
-    draw.rounded_rectangle([110, 270, 730, 326], radius=10, fill=alpha_col(PANEL_ALT, fade), outline=alpha_col(BORDER, fade), width=2)
-    draw.text((140, 286), "ELF64 Header & Program Headers", font=F(FONT_MONO_B, 20), fill=alpha_col(MUTED, fade))
+    # PT_LOAD box
+    draw.rounded_rectangle([130, 290, 646, 480], radius=18, fill=fade_c(BLUE_DIM, fade), outline=fade_c(BLUE, fade), width=4)
+    centered(draw, 388, 314, "PT_LOAD  (SHF_ALLOC)", F(FONT_MONO_B, 20), fade_c(BLUE, fade))
+    for i, nm in enumerate([".text", ".rodata", ".data"]):
+        sx = 152 + i * 160
+        draw.rounded_rectangle([sx, 366, sx + 148, 452], radius=12, fill=fade_c(CARD, fade), outline=fade_c(BLUE, fade), width=2)
+        centered(draw, sx + 74, 394, nm, F(FONT_MONO_B, 22), fade_c(INK, fade))
 
-    # PT_LOAD group
-    draw.rounded_rectangle([110, 348, 730, 540], radius=14, fill=alpha_col(BLUE_SOFT, fade * 0.6), outline=alpha_col(BLUE, fade), width=3)
-    draw.text((130, 362), "PT_LOAD  (SHF_ALLOC = A · Mapped by Linux Kernel)", font=F(FONT_MONO_B, 18), fill=alpha_col(BLUE, fade))
-    for i, (nm, desc) in enumerate([(".text", "x86_64 code"), (".rodata", "constants"), (".data", "globals")]):
-        sx = 130 + i * 195
-        draw.rounded_rectangle([sx, 405, sx + 180, 515], radius=10, fill=alpha_col(PANEL, fade), outline=alpha_col(BLUE, fade), width=2)
-        draw.text((sx + 20, 426), nm, font=F(FONT_MONO_B, 22), fill=alpha_col(INK, fade))
-        draw.text((sx + 20, 464), desc, font=F(FONT_SANS, 18), fill=alpha_col(MUTED, fade))
-
-    # Non-ALLOC group
-    draw.rounded_rectangle([110, 585, 730, 898], radius=14, fill=alpha_col(AMBER_SOFT, fade * 0.55), outline=alpha_col(AMBER, fade), width=3)
-    draw.text((130, 600), "Non-ALLOC  (Addr 0x0 · Ignored by OS Loader)", font=F(FONT_MONO_B, 18), fill=alpha_col(AMBER, fade))
+    # Non-ALLOC Chromatin Sections
+    draw.rounded_rectangle([130, 520, 646, 916], radius=18, fill=fade_c(AMBER_DIM, fade * 0.8), outline=fade_c(AMBER, fade), width=4)
+    centered(draw, 388, 540, "NON-ALLOC  (Addr 0x0)", F(FONT_MONO_B, 20), fade_c(AMBER, fade))
     secs = [
-        (".karyon.idx", "Chromatin interface index · JSON · 854-1,325 B"),
-        (".karyon.ast", "Per-fn zstd canonical AST slices · 384-622 B"),
-        (".karyon.prov", "SHF_ALLOC SHA-256 + Merkle root · 541-546 B"),
+        (".karyon.idx", "Chromatin Index", AMBER),
+        (".karyon.ast", "Per-Fn Slices (zstd)", TEAL),
+        (".karyon.proof", "Proof Slices (AnTT)", PURPLE),
+        (".karyon.prov", "SHF_ALLOC SHA-256", BLUE),
     ]
-    for i, (nm, desc) in enumerate(secs):
-        sy = 640 + i * 82
-        draw.rounded_rectangle([130, sy, 710, sy + 68], radius=10, fill=alpha_col(PANEL, fade), outline=alpha_col(AMBER, fade), width=2)
-        draw.text((148, sy + 10), nm, font=F(FONT_MONO_B, 20), fill=alpha_col(AMBER, fade))
-        draw.text((148, sy + 38), desc, font=F(FONT_SANS, 17), fill=alpha_col(MUTED, fade))
+    for i, (nm, sub, col) in enumerate(secs):
+        sy = 584 + i * 78
+        draw.rounded_rectangle([152, sy, 624, sy + 64], radius=12, fill=fade_c(CARD, fade), outline=fade_c(col, fade), width=3)
+        draw.text((174, sy + 16), nm, font=F(FONT_MONO_B, 22), fill=fade_c(col, fade))
+        draw.text((386, sy + 18), sub, font=F(FONT_SANS, 20), fill=fade_c(MUTED, fade))
 
-    # Right Top: Runtime Plane
-    p_rt = ease((lt - 1.5) / 1.0) * fade
+    # TOP RIGHT LANE: Runtime Execution (Kernel -> CPU -> 0 B RAM)
+    p_rt = ease((lt - 1.0) / 0.9) * fade
     if p_rt > 0.01:
-        arrow(draw, 760, 434, 920, 434, alpha_col(BLUE, p_rt), width=6)
-        draw.rounded_rectangle([925, 342, 1340, 522], radius=16, fill=alpha_col(PANEL, p_rt), outline=alpha_col(BLUE, p_rt), width=2)
-        draw.text((955, 368), "OS Kernel Loader", font=F(FONT_SANS_B, 26), fill=alpha_col(BLUE, p_rt))
-        draw.text((955, 412), "mmap() PT_LOAD only", font=F(FONT_MONO, 20), fill=alpha_col(INK, p_rt))
-        draw.text((955, 454), "Skips 0x0 sections", font=F(FONT_SANS, 20), fill=alpha_col(MUTED, p_rt))
+        arrow(draw, 695, 385, 880, 385, fade_c(BLUE, p_rt), 8)
+        draw.rounded_rectangle([895, 290, 1290, 480], radius=22, fill=fade_c(CARD, p_rt), outline=fade_c(BLUE, p_rt), width=3)
+        centered(draw, 1092, 336, "OS KERNEL", F(FONT_MONO_B, 26), fade_c(BLUE, p_rt))
+        centered(draw, 1092, 392, "Loads PT_LOAD only", F(FONT_SANS, 24), fade_c(MUTED, p_rt))
 
-        arrow(draw, 1340, 434, 1435, 434, alpha_col(BLUE, p_rt), width=6)
-        draw.rounded_rectangle([1440, 342, 1840, 522], radius=16, fill=alpha_col(BLUE_SOFT, p_rt), outline=alpha_col(BLUE, p_rt), width=2)
-        draw.text((1470, 368), "Process Memory", font=F(FONT_SANS_B, 26), fill=alpha_col(INK, p_rt))
-        draw.text((1470, 412), "0 B Karyon RAM", font=F(FONT_MONO_B, 22), fill=alpha_col(TEAL, p_rt))
-        draw.text((1470, 454), "Delta: -0.05 to +0.13 ms", font=F(FONT_MONO, 18), fill=alpha_col(INK, p_rt))
+        arrow(draw, 1305, 385, 1410, 385, fade_c(BLUE, p_rt), 8)
+        draw.rounded_rectangle([1425, 290, 1824, 480], radius=22, fill=fade_c(TEAL_DIM, p_rt), outline=fade_c(TEAL, p_rt), width=4)
+        centered(draw, 1625, 332, "0 B EXTRA RAM", F(FONT_MONO_B, 30), fade_c(TEAL, p_rt))
+        centered(draw, 1625, 394, "Native AOT Speed", F(FONT_SANS_B, 24), fade_c(INK, p_rt))
 
-    # Divider line between planes
-    draw.line([(810, 574), (1840, 574)], fill=BORDER, width=2)
-    draw.text((1565, 542), "Runtime Execution Plane", font=F(FONT_SANS, 18), fill=alpha_col(BLUE, fade))
-    draw.text((1545, 584), "Inspection & Rebuild Plane", font=F(FONT_SANS, 18), fill=alpha_col(AMBER, fade))
+    # Subtle divider
+    draw.line([(720, 505), (1824, 505)], fill=fade_c(LINE, fade), width=2)
 
-    # Right Bottom: Agent Tooling Plane
-    p_ag = ease((lt - 3.2) / 1.0) * fade
+    # BOTTOM RIGHT LANE: Agent Lazy Unfold (pread 1 slice -> Rebuild v2)
+    p_ag = ease((lt - 2.6) / 1.0) * fade
     if p_ag > 0.01:
-        arrow(draw, 760, 748, 920, 748, alpha_col(AMBER, p_ag), width=6)
-        draw.rounded_rectangle([925, 628, 1340, 868], radius=16, fill=alpha_col(PANEL, p_ag), outline=alpha_col(AMBER, p_ag), width=2)
-        draw.text((955, 654), "AI Agent / CLI", font=F(FONT_SANS_B, 26), fill=alpha_col(AMBER, p_ag))
-        draw.text((955, 700), "inspect --agent (0.04 ms)", font=F(FONT_MONO, 19), fill=alpha_col(INK, p_ag))
-        draw.text((955, 736), "unfold 1 fn (0.04 ms)", font=F(FONT_MONO, 19), fill=alpha_col(INK, p_ag))
-        draw.text((955, 772), "verify SHF_ALLOC SHA-256", font=F(FONT_MONO, 19), fill=alpha_col(TEAL, p_ag))
-        draw.text((955, 816), "15.8x-70.8x smaller than disasm", font=F(FONT_SANS, 19), fill=alpha_col(MUTED, p_ag))
+        arrow(draw, 695, 690, 880, 690, fade_c(AMBER, p_ag), 8)
+        # Animated slice packet flying from .karyon.ast to Agent!
+        pkt_x = lerp(695, 875, (lt * 0.7) % 1.0)
+        draw.rounded_rectangle([pkt_x - 14, 676, pkt_x + 14, 704], radius=6, fill=fade_c(TEAL, p_ag))
 
-        arrow(draw, 1340, 748, 1435, 748, alpha_col(AMBER, p_ag), width=6)
-        draw.rounded_rectangle([1440, 628, 1840, 868], radius=16, fill=alpha_col(AMBER_SOFT, p_ag), outline=alpha_col(AMBER, p_ag), width=2)
-        draw.text((1470, 654), "Karyon Compiler", font=F(FONT_SANS_B, 26), fill=alpha_col(INK, p_ag))
-        draw.text((1470, 700), "patch -> check (<1 ms)", font=F(FONT_MONO, 19), fill=alpha_col(INK, p_ag))
-        draw.text((1470, 736), "LLVM AOT rebuild", font=F(FONT_MONO, 19), fill=alpha_col(INK, p_ag))
-        draw.text((1470, 772), "Repack -> bin_v2", font=F(FONT_MONO_B, 19), fill=alpha_col(AMBER, p_ag))
-        draw.text((1470, 816), "Offline binary-to-binary", font=F(FONT_SANS, 19), fill=alpha_col(MUTED, p_ag))
+        draw.rounded_rectangle([895, 555, 1340, 870], radius=22, fill=fade_c(CARD, p_ag), outline=fade_c(AMBER, p_ag), width=3)
+        centered(draw, 1118, 590, "AI AGENT", F(FONT_MONO_B, 28), fade_c(AMBER, p_ag))
+        # Visual slice bar showing 1 slice lit out of 4
+        for s in range(4):
+            bx = 948 + s * 88
+            lit = (s == 1)
+            draw.rounded_rectangle([bx, 660, bx + 72, 728], radius=10,
+                                   fill=fade_c(TEAL if lit else CARD_ALT, p_ag),
+                                   outline=fade_c(TEAL if lit else LINE, p_ag), width=3)
+        centered(draw, 1118, 760, "UNFOLD 1 SLICE", F(FONT_MONO_B, 24), fade_c(TEAL, p_ag))
+        centered(draw, 1118, 804, "74 / 321 B  ·  0.04 ms pread", F(FONT_MONO, 20), fade_c(MUTED, p_ag))
 
-    draw_footer(draw, "Total disk growth: +2,000 to +2,712 B (GNU strip preserves; llvm-strip removes).", fade)
+        arrow(draw, 1355, 712, 1445, 712, fade_c(TEAL, p_ag), 8)
+        draw.rounded_rectangle([1460, 555, 1824, 870], radius=22, fill=fade_c(AMBER_DIM, p_ag * 0.8), outline=fade_c(AMBER, p_ag), width=4)
+        centered(draw, 1642, 608, "REBUILD", F(FONT_MONO_B, 30), fade_c(INK, p_ag))
+        draw_gear(draw, 1642, 720, 48, lt * 2.2, fade_c(AMBER, p_ag), fade_c(CARD, p_ag))
+        centered(draw, 1642, 804, "ELF v1  ->  ELF v2", F(FONT_MONO_B, 22), fade_c(TEAL, p_ag))
 
 
-def scene6_agent_demo(draw: ImageDraw.ImageDraw, lt: float, dur: float) -> None:
-    fade = min(ease(lt / 0.7), ease((dur - lt) / 0.7))
-    draw_header(draw, "REAL LIVE EXPERIMENT · CLAUDE CODE", "Zero-Source Binary Rebuild: metrics_bin (110 -> 385)", 5, 7, fade)
+# ---------------------------------------------------------------------------
+# Scene 5 (43–53s): Language-Agnostic — Karyon, Rust, Rattle + AnTT
+# ---------------------------------------------------------------------------
+def scene5_languages(draw: ImageDraw.ImageDraw, lt: float, dur: float) -> None:
+    fade = min(ease(lt / 0.6), ease((dur - lt) / 0.6))
+    draw_top_bar(draw, "05 · WORKS ACROSS LANGUAGES", "Agents Patch in the Binary's Native Language", 4, 6, fade)
 
-    # Left terminal pane (typing through real observed steps)
-    draw.rounded_rectangle([80, 180, 1210, 945], radius=16, fill=(10, 13, 20), outline=alpha_col(BORDER, fade), width=2)
-    draw.rounded_rectangle([80, 180, 1210, 224], radius=16, fill=alpha_col(PANEL_ALT, fade))
-    draw.text((110, 192), "claude-opus-5-6  |  /tmp/karyon_agent_demo  (NO .krn source files!)", font=F(FONT_MONO_B, 18), fill=alpha_col(MUTED, fade))
-
-    steps = [
-        (0.4, "$ ./metrics_bin", INK),
-        (0.9, "110", TEAL),
-        (1.6, "$ python3 karyon.py inspect --agent ./metrics_bin", INK),
-        (2.2, "(idx metrics #0b41f81ef621", AMBER),
-        (2.5, "  (sig clamp ((x i64) (lo i64) (hi i64)) i64 () ... #e08afccd)", MUTED),
-        (2.8, "  (sig score_item ((x i64)) i64 () (pre (>= x 0)) ... #360017ce)", AMBER),
-        (3.1, "  (sig sum_window ((n i64)) i64 () ... #3cff5901)", MUTED),
-        (3.4, "  (sig main () i64 (io) #32bfcf39))", MUTED),
-        (4.3, "$ python3 karyon.py unfold ./metrics_bin 360017ce", INK),
-        (4.9, '-> read 74 / 321 compressed bytes (only score_item unfolded!)', TEAL),
-        (5.3, "(fn score_item ((x i64)) i64 () ... (* x 2))", AMBER),
-        (6.3, "$ python3 karyon.py patch ./metrics_bin 360017ce score_item.patch.krn -o metrics_v2", INK),
-        (7.1, '{"ok": true, "merkle_root": "2b639de95e504b7f..."}', GREEN),
-        (7.9, "$ python3 karyon.py verify ./metrics_v2 && ./metrics_v2", INK),
-        (8.6, '{"ok": true, "alloc_sections_digest_ok": true}   ->   385', GREEN),
+    cards = [
+        (96, "KARYON", "Reference Toy", BLUE, BLUE_DIM, "1.01x C Speed", "15.8x–70.8x < Disasm", 0.3),
+        (686, "RUST", "Memory-Safe", TEAL, TEAL_DIM, "+0.05% Disk", "110 -> 385 (0 .rs files)", 1.5),
+        (1276, "RATTLE + AnTT", "Proof-Carrying", PURPLE, PURPLE_DIM, "+0.06% Disk", "Live Proof-Gated Patch", 2.7),
     ]
-    y = 248
-    for t_show, txt, col in steps:
-        a = ease((lt - t_show) / 0.35) * fade
-        if a > 0.01:
-            draw.text((106, y), txt, font=F(FONT_MONO_B if col in (GREEN, AMBER, INK) else FONT_MONO, 19), fill=alpha_col(col, a))
-        y += 44
+    cw = 548
+    for idx, (x0, title, sub, col, dim, stat1, stat2, delay) in enumerate(cards):
+        p = ease((lt - delay) / 0.9) * fade
+        if p <= 0.01:
+            continue
+        cx = x0 + cw / 2
+        draw.rounded_rectangle([x0, 230, x0 + cw, 920], radius=28, fill=fade_c(CARD, p), outline=fade_c(col, p), width=4)
+        centered(draw, cx, 272, title, F(FONT_MONO_B, 34), fade_c(col, p))
+        centered(draw, cx, 326, sub, F(FONT_SANS, 26), fade_c(MUTED, p))
 
-    # Right pane: Transitive Merkle Dependency Propagation Graph
-    draw.rounded_rectangle([1245, 180, 1840, 945], radius=16, fill=alpha_col(PANEL, fade), outline=alpha_col(BORDER, fade), width=2)
-    draw.text((1278, 208), "Transitive Merkle Propagation", font=F(FONT_SANS_B, 26), fill=alpha_col(INK, fade))
-    draw.text((1278, 246), "Observed automatically on patch:", font=F(FONT_SANS, 20), fill=alpha_col(MUTED, fade))
-
-    patched = ease((lt - 6.8) / 0.8)
-    nodes = [
-        ("main", "#32bfcf39", "#42f59060", 1540, 345, True),
-        ("sum_window", "#3cff5901", "#33adace0", 1540, 505, True),
-        ("score_item", "#360017ce", "#12b4547e", 1390, 685, True),
-        ("clamp", "#e08afccd", "#e08afccd", 1690, 685, False),
-    ]
-    # Edges
-    arrow(draw, 1540, 392, 1540, 458, alpha_col(AMBER if patched > 0.5 else BORDER, fade), 4)
-    arrow(draw, 1500, 552, 1410, 638, alpha_col(AMBER if patched > 0.5 else BORDER, fade), 4)
-    arrow(draw, 1580, 552, 1670, 638, alpha_col(TEAL, fade), 4)
-
-    for nm, h_old, h_new, nx, ny, changed in nodes:
-        if changed and patched > 0.5:
-            col = AMBER
-            bg = alpha_col(AMBER_SOFT, fade)
-            h_txt = h_new
-            st = "UPDATED"
-        elif not changed and patched > 0.5:
-            col = GREEN
-            bg = alpha_col(TEAL_SOFT, fade)
-            h_txt = h_old
-            st = "UNCHANGED"
+        # Big central custom graphic per card!
+        gy = 510
+        if idx == 0:
+            # Speedometer gauge
+            draw.arc([cx - 110, gy - 110, cx + 110, gy + 110], start=150, end=390, fill=fade_c(LINE, p), width=14)
+            draw.arc([cx - 110, gy - 110, cx + 110, gy + 110], start=150, end=360, fill=fade_c(BLUE, p), width=14)
+            ang = math.radians(lerp(160, 340, ease((lt - 0.8) / 1.4)))
+            draw.line([(cx, gy), (cx + 84 * math.cos(ang), gy + 84 * math.sin(ang))], fill=fade_c(AMBER, p), width=7)
+            draw.ellipse([cx - 12, gy - 12, cx + 12, gy + 12], fill=fade_c(INK, p))
+        elif idx == 1:
+            # Memory-safety shield emblem
+            spts = [(cx, gy - 108), (cx + 96, gy - 66), (cx + 82, gy + 36), (cx, gy + 108), (cx - 82, gy + 36), (cx - 96, gy - 66)]
+            draw.polygon(spts, fill=fade_c(TEAL_DIM, p), outline=fade_c(TEAL, p))
+            for k in range(len(spts)):
+                draw.line([spts[k], spts[(k + 1) % len(spts)]], fill=fade_c(TEAL, p), width=5)
+            # Checkmark inside shield
+            draw.line([(cx - 36, gy + 2), (cx - 8, gy + 34), (cx + 44, gy - 30)], fill=fade_c(TEAL, p), width=10)
         else:
-            col = BLUE
-            bg = alpha_col(PANEL_ALT, fade)
-            h_txt = h_old
-            st = "INITIAL"
-        draw.rounded_rectangle([nx - 122, ny - 46, nx + 122, ny + 46], radius=14, fill=bg, outline=alpha_col(col, fade), width=3)
-        draw.text((nx - 102, ny - 34), nm, font=F(FONT_MONO_B, 21), fill=alpha_col(INK, fade))
-        draw.text((nx - 102, ny - 4), h_txt, font=F(FONT_MONO, 18), fill=alpha_col(col, fade))
-        draw.text((nx - 102, ny + 20), st, font=F(FONT_MONO_B, 14), fill=alpha_col(MUTED if st == "INITIAL" else col, fade))
+            # Animated Proof Gate: red X (bad patch blocked) -> green Check (proved rebuild!)
+            proved = lt > 6.2
+            gcol = TEAL if proved else RED
+            gdim = TEAL_DIM if proved else RED_DIM
+            draw.ellipse([cx - 100, gy - 100, cx + 100, gy + 100], fill=fade_c(gdim, p), outline=fade_c(gcol, p), width=6)
+            if not proved:
+                draw.line([(cx - 42, gy - 42), (cx + 42, gy + 42)], fill=fade_c(RED, p), width=12)
+                draw.line([(cx + 42, gy - 42), (cx - 42, gy + 42)], fill=fade_c(RED, p), width=12)
+                centered(draw, cx, gy + 116, "BAD PATCH BLOCKED", F(FONT_MONO_B, 22), fade_c(RED, p))
+            else:
+                draw.line([(cx - 44, gy + 4), (cx - 10, gy + 40), (cx + 48, gy - 34)], fill=fade_c(TEAL, p), width=12)
+                centered(draw, cx, gy + 116, "AnTT PROVED (271 ms)", F(FONT_MONO_B, 22), fade_c(TEAL, p))
 
-    # Bonus Task 2 box
-    p_t2 = ease((lt - 8.2) / 0.8) * fade
-    if p_t2 > 0.01:
-        draw.rounded_rectangle([1275, 775, 1810, 915], radius=12, fill=alpha_col(TEAL_SOFT, p_t2), outline=alpha_col(TEAL, p_t2), width=2)
-        draw.text((1298, 794), "Task 2: Zero-Shot Synthesis", font=F(FONT_SANS_B, 22), fill=alpha_col(TEAL, p_t2))
-        draw.text((1298, 830), "Wrote coprime.krn from SPEC.md on 1st try!", font=F(FONT_SANS, 19), fill=alpha_col(INK, p_t2))
-        draw.text((1298, 864), "./coprime_bin -> 24463 (exact ground truth)", font=F(FONT_MONO_B, 18), fill=alpha_col(AMBER, p_t2))
-
-    draw_footer(draw, "Single-model feasibility run: 6 shell invocations, 0 compiler errors, full SHF_ALLOC verification.", fade)
+        # Two crisp hero stats at bottom
+        draw.rounded_rectangle([x0 + 44, 710, x0 + cw - 44, 786], radius=16, fill=fade_c(dim, p), outline=fade_c(col, p), width=2)
+        centered(draw, cx, 732, stat1, F(FONT_MONO_B, 30), fade_c(INK, p))
+        centered(draw, cx, 822, stat2, F(FONT_SANS_B, 24), fade_c(col, p))
 
 
-def scene7_results_closing(draw: ImageDraw.ImageDraw, lt: float, dur: float) -> None:
-    fade = min(ease(lt / 0.7), ease((dur - lt) / 0.5))
-    draw_header(draw, "BENCHMARKS & MULTIDISCIPLINARY OUTLOOK", "C-Parity Speed, Honest Trade-Offs, and the Path Forward", 6, 7, fade)
+# ---------------------------------------------------------------------------
+# Scene 6 (53–60s): Clean Minimal Outro Emblem
+# ---------------------------------------------------------------------------
+def scene6_outro(draw: ImageDraw.ImageDraw, lt: float, dur: float) -> None:
+    fade = min(ease(lt / 0.8), ease((dur - lt) / 0.8))
+    cx, cy = W / 2, 360
 
-    # Top row: 3 crisp kernel cards
-    kernels = [
-        ("sieve (N=5M)", "6.68 ms", "6.41 ms C -O3", "1.04x of C · 47x vs Py3", TEAL),
-        ("mandelbrot (800x800)", "39.94 ms", "43.26 ms C -O3", "0.92x of C (FMA) · 50x vs Py3", BLUE),
-        ("matmul (240x240)", "1.86 ms", "1.84 ms C -O3", "1.01x of C · 800x vs Py3", AMBER),
-    ]
-    b_p = ease_out((lt - 0.5) / 1.2) * fade
-    for i, (nm, k_t, c_t, sub, col) in enumerate(kernels):
-        x0 = 80 + i * 600
-        draw.rounded_rectangle([x0, 195, x0 + 560, 415], radius=16, fill=alpha_col(PANEL, fade), outline=alpha_col(col, fade), width=2)
-        draw.text((x0 + 28, 220), nm, font=F(FONT_MONO_B, 22), fill=alpha_col(MUTED, fade))
-        draw.text((x0 + 28, 262), k_t, font=F(FONT_SANS_B, 56), fill=alpha_col(col, b_p))
-        draw.text((x0 + 28, 336), f"vs. {c_t}", font=F(FONT_MONO, 20), fill=alpha_col(INK, fade))
-        draw.text((x0 + 28, 368), sub, font=F(FONT_SANS, 20), fill=alpha_col(MUTED, fade))
+    # Glowing ELF hexagon containing luminous chromatin helix!
+    draw_hexagon(draw, cx, cy, 175, math.pi / 6 + math.sin(lt * 0.8) * 0.06, fade_c(CARD, fade), fade_c(BLUE, fade), 6)
+    draw.ellipse([cx - 98, cy - 98, cx + 98, cy + 98], fill=fade_c(TEAL_DIM, fade), outline=fade_c(TEAL, fade), width=5)
+    # Helix waves inside nucleus
+    for phase, col in [(0.0, TEAL), (math.pi, AMBER)]:
+        pts = [(cx - 64 + s * 4, cy + math.sin(s * 0.35 + lt * 3.5 + phase) * 32) for s in range(33)]
+        draw.line(pts, fill=fade_c(col, fade), width=6)
 
-    # Honest caveats strip
-    draw.rounded_rectangle([80, 445, 1840, 560], radius=14, fill=alpha_col(PANEL_ALT, fade), outline=alpha_col(BORDER, fade), width=2)
-    draw.text((112, 468), "HONEST LIMITATIONS:", font=F(FONT_MONO_B, 20), fill=alpha_col(AMBER, fade))
-    draw.text((112, 504), "Not memory-safe yet (unchecked buffers)  ·  Mainstream BPE penalizes S-expr source  ·  Next: affine buffers + C/Rust self-carrying containers", font=F(FONT_SANS, 22), fill=alpha_col(INK, fade))
+    centered(draw, cx, 590, "Self-Carrying Chromatin Containers", F(FONT_SANS_B, 64), fade_c(INK, fade))
+    centered(draw, cx, 682, "Beyond Human Ergonomics: Programming Languages in the Era of AI", F(FONT_SANS, 34), fade_c(MUTED, fade))
 
-    # Strong multidisciplinary closing quote
-    p_end = ease((lt - 2.2) / 1.2) * fade
-    if p_end > 0.01:
-        draw.rounded_rectangle([80, 600, 1840, 935], radius=20, fill=alpha_col(BLUE_SOFT, p_end), outline=alpha_col(BLUE, p_end), width=3)
-        draw.text((130, 640), "Four billion years of evolution point to one durable pattern:", font=F(FONT_SANS_B, 34), fill=alpha_col(AMBER, p_end))
-        draw.text((130, 700), "Don't tinker with the folded-up machine. Carry the compressed genome", font=F(FONT_SANS_B, 36), fill=alpha_col(INK, p_end))
-        draw.text((130, 752), "inside the cell, keep most of it folded away until needed, and rebuild", font=F(FONT_SANS_B, 36), fill=alpha_col(INK, p_end))
-        draw.text((130, 804), "fast native machinery straight from the nucleus.", font=F(FONT_SANS_B, 36), fill=alpha_col(TEAL, p_end))
-        draw.text((130, 874), "github.com/originsec/karyon   ·   David Kaplan   ·   Origin Technology", font=F(FONT_MONO_B, 22), fill=alpha_col(MUTED, p_end))
+    p_url = ease((lt - 1.2) / 0.8) * fade
+    if p_url > 0.01:
+        draw.rounded_rectangle([cx - 310, 775, cx + 310, 855], radius=20, fill=fade_c(CARD, p_url), outline=fade_c(TEAL, p_url), width=3)
+        centered(draw, cx, 798, "github.com/originsec/karyon", F(FONT_MONO_B, 30), fade_c(TEAL, p_url))
 
 
 SCENES = [
-    (0.0, 9.0, scene1_intro),
-    (9.0, 21.0, scene2_biology),
-    (21.0, 33.0, scene3_chemistry),
-    (33.0, 45.0, scene4_coding_theory),
-    (45.0, 57.0, scene5_elf64),
-    (57.0, 68.0, scene6_agent_demo),
-    (68.0, 75.0, scene7_results_closing),
+    (0.0, 9.0, scene1_problem),
+    (9.0, 20.0, scene2_biology),
+    (20.0, 31.0, scene3_chem_coding),
+    (31.0, 43.0, scene4_elf),
+    (43.0, 53.0, scene5_languages),
+    (53.0, 60.0, scene6_outro),
 ]
+TOTAL_DUR = 60.0
+TOTAL_FRAMES = int(TOTAL_DUR * FPS)
+
+
+def render_frame(t: float) -> Image.Image:
+    img = Image.new("RGB", (W, H), BG)
+    draw = ImageDraw.Draw(img)
+    draw_bg_grid(draw)
+    for t0, t1, fn in SCENES:
+        if t0 <= t < t1 or (t1 == TOTAL_DUR and t >= t1):
+            fn(draw, t - t0, t1 - t0)
+            break
+    # Clean bottom progress hairline
+    pw = int(W * clamp01(t / TOTAL_DUR))
+    draw.rectangle([0, H - 6, pw, H], fill=TEAL)
+    return img
 
 
 def main() -> None:
+    PREVIEW_DIR.mkdir(parents=True, exist_ok=True)
+    # Save 6 visual inspection keyframes (middle of each scene)
+    for idx, (t0, t1, _) in enumerate(SCENES, 1):
+        t_mid = t0 + (t1 - t0) * 0.68
+        render_frame(t_mid).save(PREVIEW_DIR / f"scene_{idx}.png")
+
     cmd = [
         "ffmpeg", "-y",
-        "-f", "rawvideo",
-        "-vcodec", "rawvideo",
-        "-s", f"{W}x{H}",
-        "-pix_fmt", "rgb24",
-        "-r", str(FPS),
+        "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(FPS),
         "-i", "-",
-        "-an",
-        "-vcodec", "libx264",
-        "-pix_fmt", "yuv420p",
-        "-crf", "20",
-        "-preset", "medium",
-        "-movflags", "+faststart",
+        "-c:v", "libx264", "-preset", "medium", "-crf", "20",
+        "-pix_fmt", "yuv420p", "-movflags", "+faststart",
         str(OUT_MP4),
     ]
-    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.DEVNULL)
     assert proc.stdin is not None
-
     for fidx in range(TOTAL_FRAMES):
-        t = fidx / FPS
-        img = Image.new("RGB", (W, H), BG)
-        draw = ImageDraw.Draw(img)
-        draw_grid_bg(draw, t)
-        for s0, s1, fn in SCENES:
-            if s0 <= t < s1:
-                fn(draw, t - s0, s1 - s0)
-                break
-        proc.stdin.write(img.tobytes())
         if fidx % 300 == 0:
-            print(f"Rendered {fidx}/{TOTAL_FRAMES} frames ({t:.1f}s)...", flush=True)
-
+            print(f"Rendered {fidx}/{TOTAL_FRAMES} frames ({fidx/FPS:.1f}s)...", flush=True)
+        img = render_frame(fidx / FPS)
+        proc.stdin.write(img.tobytes())
     proc.stdin.close()
-    err = proc.stderr.read().decode("utf-8", "replace")
-    ret = proc.wait()
-    if ret != 0:
-        raise RuntimeError(f"ffmpeg failed ({ret}): {err[-800:]}")
+    rc = proc.wait()
+    if rc != 0:
+        raise RuntimeError(f"ffmpeg exited with {rc}")
     print(f"DONE -> {OUT_MP4} ({OUT_MP4.stat().st_size:,} bytes)")
 
 

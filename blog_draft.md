@@ -19,6 +19,8 @@ Wait: if AOT compilation to native code is on the table, why aren't C and Rust a
 
 That led me to a much more specific question: **what if every compiled native binary carried (or cryptographically pointed to) a compact, canonical, lazily readable representation of its own source right inside the executable?** Has anyone already built something like this? And—a slightly wild question I couldn't stop thinking about—is there anything in biology, chemistry, or information theory that already solved a version of this problem?
 
+In this post, I'm going to introduce a concept I call **self-carrying chromatin containers**—an architecture for packing lazily unfoldable source slices, semantic interface indexes, integrity digests, and even formal proof modules directly inside native Linux executables. What exactly a self-carrying chromatin container looks like on disk, why molecular biology inspired it, which real problems it solves for AI coding agents, and how it applies both to a small experimental language (**Karyon**) and to real-world languages like **Rust** and **Anthropic's Rattle** are all ahead—so read on.
+
 Before we dive in, a quick heads-up: this post wanders through a lot of terms from compiler theory, Linux binary formats, molecular biology, computational chemistry, and coding theory. If a lot of these concepts are unfamiliar, you're in good company—I wasn't familiar with most of this stuff either before digging into it. I'll try to explain each idea briefly with concrete examples as we go, and I've tucked deeper primers into expandable boxes so you can open them when you're curious and skip right past them when you aren't.
 
 <details>
@@ -414,6 +416,21 @@ Two details stood out immediately in the live run:
 2. **Proof-gated binary patching:** When I tried to patch `score_item` from `x * 2` to `x * x` while leaving the embedded theorem `sum_window 10 ≡ 110` untouched, Anthropic's `antt` kernel blocked the rebuild loudly (`TypeMismatch: expected Path ℕ 385 110, found Path ℕ 385 385`). Updating the theorem to `sum_window 10 ≡ 385` passed `antt check` in **`270.79 ms`**, rebuilt and verified `metrics_rattle_v2` (`recheck: 273.38 ms`), and printed **`385`**.
 
 That points directly toward a compelling end-state: a formally verified, memory-safe systems language (in the spirit of Rust or Rattle) that emits a Karyon-style self-carrying ELF64 container—carrying its proven contracts and content hashes in `.karyon.idx`, its lazily unfoldable source slices in `.karyon.ast`, and its machine-checkable proof modules in `.karyon.proof` alongside `SHF_ALLOC` digests in `.karyon.prov`.
+
+### 4. How This Scales to Full Languages (and What Language the LLM Patches In)
+
+A natural question follows once you move beyond a small toy language like Karyon: *if we pack a self-carrying chromatin container inside a real Rust or Rattle application, what language is the LLM actually expected to read and write patches in?*
+
+The short answer is **the binary's own native language—not Karyon**. The chromatin container is language-agnostic; `.karyon.prov` declares `"language": "rust"` or `"language": "rattle+antt"` alongside the compiler toolchain and flags, while `.karyon.ast` stores slices in that native language:
+
+- **On a Rust chromatin binary**, `inspect --agent` shows Rust signatures (`fn score_item(x: i64) -> i64`), `unfold` returns ordinary Rust source, and the LLM writes its patch in **ordinary Rust**—which `rustc` or `cargo` then typechecks, borrow-checks, and compiles into the new native binary.
+- **On a Rattle chromatin binary**, `inspect --agent` exposes Rattle signatures plus `requires`/`ensures` contracts and proof-module hashes, `unfold` returns the Rattle `.rt` function (and, when needed, the `.antt` proof slice from `.karyon.proof`), and the LLM writes its patch in **Rattle + AnTT**—which the `antt` proof kernel must formally accept before a rebuilt executable is emitted.
+
+What changes when you scale from a single-file demo to a multi-crate production Rust or Rattle codebase? Three practical pieces complete the picture:
+
+1. **Item-level indexing + call-graph filtering:** Real Rust/Rattle codebases contain `struct`/`enum` definitions, `trait`s, `impl` blocks, and macros alongside standalone `fn` items. Instead of dumping 5,000 signatures into an agent's context window at once, `.karyon.idx` indexes named items together with a lightweight call-graph/module-graph adjacency list so `inspect --agent --scope <module-or-symbol>` opens only the relevant neighborhood (just as eukaryotic chromatin opens one regulatory region rather than an entire chromosome).
+2. **Build manifests & external dependency snapshots:** A production binary can embed its small build manifest (`Cargo.toml` + `Cargo.lock`, or Bazel build targets) inside `.karyon.prov` so offline rebuilds reproduce exact compiler flags and crate versions, while large third-party crates stay out of the binary and resolve via content-addressed `snapshot_uri` pointers (keeping the executable compact).
+3. **Why Karyon the toy language still matters:** Building Karyon gave me a clean, self-contained laboratory—an unambiguous 1,018-token language with compiler-enforced static effects and scope-safe alpha-normalized hashing—to prototype, test, and benchmark self-carrying chromatin containers end to end without first modifying `rustc` or bootstrapping a 5-stage compiler. In production, the container architecture is the durable idea, and LLMs simply read and patch in whatever strong systems language the binary was written in.
 
 ## Closing Thoughts: Why Cross-Disciplinary Thinking Excites Me
 
