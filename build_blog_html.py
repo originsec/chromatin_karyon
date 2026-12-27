@@ -86,6 +86,12 @@ def md_to_html(body: str) -> str:
         if b.startswith("<summary"):
             out.append(b)
             continue
+        m_img = re.fullmatch(r"!\[([^\]]*)\]\(([^)]+)\)", b.strip())
+        if m_img:
+            alt_txt, img_src = html.escape(m_img.group(1)), html.escape(m_img.group(2))
+            cap_html = f'<figcaption style="margin-top:8px;font-size:13px;color:var(--muted);text-align:center;">{alt_txt}</figcaption>' if alt_txt else ""
+            out.append(f'<figure style="margin:24px 0;padding:10px;background:#fff8f2;border:1px solid var(--border);border-radius:10px;"><img src="{img_src}" alt="{alt_txt}" style="width:100%;height:auto;display:block;border-radius:6px;">{cap_html}</figure>')
+            continue
         if b.startswith("```"):
             m = re.match(r"```([a-zA-Z0-9_-]*)\n(.*?)\n?```$", b, re.S)
             lang = m.group(1) if m else ""
