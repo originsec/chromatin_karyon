@@ -433,6 +433,53 @@ Measuring with a real 128K-vocab BPE tokenizer yields three concrete findings (T
   \item \textbf{Comparison to Plain \texttt{objcopy .src.zst}:} Embedding raw \texttt{zstd}-compressed C source adds $+400$--$+536\,\text{B}$ to disk, whereas Karyon's three sections add $+2{,}000$--$+2{,}712\,\text{B}$ ($+1{,}600$--$+2{,}176\,\text{B}$ extra). For small kernels, \texttt{.karyon.idx} (854--1,325\,B) is larger than \texttt{.karyon.ast} (384--622\,B); the extra $1.6$--$2.2\,\text{KB}$ buys seekable per-function lazy decompression, 256-bit content hashes, pre-parsed effect/contract headers, and \texttt{SHF\_ALLOC} section-digest verification.
 \end{itemize}
 
+\subsection{Horizontal Syntax Compression (APL/Jelly) vs.\ Vertical Chromatin Folding}
+\label{sec:apl}
+
+A natural objection to designing around static verbosity is whether ultra-concise array or code-golf languages---specifically \textbf{APL}~\cite{iverson1962apl}, \textbf{J}, \textbf{BQN}, and \textbf{Jelly}---already solve AI token bloat by compressing syntax directly. To ground this comparison empirically, we tokenized real Sieve of Eratosthenes implementations across all four concise languages using the exact same local 128K-vocab BPE tokenizer (\texttt{llama-tokenize}; Table~\ref{tab:apl}).
+
+\begin{table}[t]
+\centering
+\caption{Horizontal syntax compression (APL, J, BQN, Jelly) vs.\ mainstream systems languages and disassembly on Sieve of Eratosthenes under the same 128K-vocab BPE tokenizer (\texttt{llama-tokenize}). Rare Unicode glyphs incur $0.81$--$1.00$ BPE tokens/char vs.\ $0.32$--$0.40$ for ASCII keywords.}
+\label{tab:apl}
+\footnotesize
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+\textbf{Language / Representation} & \textbf{Chars} & \textbf{UTF-8 B} & \textbf{128K BPE} & \textbf{Tok / Char} \\
+\midrule
+Jelly (builtin prime-range \texttt{\AE R L}) & 4 & 5 & 3 & 0.75 \\
+Jelly (golf sieve \texttt{2r\^{}3\AE P...S}) & 7 & 11 & 7 & 1.00 \\
+APL (outer-product sieve) & 26 & 41 & 21 & 0.81 \\
+J (ASCII APL descendant) & 40 & 40 & 25 & 0.62 \\
+BQN (array sieve) & 31 & 50 & 26 & 0.84 \\
+APL ($O(n \log\log n)$ sieve) & 63 & 104 & 63 & 1.00 \\
+\midrule
+Rust (\texttt{bench/sieve.rs}, formatted) & 577 & 577 & 185 & 0.32 \\
+C (\texttt{bench/sieve.c}, formatted) & 663 & 663 & 235 & 0.35 \\
+Karyon (\texttt{bench/sieve.krn}, formatted) & 628 & 628 & 254 & 0.40 \\
+\texttt{x86\_64} disassembly (\texttt{objdump -d}, \texttt{-O3}) & 8,656 & 8,656 & 5,567 & 0.64 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Although APL and Jelly compress short array algorithms by $4\times$--$35\times$ in BPE tokens, four structural properties make character-level syntax golfing counterproductive for AI systems engineering:
+\begin{enumerate}
+  \item \textbf{The Shannon Code-Distance Trap (Zero Parity Bits):} In Jelly or tacit APL/J, almost any short sequence of valid glyphs parses and runs, silently computing the wrong answer. Flipping one token (e.g., \texttt{/} vs.\ \texttt{\textbackslash}, \texttt{1}$\downarrow$ vs.\ \texttt{1}$\uparrow$, or \texttt{\AE P} vs.\ \texttt{\AE R}) triggers no static type, effect, or arity rejection; compressing away redundancy strips out the exact error-detecting parity bits a stochastic LLM relies on.
+  \item \textbf{BPE Tokenizer Friction and Pretraining Scarcity:} Rare Unicode glyphs cost $0.81$--$1.00$ BPE tokens per character (versus $0.32$--$0.40$ for ASCII keywords in Rust, C, and Karyon). Because transformers allocate fixed compute per emitted token, packing implicit argument routing, rank polymorphism, and array broadcasting into single tacit glyphs raises per-token reasoning load while pretraining coverage is orders of magnitude thinner.
+  \item \textbf{Fixed Codebook vs.\ General Systems Compression:} Jelly's \texttt{\AE R} costs one glyph only because its 256-entry codepage hardcodes ``primes up to $n$.'' That wins puzzle golf, but yields zero compression on irregular systems software---such as a Wayland terminal emulator (\texttt{kterm}), a TLS state machine, or a Linux PTY/C-ABI driver---which has no single-glyph built-ins for OS syscalls and protocol state machines.
+  \item \textbf{Runtime and Systems Mismatch:} Classic APL and Jelly are dynamically typed, array-oriented, and predominantly interpreted (or rely on specialized array compilers that target pure array kernels rather than explicit memory layout, C-ABI FFI, or OS event loops).
+\end{enumerate}
+
+This separates two orthogonal levers. APL and Jelly attack \textbf{horizontal (character-level) conciseness}---typically a $1.5\times$--$5\times$ lever on general code (and Karyon's own syntax uses \emph{more} tokens than Rust). Self-carrying chromatin containers attack \textbf{vertical (architectural and lifecycle) context bloat}---a $100\times$--$600\times$ lever that transfers intact to verbose, memory-safe languages like Rust and Rattle. To test vertical scaling beyond toy kernels, we built \texttt{kterm}, a clean-room 39-function, 22-extern Wayland terminal emulator written in Karyon (compiled with our extended systems compiler \texttt{ksc.py}, Format~\texttt{2.2-sys}, into a $71.6\,\text{KB}$ ELF64 binary with a $48\,\text{KB}$ C shim):
+\begin{itemize}
+  \item Without a self-carrying container, handing an agent the compiled \texttt{kterm} executable requires reading \textbf{281,559 BPE tokens} of \texttt{x86\_64} disassembly (even \texttt{main} alone hits 215,945 tokens after LLVM \texttt{-O3} inlining), regardless of how concise the source language was.
+  \item Replacing raw JSON \texttt{.karyon.idx} ($16{,}260\,\text{B}$ with call-graph edges) with our compact binary+\texttt{zstd -12} \texttt{KIDX}~v2 encoding shrank \texttt{.karyon.idx} $5.66\times$ down to \textbf{2,872\,B} ($0.225\,\text{ms}$ median \texttt{os.pread}+decode, $N=30$).
+  \item Using \texttt{KIDX}~v2 call-graph scoping (\texttt{inspect -{}-agent ./kterm -{}-scope sgr\_apply -{}-depth 1}) returns just 7 of 39 functions and 0 of 22 externs in \textbf{478 BPE tokens}---a \textbf{589$\times$} reduction vs.\ \texttt{.text} disassembly and \textbf{27$\times$} vs.\ full \texttt{kterm.krn} source (12,910 tokens)---while lazily unfolding \texttt{default\_bg} reads only \textbf{42 of 9,668 compressed bytes (0.43\%)} and static effects immediately isolate 13 pure \texttt{()} color/blending functions and 20 \texttt{(write)}-only VT100/grid functions from the 6 \texttt{(sys)} OS-boundary functions.
+\end{itemize}
+
+\paragraph{What to Borrow from the APL Lineage: Statically Typed Bulk Primitives.}
+One lesson from APL \emph{does} belong in AI-era systems languages---not cryptic glyphs or tacit golf, but the \textbf{high-level, statically typed bulk array primitives} pioneered by compiled APL descendants such as \textbf{Futhark}~\cite{henriksen2017futhark}, \textbf{Dex}~\cite{paszke2021dex}, \textbf{Halide}~\cite{ragankelley2013halide}, and \textbf{Triton}~\cite{tillet2019triton}. Writing a single typed bulk operation (\texttt{dot}, \texttt{map}, \texttt{reduce}, \texttt{scan}) instead of a 12-line manual \texttt{for}-loop saves tokens, eliminates off-by-one loop indexing bugs, and lowers cleanly to SIMD and LLVM---provided the primitives remain ASCII/BPE-friendly, statically typed, and effect-checked so the compiler preserves its error-detecting parity bits.
+
 \subsection{Exhaustive 132-Mutant Fault-Injection Study}
 
 We exhaustively enumerated all 132 distinct single-site mutants generated by our mutation operators across all three benchmarks (no sampling with replacement)---including three realistic structural slip sub-classes (\texttt{set}$\to$\texttt{let} shadowing, use-site variable swaps \texttt{zr}$\to$\texttt{zi} and \texttt{cr}$\to$\texttt{ci}, and effect widening)---and executed all 44 semantic operator mutants under Tier~0 on reduced inputs (\texttt{sieve} $N=1{,}000$, \texttt{mandelbrot} $60\times 60\times 50$, \texttt{matmul} $16\times 16$; $1.5\,\text{s}$ timeout; Table~\ref{tab:mutation}). Note that classes 1--3 violate static checker rules by construction, and some semantic mutants access out-of-bounds memory under Karyon's unchecked buffers.
@@ -548,7 +595,7 @@ Extending self-carrying chromatin containers from single-file prototypes to full
 
 \paragraph{Limitations.} (1) \textbf{Karyon toy language lacks memory safety:} Karyon's unchecked raw buffers offer weaker memory-safety guarantees than Rust (and lack WebAssembly's linear-memory boundary sandbox, though WebAssembly leaves intra-memory guest buffer bounds and lifetimes to the guest language); our Rust and Rattle/AnTT prototypes resolve memory safety at the language level. (2) \textbf{Single-file prototypes:} our core numeric kernels have 3--5 functions each (with a separate C-ABI FFI demo in \texttt{ffi\_demo/}), and our Rust/Rattle prototypes target single-file builds rather than multi-crate Cargo/Bazel workspaces. (3) \textbf{Rattle backend scope:} our \texttt{rattle\_demo} runs Anthropic's real \texttt{antt} kernel on \texttt{.antt} proofs but lowers bodies via \texttt{rustc -O3}, so end-to-end MIR-to-\texttt{x86\_64} refinement requires bootstrapping the full Rattle compiler. (4) \textbf{Tokenizer overhead on tested vocab:} on the single 128K BPE tokenizer tested, formatted Karyon source uses more tokens than Rust, JS, and Python. (5) \textbf{Security model:} embedding agent-readable metadata inside untrusted binaries creates a prompt-injection and forged-contract surface unless paired with external cryptographic signatures or reproducible builds.
 
-\paragraph{Future Work.} Four concrete next steps stand out: (1) multi-crate Cargo and Bazel integration with call-graph-scoped \texttt{.karyon.idx} queries; (2) integrating \texttt{.karyon.proof} directly into a bootstrapped Rattle/AnTT pipeline so deployed binaries carry end-to-end machine-code refinement proofs; (3) controlled multi-model agent benchmarks comparing chromatin containers against DWARF \texttt{-gembed-source}, raw source tarballs, and decompilers; and (4) cryptographic signing (e.g., Sigstore/SLSA attestations) binding \texttt{.karyon.prov} to trusted CI builders.
+\paragraph{Future Work.} Five concrete next steps stand out: (1) multi-crate Cargo and Bazel integration extending our Format-\texttt{2.2-sys} binary \texttt{KIDX}~v2 index and call-graph-scoped \texttt{-{}-scope} queries; (2) adding ASCII/BPE-friendly, statically typed, effect-checked bulk array primitives (\texttt{dot}, \texttt{map}, \texttt{reduce}, \texttt{scan}) inspired by Futhark, Dex, Halide, and Triton so agents avoid verbose loop boilerplate while preserving static parity bits; (3) integrating \texttt{.karyon.proof} directly into a bootstrapped Rattle/AnTT pipeline so deployed binaries carry end-to-end machine-code refinement proofs; (4) controlled multi-model agent benchmarks comparing chromatin containers against DWARF \texttt{-gembed-source}, raw source tarballs, and decompilers; and (5) cryptographic signing (e.g., Sigstore/SLSA attestations) binding \texttt{.karyon.prov} to trusted CI builders.
 
 % ==========================================================================
 \section{Conclusion}
