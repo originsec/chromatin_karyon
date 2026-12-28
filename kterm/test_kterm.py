@@ -17,7 +17,7 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-KFC = ROOT / "ksc.py"
+KSC = ROOT / "ksc.py"
 BIN = ROOT / "kterm"
 PATCHED_BIN = ROOT / "kterm_patched"
 
@@ -62,17 +62,17 @@ def run(cmd: list[str], env: dict[str, str] | None = None) -> subprocess.Complet
 
 def main() -> None:
     print("[1/6] Verifying Format-2.2 binary KIDX chromatin integrity of ./kterm ...")
-    v1 = json.loads(run(["python3", str(KFC), "verify", str(BIN)]).stdout)
+    v1 = json.loads(run(["python3", str(KSC), "verify", str(BIN)]).stdout)
     assert v1["ok"] is True and v1["idx_encoding"] == "kidx-v2-zstd", v1
     assert v1["idx_bytes"] < v1["ast_bytes"], f"Expected binary idx ({v1['idx_bytes']}) < ast ({v1['ast_bytes']})"
     print(f"      PASS: ok=true, {v1['idx_encoding']}, idx={v1['idx_bytes']} B < ast={v1['ast_bytes']} B, merkle=#{v1['merkle_root'][:12]}")
 
     print("[2/6] Testing call-graph scoping (--scope / --depth / --effect) ...")
-    sc_sgr = run(["python3", str(KFC), "inspect", "--agent", str(BIN), "--scope", "sgr_apply", "--depth", "1"]).stdout
+    sc_sgr = run(["python3", str(KSC), "inspect", "--agent", str(BIN), "--scope", "sgr_apply", "--depth", "1"]).stdout
     assert "scope sgr_apply depth=1 shown=7/39_fns 0/22_externs" in sc_sgr, sc_sgr
-    sc_bg = run(["python3", str(KFC), "inspect", "--agent", str(BIN), "--scope", "default_bg", "--depth", "1"]).stdout
+    sc_bg = run(["python3", str(KSC), "inspect", "--agent", str(BIN), "--scope", "default_bg", "--depth", "1"]).stdout
     assert "scope default_bg depth=1 shown=7/39_fns 0/22_externs" in sc_bg, sc_bg
-    sc_pure = run(["python3", str(KFC), "inspect", "--agent", str(BIN), "--effect", "pure"]).stdout
+    sc_pure = run(["python3", str(KSC), "inspect", "--agent", str(BIN), "--effect", "pure"]).stdout
     assert "effect=pure shown=13/39_fns 0/22_externs" in sc_pure, sc_pure
     print("      PASS: --scope sgr_apply (7/39 fns, 0 externs), --scope default_bg (7/39 fns, 0 externs), --effect pure (13/39 fns)")
 
@@ -86,7 +86,7 @@ def main() -> None:
     print(f"      PASS: demo_dark.png ({(ROOT / 'demo_dark.png').stat().st_size:,} bytes)")
 
     print("[4/6] Lazy chromatin unfold of single function `default_bg` ...")
-    uf = json.loads(run(["python3", str(KFC), "unfold", str(BIN), "default_bg"]).stdout)
+    uf = json.loads(run(["python3", str(KSC), "unfold", str(BIN), "default_bg"]).stdout)
     pct = 100.0 * uf["zstd_bytes_read"] / uf["total_ast_section_bytes"]
     print(f"      PASS: read {uf['zstd_bytes_read']} / {uf['total_ast_section_bytes']} B ({pct:.2f}%): {uf['canonical_source']}")
     assert uf["zstd_bytes_read"] < 100
@@ -96,9 +96,9 @@ def main() -> None:
         pfile = Path(td) / "bg_patch.krn"
         # Deep rich emerald-forest background (0x0E1F1A)
         pfile.write_text("(fn default_bg () i64 () 0x0E1F1A)\n", encoding="utf-8")
-        pr = json.loads(run(["python3", str(KFC), "patch", str(BIN), "default_bg", str(pfile), "-o", str(PATCHED_BIN)]).stdout)
+        pr = json.loads(run(["python3", str(KSC), "patch", str(BIN), "default_bg", str(pfile), "-o", str(PATCHED_BIN)]).stdout)
         assert pr["ok"] is True and pr["merkle_root"] != v1["merkle_root"]
-    v2 = json.loads(run(["python3", str(KFC), "verify", str(PATCHED_BIN)]).stdout)
+    v2 = json.loads(run(["python3", str(KSC), "verify", str(PATCHED_BIN)]).stdout)
     assert v2["ok"] is True
     env2 = dict(os.environ)
     env2["KTERM_HEADLESS"] = "1"
@@ -112,7 +112,7 @@ def main() -> None:
     with tempfile.TemporaryDirectory() as td:
         t0_bin = Path(td) / "kterm_t0"
         run([
-            "python3", str(KFC), "build", str(ROOT / "kterm.krn"), "-o", str(t0_bin),
+            "python3", str(KSC), "build", str(ROOT / "kterm.krn"), "-o", str(t0_bin),
             "--tier", "fast", "-L", str(ROOT / "sys"), "-l", "kterm_sys", "--rpath", str(ROOT / "sys"),
         ])
         env3 = dict(os.environ)

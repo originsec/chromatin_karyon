@@ -75,7 +75,7 @@ KEYWORDS = {
 } | VALID_TYPES
 
 
-class KfcError(Exception):
+class KscError(Exception):
     def __init__(self, code: str, message: str, fn: str = "", node: str = ""):
         super().__init__(message)
         self.code = code
@@ -162,13 +162,13 @@ def tokenize(src: str) -> list[tuple[str, Any]]:
                 else:
                     j += 1
             if j >= n:
-                raise KfcError("E_SYNTAX", "Unterminated string literal")
+                raise KscError("E_SYNTAX", "Unterminated string literal")
             raw = src[i : j + 1]
             try:
                 val = json.loads(raw)
                 val.encode("utf-8")
             except Exception as exc:
-                raise KfcError("E_SYNTAX", f"Invalid string literal {raw}: {exc}") from exc
+                raise KscError("E_SYNTAX", f"Invalid string literal {raw}: {exc}") from exc
             toks.append(("STR", val))
             i = j + 1
         else:
@@ -179,17 +179,17 @@ def tokenize(src: str) -> list[tuple[str, Any]]:
             if re.fullmatch(r"-?0x[0-9a-fA-F]+", w):
                 iv = int(w, 16)
                 if iv < -(1 << 63) or iv > (1 << 63) - 1:
-                    raise KfcError("E_SYNTAX", f"Hex i64 literal out of range: {w}")
+                    raise KscError("E_SYNTAX", f"Hex i64 literal out of range: {w}")
                 toks.append(("INT", iv))
             elif re.fullmatch(r"-?\d+", w):
                 iv = int(w)
                 if iv < -(1 << 63) or iv > (1 << 63) - 1:
-                    raise KfcError("E_SYNTAX", f"i64 literal out of range: {w}")
+                    raise KscError("E_SYNTAX", f"i64 literal out of range: {w}")
                 toks.append(("INT", iv))
             elif re.fullmatch(r"-?(?:\d+\.\d*|\.\d+)(?:[eE][+-]?\d+)?|-?\d+[eE][+-]?\d+", w):
                 fv = float(w)
                 if not math.isfinite(fv):
-                    raise KfcError("E_SYNTAX", f"Non-finite f64 literal: {w}")
+                    raise KscError("E_SYNTAX", f"Non-finite f64 literal: {w}")
                 toks.append(("FLT", fv))
             elif w == "true":
                 toks.append(("BOOL", True))
@@ -208,7 +208,7 @@ def parse_sexprs(src: str) -> list[Any]:
     def rd() -> Any:
         nonlocal pos
         if pos >= len(toks):
-            raise KfcError("E_SYNTAX", "Unexpected EOF")
+            raise KscError("E_SYNTAX", "Unexpected EOF")
         k, v = toks[pos]
         pos += 1
         if k == "(":
@@ -216,11 +216,11 @@ def parse_sexprs(src: str) -> list[Any]:
             while pos < len(toks) and toks[pos][0] != ")":
                 lst.append(rd())
             if pos >= len(toks):
-                raise KfcError("E_SYNTAX", "Missing closing ')'")
+                raise KscError("E_SYNTAX", "Missing closing ')'")
             pos += 1
             return lst
         if k == ")":
-            raise KfcError("E_SYNTAX", "Unexpected ')'")
+            raise KscError("E_SYNTAX", "Unexpected ')'")
         if k == "SYM":
             return Sym(v)
         if k == "STR":
@@ -251,42 +251,42 @@ def format_sexpr(node: Any) -> str:
         return s
     if isinstance(node, list):
         return "(" + " ".join(format_sexpr(x) for x in node) + ")"
-    raise KfcError("E_INTERNAL", f"Cannot format {node!r}")
+    raise KscError("E_INTERNAL", f"Cannot format {node!r}")
 
 
 def _check_ident(sym: Any, ctx: str) -> str:
     if not isinstance(sym, Sym) or not IDENT_RE.match(sym.name) or sym.name in KEYWORDS:
-        raise KfcError("E_SYNTAX", f"Invalid identifier in {ctx}: {sym!r}")
+        raise KscError("E_SYNTAX", f"Invalid identifier in {ctx}: {sym!r}")
     return sym.name
 
 
 def parse_fn_node(item: Any) -> FnDecl:
     if not isinstance(item, list) or len(item) < 6 or item[0] != Sym("fn"):
-        raise KfcError("E_SYNTAX", f"Expected (fn ...), got {format_sexpr(item)[:80]}")
+        raise KscError("E_SYNTAX", f"Expected (fn ...), got {format_sexpr(item)[:80]}")
     name = _check_ident(item[1], "fn name")
     if not isinstance(item[2], list):
-        raise KfcError("E_SYNTAX", "Expected parameter list", fn=name)
+        raise KscError("E_SYNTAX", "Expected parameter list", fn=name)
     params: list[tuple[str, str]] = []
     seen_p: set[str] = set()
     for p in item[2]:
         if not isinstance(p, list) or len(p) != 2:
-            raise KfcError("E_SYNTAX", f"Bad param {p!r}", fn=name)
+            raise KscError("E_SYNTAX", f"Bad param {p!r}", fn=name)
         pn = _check_ident(p[0], "param")
         if pn in seen_p:
-            raise KfcError("E_SYNTAX", f"Duplicate param {pn}", fn=name)
+            raise KscError("E_SYNTAX", f"Duplicate param {pn}", fn=name)
         seen_p.add(pn)
         if not isinstance(p[1], Sym) or p[1].name not in VALUE_TYPES:
-            raise KfcError("E_TYPE", f"Invalid param type {p[1]!r}", fn=name)
+            raise KscError("E_TYPE", f"Invalid param type {p[1]!r}", fn=name)
         params.append((pn, p[1].name))
     if not isinstance(item[3], Sym) or item[3].name not in VALID_TYPES:
-        raise KfcError("E_TYPE", f"Invalid return type {item[3]!r}", fn=name)
+        raise KscError("E_TYPE", f"Invalid return type {item[3]!r}", fn=name)
     ret = item[3].name
     if not isinstance(item[4], list):
-        raise KfcError("E_SYNTAX", "Expected effect list", fn=name)
+        raise KscError("E_SYNTAX", "Expected effect list", fn=name)
     effs: list[str] = []
     for e in item[4]:
         if not isinstance(e, Sym) or e.name not in VALID_EFFECTS:
-            raise KfcError("E_EFFECT", f"Unknown effect {e!r}", fn=name)
+            raise KscError("E_EFFECT", f"Unknown effect {e!r}", fn=name)
         effs.append(e.name)
     effs = sorted(set(effs))
 
@@ -303,7 +303,7 @@ def parse_fn_node(item: Any) -> FnDecl:
             in_contracts = False
             body.append(expr)
     if not body:
-        raise KfcError("E_SYNTAX", "Function body cannot be empty", fn=name)
+        raise KscError("E_SYNTAX", "Function body cannot be empty", fn=name)
 
     canon_node = [
         Sym("fn"), Sym(name),
@@ -319,28 +319,28 @@ def parse_fn_node(item: Any) -> FnDecl:
 
 def parse_extern_node(item: Any) -> ExternDecl:
     if not isinstance(item, list) or len(item) != 6 or item[0] != Sym("extern"):
-        raise KfcError("E_SYNTAX", f"Expected (extern name ((p ty)...) ret (effs...) \"csym\")")
+        raise KscError("E_SYNTAX", f"Expected (extern name ((p ty)...) ret (effs...) \"csym\")")
     name = _check_ident(item[1], "extern name")
     if not isinstance(item[2], list):
-        raise KfcError("E_SYNTAX", "Expected extern param list", fn=name)
+        raise KscError("E_SYNTAX", "Expected extern param list", fn=name)
     params: list[tuple[str, str]] = []
     for p in item[2]:
         if not isinstance(p, list) or len(p) != 2:
-            raise KfcError("E_SYNTAX", f"Bad extern param {p!r}", fn=name)
+            raise KscError("E_SYNTAX", f"Bad extern param {p!r}", fn=name)
         pn = _check_ident(p[0], "extern param")
         if not isinstance(p[1], Sym) or p[1].name not in VALUE_TYPES:
-            raise KfcError("E_TYPE", f"Invalid extern param type {p[1]!r}", fn=name)
+            raise KscError("E_TYPE", f"Invalid extern param type {p[1]!r}", fn=name)
         params.append((pn, p[1].name))
     if not isinstance(item[3], Sym) or item[3].name not in VALID_TYPES:
-        raise KfcError("E_TYPE", f"Invalid extern return type {item[3]!r}", fn=name)
+        raise KscError("E_TYPE", f"Invalid extern return type {item[3]!r}", fn=name)
     ret = item[3].name
     if not isinstance(item[4], list):
-        raise KfcError("E_SYNTAX", "Expected extern effect list", fn=name)
+        raise KscError("E_SYNTAX", "Expected extern effect list", fn=name)
     effs = sorted({e.name for e in item[4] if isinstance(e, Sym) and e.name in VALID_EFFECTS})
     if len(effs) != len(set(e.name if isinstance(e, Sym) else "" for e in item[4])):
-        raise KfcError("E_EFFECT", f"Invalid extern effects in {name}", fn=name)
+        raise KscError("E_EFFECT", f"Invalid extern effects in {name}", fn=name)
     if not isinstance(item[5], StrLit) or not IDENT_RE.match(item[5].value):
-        raise KfcError("E_SYNTAX", f"Invalid C symbol name in extern {name}: {item[5]!r}", fn=name)
+        raise KscError("E_SYNTAX", f"Invalid C symbol name in extern {name}: {item[5]!r}", fn=name)
     canon_node = [
         Sym("extern"), Sym(name),
         [[Sym(pn), Sym(pt)] for pn, pt in params],
@@ -352,7 +352,7 @@ def parse_extern_node(item: Any) -> ExternDecl:
 def parse_module(src: str) -> Module:
     top = parse_sexprs(src)
     if len(top) != 1 or not isinstance(top[0], list) or len(top[0]) < 3 or top[0][0] != Sym("mod"):
-        raise KfcError("E_SYNTAX", "Expected single top-level (mod <name> <decl>...)")
+        raise KscError("E_SYNTAX", "Expected single top-level (mod <name> <decl>...)")
     mname = _check_ident(top[0][1], "module name")
     externs: list[ExternDecl] = []
     fns: list[FnDecl] = []
@@ -361,19 +361,19 @@ def parse_module(src: str) -> Module:
         if isinstance(item, list) and item and item[0] == Sym("extern"):
             ex = parse_extern_node(item)
             if ex.name in seen:
-                raise KfcError("E_SYNTAX", f"Duplicate symbol {ex.name}")
+                raise KscError("E_SYNTAX", f"Duplicate symbol {ex.name}")
             seen.add(ex.name)
             externs.append(ex)
         elif isinstance(item, list) and item and item[0] == Sym("fn"):
             fn = parse_fn_node(item)
             if fn.name in seen:
-                raise KfcError("E_SYNTAX", f"Duplicate symbol {fn.name}")
+                raise KscError("E_SYNTAX", f"Duplicate symbol {fn.name}")
             seen.add(fn.name)
             fns.append(fn)
         else:
-            raise KfcError("E_SYNTAX", f"Unexpected top-level item: {format_sexpr(item)[:60]}")
+            raise KscError("E_SYNTAX", f"Unexpected top-level item: {format_sexpr(item)[:60]}")
     if not fns:
-        raise KfcError("E_SYNTAX", "Module must define at least one function")
+        raise KscError("E_SYNTAX", "Module must define at least one function")
     return Module(mname, externs, fns)
 
 
@@ -388,17 +388,17 @@ def check_module(mod: Module) -> None:
     for fn in mod.functions:
         sigs[fn.name] = ([pt for _, pt in fn.params], fn.ret, set(fn.effects))
     if "main" not in sigs:
-        raise KfcError("E_ENTRY", "Module must define (fn main () i64 ...)")
+        raise KscError("E_ENTRY", "Module must define (fn main () i64 ...)")
     mp, mr, _ = sigs["main"]
     if mp or mr not in ("i64", "void"):
-        raise KfcError("E_ENTRY", "main must have signature () -> i64 or void")
+        raise KscError("E_ENTRY", "main must have signature () -> i64 or void")
 
     for fn in mod.functions:
         declared = set(fn.effects)
 
         def req_eff(eff: str, node: Any) -> None:
             if eff not in declared:
-                raise KfcError("E_EFFECT", f"Operation requires effect '{eff}' not declared in {fn.name}", fn=fn.name, node=format_sexpr(node)[:80])
+                raise KscError("E_EFFECT", f"Operation requires effect '{eff}' not declared in {fn.name}", fn=fn.name, node=format_sexpr(node)[:80])
 
         def check_expr(node: Any, env: dict[str, tuple[str, bool]], allow_impure: bool = True) -> str:
             if isinstance(node, bool):
@@ -411,51 +411,51 @@ def check_module(mod: Module) -> None:
                 return "cstr"
             if isinstance(node, Sym):
                 if node.name not in env:
-                    raise KfcError("E_UNDEF", f"Undefined identifier '{node.name}'", fn=fn.name, node=node.name)
+                    raise KscError("E_UNDEF", f"Undefined identifier '{node.name}'", fn=fn.name, node=node.name)
                 return env[node.name][0]
             if not isinstance(node, list) or not node or not isinstance(node[0], Sym):
-                raise KfcError("E_SYNTAX", f"Invalid expression {format_sexpr(node)[:80]}", fn=fn.name)
+                raise KscError("E_SYNTAX", f"Invalid expression {format_sexpr(node)[:80]}", fn=fn.name)
             op = node[0].name
             args = node[1:]
 
             if not allow_impure and op in ("let", "mut", "set", "while", "for", "do", "ret"):
-                raise KfcError("E_CONTRACT", f"'{op}' not allowed inside pure contract", fn=fn.name, node=format_sexpr(node)[:80])
+                raise KscError("E_CONTRACT", f"'{op}' not allowed inside pure contract", fn=fn.name, node=format_sexpr(node)[:80])
 
             if op in ("let", "mut"):
                 if len(args) not in (2, 3):
-                    raise KfcError("E_ARITY", f"{op} expects 2 or 3 args", fn=fn.name)
+                    raise KscError("E_ARITY", f"{op} expects 2 or 3 args", fn=fn.name)
                 vn = _check_ident(args[0], op)
                 if len(args) == 3:
                     if not isinstance(args[1], Sym) or args[1].name not in VALUE_TYPES:
-                        raise KfcError("E_TYPE", f"Invalid type annotation in {op}", fn=fn.name)
+                        raise KscError("E_TYPE", f"Invalid type annotation in {op}", fn=fn.name)
                     ann = args[1].name
                     et = check_expr(args[2], env, allow_impure)
                     if et != ann:
-                        raise KfcError("E_TYPE", f"{op} {vn} expected {ann}, got {et}", fn=fn.name, node=format_sexpr(node)[:80])
+                        raise KscError("E_TYPE", f"{op} {vn} expected {ann}, got {et}", fn=fn.name, node=format_sexpr(node)[:80])
                 else:
                     et = check_expr(args[1], env, allow_impure)
                     if et not in VALUE_TYPES:
-                        raise KfcError("E_TYPE", f"{op} {vn} cannot bind type {et}", fn=fn.name, node=format_sexpr(node)[:80])
+                        raise KscError("E_TYPE", f"{op} {vn} cannot bind type {et}", fn=fn.name, node=format_sexpr(node)[:80])
                 env[vn] = (et, op == "mut")
                 return "void"
 
             if op == "set":
                 if len(args) != 2 or not isinstance(args[0], Sym):
-                    raise KfcError("E_SYNTAX", "set expects (set <var> <expr>)", fn=fn.name)
+                    raise KscError("E_SYNTAX", "set expects (set <var> <expr>)", fn=fn.name)
                 vn = args[0].name
                 if vn not in env:
-                    raise KfcError("E_UNDEF", f"Undefined var '{vn}' in set", fn=fn.name)
+                    raise KscError("E_UNDEF", f"Undefined var '{vn}' in set", fn=fn.name)
                 vt, is_mut = env[vn]
                 if not is_mut:
-                    raise KfcError("E_IMMUT", f"Cannot mutate immutable binding '{vn}'", fn=fn.name)
+                    raise KscError("E_IMMUT", f"Cannot mutate immutable binding '{vn}'", fn=fn.name)
                 et = check_expr(args[1], env, allow_impure)
                 if et != vt:
-                    raise KfcError("E_TYPE", f"set {vn} expected {vt}, got {et}", fn=fn.name, node=format_sexpr(node)[:80])
+                    raise KscError("E_TYPE", f"set {vn} expected {vt}, got {et}", fn=fn.name, node=format_sexpr(node)[:80])
                 return "void"
 
             if op == "do":
                 if not args:
-                    raise KfcError("E_SYNTAX", "Empty do block", fn=fn.name)
+                    raise KscError("E_SYNTAX", "Empty do block", fn=fn.name)
                 sub = dict(env)
                 t = "void"
                 for e in args:
@@ -464,10 +464,10 @@ def check_module(mod: Module) -> None:
 
             if op == "if":
                 if len(args) not in (2, 3):
-                    raise KfcError("E_ARITY", "if expects 2 or 3 args", fn=fn.name)
+                    raise KscError("E_ARITY", "if expects 2 or 3 args", fn=fn.name)
                 ct = check_expr(args[0], env, allow_impure)
                 if ct != "bool":
-                    raise KfcError("E_TYPE", f"if condition must be bool, got {ct}", fn=fn.name)
+                    raise KscError("E_TYPE", f"if condition must be bool, got {ct}", fn=fn.name)
                 t1 = check_expr(args[1], dict(env), allow_impure)
                 if len(args) == 2:
                     return "void"
@@ -482,10 +482,10 @@ def check_module(mod: Module) -> None:
 
             if op == "while":
                 if len(args) < 2:
-                    raise KfcError("E_ARITY", "while expects cond + body", fn=fn.name)
+                    raise KscError("E_ARITY", "while expects cond + body", fn=fn.name)
                 ct = check_expr(args[0], env, allow_impure)
                 if ct != "bool":
-                    raise KfcError("E_TYPE", f"while cond must be bool, got {ct}", fn=fn.name)
+                    raise KscError("E_TYPE", f"while cond must be bool, got {ct}", fn=fn.name)
                 sub = dict(env)
                 for e in args[1:]:
                     check_expr(e, sub, allow_impure)
@@ -493,13 +493,13 @@ def check_module(mod: Module) -> None:
 
             if op == "for":
                 if len(args) < 2 or not isinstance(args[0], list) or len(args[0]) not in (3, 4):
-                    raise KfcError("E_SYNTAX", "for expects (for (i start end [step]) body...)", fn=fn.name)
+                    raise KscError("E_SYNTAX", "for expects (for (i start end [step]) body...)", fn=fn.name)
                 hdr = args[0]
                 vn = _check_ident(hdr[0], "for var")
                 if check_expr(hdr[1], env, allow_impure) != "i64" or check_expr(hdr[2], env, allow_impure) != "i64":
-                    raise KfcError("E_TYPE", "for start/end must be i64", fn=fn.name)
+                    raise KscError("E_TYPE", "for start/end must be i64", fn=fn.name)
                 if len(hdr) == 4 and check_expr(hdr[3], env, allow_impure) != "i64":
-                    raise KfcError("E_TYPE", "for step must be i64", fn=fn.name)
+                    raise KscError("E_TYPE", "for step must be i64", fn=fn.name)
                 sub = dict(env)
                 sub[vn] = ("i64", False)
                 for e in args[1:]:
@@ -509,170 +509,170 @@ def check_module(mod: Module) -> None:
             if op == "ret":
                 if fn.ret == "void":
                     if args:
-                        raise KfcError("E_TYPE", "void fn ret takes no value", fn=fn.name)
+                        raise KscError("E_TYPE", "void fn ret takes no value", fn=fn.name)
                     return "never"
                 if len(args) != 1:
-                    raise KfcError("E_ARITY", "non-void fn ret expects 1 value", fn=fn.name)
+                    raise KscError("E_ARITY", "non-void fn ret expects 1 value", fn=fn.name)
                 et = check_expr(args[0], env, allow_impure)
                 if et != fn.ret:
-                    raise KfcError("E_TYPE", f"ret expected {fn.ret}, got {et}", fn=fn.name)
+                    raise KscError("E_TYPE", f"ret expected {fn.ret}, got {et}", fn=fn.name)
                 return "never"
 
             if op in ("+", "-", "*", "/"):
                 if len(args) != 2:
-                    raise KfcError("E_ARITY", f"{op} expects 2 args", fn=fn.name)
+                    raise KscError("E_ARITY", f"{op} expects 2 args", fn=fn.name)
                 t1, t2 = check_expr(args[0], env, allow_impure), check_expr(args[1], env, allow_impure)
                 if t1 != t2 or t1 not in ("i64", "f64"):
-                    raise KfcError("E_TYPE", f"{op} requires matching i64|f64, got {t1}, {t2}", fn=fn.name, node=format_sexpr(node)[:80])
+                    raise KscError("E_TYPE", f"{op} requires matching i64|f64, got {t1}, {t2}", fn=fn.name, node=format_sexpr(node)[:80])
                 return t1
 
             if op in ("%", "band", "bor", "bxor", "shl", "shr", "ashr"):
                 if len(args) != 2:
-                    raise KfcError("E_ARITY", f"{op} expects 2 args", fn=fn.name)
+                    raise KscError("E_ARITY", f"{op} expects 2 args", fn=fn.name)
                 t1, t2 = check_expr(args[0], env, allow_impure), check_expr(args[1], env, allow_impure)
                 if t1 != "i64" or t2 != "i64":
-                    raise KfcError("E_TYPE", f"{op} requires i64, got {t1}, {t2}", fn=fn.name, node=format_sexpr(node)[:80])
+                    raise KscError("E_TYPE", f"{op} requires i64, got {t1}, {t2}", fn=fn.name, node=format_sexpr(node)[:80])
                 return "i64"
 
             if op == "bnot":
                 if len(args) != 1 or check_expr(args[0], env, allow_impure) != "i64":
-                    raise KfcError("E_TYPE", "bnot requires 1 i64", fn=fn.name)
+                    raise KscError("E_TYPE", "bnot requires 1 i64", fn=fn.name)
                 return "i64"
 
             if op == "neg":
                 if len(args) != 1:
-                    raise KfcError("E_ARITY", "neg expects 1 arg", fn=fn.name)
+                    raise KscError("E_ARITY", "neg expects 1 arg", fn=fn.name)
                 t1 = check_expr(args[0], env, allow_impure)
                 if t1 not in ("i64", "f64"):
-                    raise KfcError("E_TYPE", f"neg requires i64|f64, got {t1}", fn=fn.name)
+                    raise KscError("E_TYPE", f"neg requires i64|f64, got {t1}", fn=fn.name)
                 return t1
 
             if op in ("<", "<=", ">", ">="):
                 if len(args) != 2:
-                    raise KfcError("E_ARITY", f"{op} expects 2 args", fn=fn.name)
+                    raise KscError("E_ARITY", f"{op} expects 2 args", fn=fn.name)
                 t1, t2 = check_expr(args[0], env, allow_impure), check_expr(args[1], env, allow_impure)
                 if t1 != t2 or t1 not in ("i64", "f64", "u8"):
-                    raise KfcError("E_TYPE", f"{op} requires matching i64|f64|u8, got {t1}, {t2}", fn=fn.name)
+                    raise KscError("E_TYPE", f"{op} requires matching i64|f64|u8, got {t1}, {t2}", fn=fn.name)
                 return "bool"
 
             if op in ("==", "!="):
                 if len(args) != 2:
-                    raise KfcError("E_ARITY", f"{op} expects 2 args", fn=fn.name)
+                    raise KscError("E_ARITY", f"{op} expects 2 args", fn=fn.name)
                 t1, t2 = check_expr(args[0], env, allow_impure), check_expr(args[1], env, allow_impure)
                 if t1 != t2 or t1 not in ("i64", "f64", "u8", "bool"):
-                    raise KfcError("E_TYPE", f"{op} requires matching i64|f64|u8|bool, got {t1}, {t2}", fn=fn.name)
+                    raise KscError("E_TYPE", f"{op} requires matching i64|f64|u8|bool, got {t1}, {t2}", fn=fn.name)
                 return "bool"
 
             if op in ("&&", "||"):
                 if len(args) != 2:
-                    raise KfcError("E_ARITY", f"{op} expects 2 args", fn=fn.name)
+                    raise KscError("E_ARITY", f"{op} expects 2 args", fn=fn.name)
                 if check_expr(args[0], env, allow_impure) != "bool" or check_expr(args[1], env, allow_impure) != "bool":
-                    raise KfcError("E_TYPE", f"{op} requires bool operands", fn=fn.name)
+                    raise KscError("E_TYPE", f"{op} requires bool operands", fn=fn.name)
                 return "bool"
 
             if op == "!":
                 if len(args) != 1 or check_expr(args[0], env, allow_impure) != "bool":
-                    raise KfcError("E_TYPE", "! requires 1 bool", fn=fn.name)
+                    raise KscError("E_TYPE", "! requires 1 bool", fn=fn.name)
                 return "bool"
 
             if op == "i2f":
                 if len(args) != 1 or check_expr(args[0], env, allow_impure) != "i64":
-                    raise KfcError("E_TYPE", "i2f requires i64", fn=fn.name)
+                    raise KscError("E_TYPE", "i2f requires i64", fn=fn.name)
                 return "f64"
             if op == "f2i":
                 if len(args) != 1 or check_expr(args[0], env, allow_impure) != "f64":
-                    raise KfcError("E_TYPE", "f2i requires f64", fn=fn.name)
+                    raise KscError("E_TYPE", "f2i requires f64", fn=fn.name)
                 return "i64"
             if op == "i2u8":
                 if len(args) != 1 or check_expr(args[0], env, allow_impure) != "i64":
-                    raise KfcError("E_TYPE", "i2u8 requires i64", fn=fn.name)
+                    raise KscError("E_TYPE", "i2u8 requires i64", fn=fn.name)
                 return "u8"
             if op == "u82i":
                 if len(args) != 1 or check_expr(args[0], env, allow_impure) != "u8":
-                    raise KfcError("E_TYPE", "u82i requires u8", fn=fn.name)
+                    raise KscError("E_TYPE", "u82i requires u8", fn=fn.name)
                 return "i64"
 
             if op in ("new_u8", "new_i64", "new_f64"):
                 if not allow_impure:
-                    raise KfcError("E_CONTRACT", f"{op} not allowed in pure contract", fn=fn.name)
+                    raise KscError("E_CONTRACT", f"{op} not allowed in pure contract", fn=fn.name)
                 req_eff("alloc", node)
                 if len(args) != 1 or check_expr(args[0], env, allow_impure) != "i64":
-                    raise KfcError("E_TYPE", f"{op} expects 1 i64 length", fn=fn.name)
+                    raise KscError("E_TYPE", f"{op} expects 1 i64 length", fn=fn.name)
                 return {"new_u8": "buf_u8", "new_i64": "buf_i64", "new_f64": "buf_f64"}[op]
 
             if op == "free":
                 if not allow_impure:
-                    raise KfcError("E_CONTRACT", "free not allowed in pure contract", fn=fn.name)
+                    raise KscError("E_CONTRACT", "free not allowed in pure contract", fn=fn.name)
                 req_eff("alloc", node)
                 if len(args) != 1 or check_expr(args[0], env, allow_impure) not in ("buf_u8", "buf_i64", "buf_f64"):
-                    raise KfcError("E_TYPE", "free expects a buffer", fn=fn.name)
+                    raise KscError("E_TYPE", "free expects a buffer", fn=fn.name)
                 return "void"
 
             if op == "get":
                 if len(args) != 2:
-                    raise KfcError("E_ARITY", "get expects (get buf idx)", fn=fn.name)
+                    raise KscError("E_ARITY", "get expects (get buf idx)", fn=fn.name)
                 bt = check_expr(args[0], env, allow_impure)
                 it = check_expr(args[1], env, allow_impure)
                 if it != "i64" or bt not in ("buf_u8", "buf_i64", "buf_f64"):
-                    raise KfcError("E_TYPE", f"get expects (buf, i64), got ({bt}, {it})", fn=fn.name, node=format_sexpr(node)[:80])
+                    raise KscError("E_TYPE", f"get expects (buf, i64), got ({bt}, {it})", fn=fn.name, node=format_sexpr(node)[:80])
                 return {"buf_u8": "u8", "buf_i64": "i64", "buf_f64": "f64"}[bt]
 
             if op == "put":
                 if not allow_impure:
-                    raise KfcError("E_CONTRACT", "put not allowed in pure contract", fn=fn.name)
+                    raise KscError("E_CONTRACT", "put not allowed in pure contract", fn=fn.name)
                 req_eff("write", node)
                 if len(args) != 3:
-                    raise KfcError("E_ARITY", "put expects (put buf idx val)", fn=fn.name)
+                    raise KscError("E_ARITY", "put expects (put buf idx val)", fn=fn.name)
                 bt = check_expr(args[0], env, allow_impure)
                 it = check_expr(args[1], env, allow_impure)
                 vt = check_expr(args[2], env, allow_impure)
                 expected_v = {"buf_u8": "u8", "buf_i64": "i64", "buf_f64": "f64"}.get(bt)
                 if it != "i64" or expected_v is None or vt != expected_v:
-                    raise KfcError("E_TYPE", f"put expects ({bt}, i64, {expected_v}), got ({bt}, {it}, {vt})", fn=fn.name, node=format_sexpr(node)[:80])
+                    raise KscError("E_TYPE", f"put expects ({bt}, i64, {expected_v}), got ({bt}, {it}, {vt})", fn=fn.name, node=format_sexpr(node)[:80])
                 return "void"
 
             if op in ("print_i64", "print_f64"):
                 if not allow_impure:
-                    raise KfcError("E_CONTRACT", f"{op} not allowed in pure contract", fn=fn.name)
+                    raise KscError("E_CONTRACT", f"{op} not allowed in pure contract", fn=fn.name)
                 req_eff("io", node)
                 want = "i64" if op == "print_i64" else "f64"
                 if len(args) != 1 or check_expr(args[0], env, allow_impure) != want:
-                    raise KfcError("E_TYPE", f"{op} expects 1 {want}", fn=fn.name)
+                    raise KscError("E_TYPE", f"{op} expects 1 {want}", fn=fn.name)
                 return "void"
 
             if op in sigs:
                 ptypes, rtype, ceffs = sigs[op]
                 if not allow_impure and ceffs:
-                    raise KfcError("E_CONTRACT", f"Effectful call '{op}' not allowed in pure contract", fn=fn.name)
+                    raise KscError("E_CONTRACT", f"Effectful call '{op}' not allowed in pure contract", fn=fn.name)
                 for eff in sorted(ceffs):
                     req_eff(eff, node)
                 if len(args) != len(ptypes):
-                    raise KfcError("E_ARITY", f"{op} expects {len(ptypes)} args, got {len(args)}", fn=fn.name)
+                    raise KscError("E_ARITY", f"{op} expects {len(ptypes)} args, got {len(args)}", fn=fn.name)
                 for i_a, (a, pt) in enumerate(zip(args, ptypes)):
                     at = check_expr(a, env, allow_impure)
                     if at != pt:
-                        raise KfcError("E_TYPE", f"{op} arg {i_a} expected {pt}, got {at}", fn=fn.name, node=format_sexpr(node)[:80])
+                        raise KscError("E_TYPE", f"{op} arg {i_a} expected {pt}, got {at}", fn=fn.name, node=format_sexpr(node)[:80])
                 return rtype
 
-            raise KfcError("E_UNDEF", f"Unknown function or operator '{op}'", fn=fn.name, node=format_sexpr(node)[:80])
+            raise KscError("E_UNDEF", f"Unknown function or operator '{op}'", fn=fn.name, node=format_sexpr(node)[:80])
 
         entry_env: dict[str, tuple[str, bool]] = {pn: (pt, False) for pn, pt in fn.params}
         for c in fn.pre:
             if check_expr(c, dict(entry_env), allow_impure=False) != "bool":
-                raise KfcError("E_CONTRACT", "pre condition must be bool", fn=fn.name)
+                raise KscError("E_CONTRACT", "pre condition must be bool", fn=fn.name)
         post_env = dict(entry_env)
         if fn.ret != "void":
             post_env["res"] = (fn.ret, False)
         for c in fn.post:
             if check_expr(c, dict(post_env), allow_impure=False) != "bool":
-                raise KfcError("E_CONTRACT", "post condition must be bool", fn=fn.name)
+                raise KscError("E_CONTRACT", "post condition must be bool", fn=fn.name)
 
         body_env = dict(entry_env)
         last_t = "void"
         for e in fn.body:
             last_t = check_expr(e, body_env, allow_impure=True)
         if fn.ret != "void" and last_t not in (fn.ret, "never"):
-            raise KfcError("E_TYPE", f"Function {fn.name} must return {fn.ret}, body ended with {last_t}", fn=fn.name)
+            raise KscError("E_TYPE", f"Function {fn.name} must return {fn.ret}, body ended with {last_t}", fn=fn.name)
 
 
 # ---------------------------------------------------------------------------
@@ -1391,7 +1391,7 @@ def emit_llvm_ir(mod: Module, tier: str = "release") -> str:
 
 def _put_uvar(buf: bytearray, n: int) -> None:
     if n < 0:
-        raise KfcError("E_INTERNAL", f"Negative uvarint: {n}")
+        raise KscError("E_INTERNAL", f"Negative uvarint: {n}")
     while True:
         b = n & 0x7F
         n >>= 7
@@ -1407,7 +1407,7 @@ def _get_uvar(data: bytes, pos: int) -> tuple[int, int]:
     val = 0
     while True:
         if pos >= len(data):
-            raise KfcError("E_VERIFY", "Truncated uvarint in KIDX")
+            raise KscError("E_VERIFY", "Truncated uvarint in KIDX")
         b = data[pos]
         pos += 1
         val |= (b & 0x7F) << shift
@@ -1415,7 +1415,7 @@ def _get_uvar(data: bytes, pos: int) -> tuple[int, int]:
             return val, pos
         shift += 7
         if shift > 63:
-            raise KfcError("E_VERIFY", "Overflow uvarint in KIDX")
+            raise KscError("E_VERIFY", "Overflow uvarint in KIDX")
 
 
 def _put_str(buf: bytearray, s: str) -> None:
@@ -1427,7 +1427,7 @@ def _put_str(buf: bytearray, s: str) -> None:
 def _get_str(data: bytes, pos: int) -> tuple[str, int]:
     ln, pos = _get_uvar(data, pos)
     if pos + ln > len(data):
-        raise KfcError("E_VERIFY", "Truncated string in KIDX")
+        raise KscError("E_VERIFY", "Truncated string in KIDX")
     return data[pos : pos + ln].decode("utf-8"), pos + ln
 
 
@@ -1510,20 +1510,20 @@ def decode_kidx(raw: bytes) -> dict[str, Any]:
     if not raw.startswith(KIDX_MAGIC):
         return json.loads(raw.decode("utf-8"))
     if len(raw) < 12:
-        raise KfcError("E_VERIFY", "Truncated KIDX header")
+        raise KscError("E_VERIFY", "Truncated KIDX header")
     magic, ver, flags, resv, raw_len = struct.unpack("<4sBBHI", raw[:12])
     if magic != KIDX_MAGIC or ver != KIDX_VERSION or resv != 0:
-        raise KfcError("E_VERIFY", f"Invalid KIDX header (ver={ver}, resv={resv})")
+        raise KscError("E_VERIFY", f"Invalid KIDX header (ver={ver}, resv={resv})")
     body = _zstd_single_frame(raw[12:]) if (flags & KIDX_FLAG_ZSTD) else raw[12:]
     if len(body) != raw_len:
-        raise KfcError("E_VERIFY", f"KIDX raw length mismatch: expected {raw_len}, got {len(body)}")
+        raise KscError("E_VERIFY", f"KIDX raw length mismatch: expected {raw_len}, got {len(body)}")
 
     pos = 0
     fmt, pos = _get_str(body, pos)
     lang, pos = _get_str(body, pos)
     mod_name, pos = _get_str(body, pos)
     if pos + 32 > len(body):
-        raise KfcError("E_VERIFY", "Truncated merkle_root in KIDX")
+        raise KscError("E_VERIFY", "Truncated merkle_root in KIDX")
     merkle_root = body[pos : pos + 32].hex()
     pos += 32
     pre_off, pos = _get_uvar(body, pos)
@@ -1551,7 +1551,7 @@ def decode_kidx(raw: bytes) -> dict[str, Any]:
     for _ in range(n_fn):
         fname, pos = _get_str(body, pos)
         if pos + 32 > len(body):
-            raise KfcError("E_VERIFY", "Truncated fn hash in KIDX")
+            raise KscError("E_VERIFY", "Truncated fn hash in KIDX")
         fhash = body[pos : pos + 32].hex()
         pos += 32
         ret = TYPE_LIST[body[pos]]
@@ -1595,7 +1595,7 @@ def decode_kidx(raw: bytes) -> dict[str, Any]:
             cf_ids, ce_ids,
         ))
     if pos != len(body):
-        raise KfcError("E_VERIFY", f"Trailing bytes in KIDX ({len(body) - pos})")
+        raise KscError("E_VERIFY", f"Trailing bytes in KIDX ({len(body) - pos})")
 
     fn_names = [f["name"] for f, _, _ in raw_fns]
     ext_names = [ex["name"] for ex in externs]
@@ -1622,7 +1622,7 @@ def _zstd_single_frame(data: bytes) -> bytes:
     dec = zstd.ZstdDecompressor()
     out = dec.decompress(data)
     if not dec.eof or dec.unused_data:
-        raise KfcError("E_VERIFY", "Invalid or multi-frame zstd slice")
+        raise KscError("E_VERIFY", "Invalid or multi-frame zstd slice")
     return out
 
 
@@ -1683,7 +1683,7 @@ def build_binary(
         cmd = ["clang", *opt_flags, "-Wno-override-module", str(ll_f), *lflags, "-o", str(clean_bin)]
         res = subprocess.run(cmd, capture_output=True, text=True)
         if res.returncode != 0:
-            raise KfcError("E_LLVM", f"clang failed:\n{res.stderr.strip()}")
+            raise KscError("E_LLVM", f"clang failed:\n{res.stderr.strip()}")
         t_cc = time.perf_counter()
 
         clean_secs = kbase.read_elf64_section_list(clean_bin)
@@ -1738,7 +1738,7 @@ def build_binary(
             str(clean_bin), str(out_path),
         ], capture_output=True, text=True)
         if oc.returncode != 0:
-            raise KfcError("E_PACK", f"objcopy failed: {oc.stderr.strip()}")
+            raise KscError("E_PACK", f"objcopy failed: {oc.stderr.strip()}")
         os.chmod(out_path, 0o755)
         t_pack = time.perf_counter()
 
@@ -1810,9 +1810,9 @@ def scope_index(idx: dict[str, Any], target: str | None = None, depth: int = 1, 
         fn_hits = [f["name"] for f in all_fns if f["name"] == target or f["hash"].startswith(target)]
         ext_hits = [e["name"] for e in all_exts if e["name"] == target]
         if not fn_hits and not ext_hits:
-            raise KfcError("E_NOTFOUND", f"No function or extern matching scope '{target}'")
+            raise KscError("E_NOTFOUND", f"No function or extern matching scope '{target}'")
         if len(fn_hits) > 1:
-            raise KfcError("E_AMBIGUOUS", f"Ambiguous scope '{target}': {fn_hits}")
+            raise KscError("E_AMBIGUOUS", f"Ambiguous scope '{target}': {fn_hits}")
         frontier_fns: set[str] = set(fn_hits)
         if ext_hits:
             selected_exts.update(ext_hits)
@@ -1886,9 +1886,9 @@ def unfold_slice(bin_path: Path, target: str) -> dict[str, Any]:
         ast_sh = by_name[".karyon.ast"]
         matches = [fn for fn in idx["functions"] if fn["name"] == target or fn["hash"].startswith(target)]
         if not matches:
-            raise KfcError("E_NOTFOUND", f"No function matching '{target}'")
+            raise KscError("E_NOTFOUND", f"No function matching '{target}'")
         if len(matches) > 1:
-            raise KfcError("E_AMBIGUOUS", f"Ambiguous target '{target}'")
+            raise KscError("E_AMBIGUOUS", f"Ambiguous target '{target}'")
         fn = matches[0]
         raw_z = kbase._pread_exact(fd, ast_sh.sh_offset + fn["ast_offset"], fn["ast_zstd_len"])
         src = _zstd_single_frame(raw_z).decode("utf-8")
@@ -1977,7 +1977,7 @@ def patch_binary(bin_path: Path, target: str, patch_file: Path, out_path: Path) 
     ast_bytes = secs[".karyon.ast"].data
     matches = [fn for fn in idx["functions"] if fn["name"] == target or fn["hash"].startswith(target)]
     if len(matches) != 1:
-        raise KfcError("E_NOTFOUND" if not matches else "E_AMBIGUOUS", f"Target '{target}' matched {len(matches)} functions")
+        raise KscError("E_NOTFOUND" if not matches else "E_AMBIGUOUS", f"Target '{target}' matched {len(matches)} functions")
     victim = matches[0]["name"]
 
     pre_sl = idx["preamble_slice"]
@@ -2050,7 +2050,7 @@ def main() -> int:
             res = patch_binary(args.binary, args.target, args.patch_file, args.output)
             print(json.dumps(res, indent=2))
         return 0
-    except KfcError as exc:
+    except KscError as exc:
         print(json.dumps({"ok": False, "error": exc.to_dict()}, indent=2))
         return 1
 
