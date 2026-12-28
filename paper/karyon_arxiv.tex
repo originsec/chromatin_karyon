@@ -566,7 +566,7 @@ Self-carrying chromatin containers demonstrate that compiled ahead-of-time execu
 \section{Complete Karyon Language Specification (LLM Prompt Reference)}
 \label{app:spec}
 
-Listing~\ref{lst:llmspec} reproduces \texttt{SPEC.md} verbatim (3,762 characters; 1,274 real BPE tokens under \texttt{llama-\allowbreak tokenize}), including the systems extensions (\texttt{kfc.py}, Format~\texttt{2.2-sys}).
+Listing~\ref{lst:llmspec} reproduces \texttt{SPEC.md} verbatim (3,762 characters; 1,274 real BPE tokens under \texttt{llama-\allowbreak tokenize}), including the systems extensions (\texttt{ksc.py}, Format~\texttt{2.2-sys}).
 
 \begin{lstlisting}[basicstyle=\ttfamily\footnotesize,caption={Complete Karyon language specification (\texttt{SPEC.md}, 1,274 real BPE tokens).},label={lst:llmspec}]
 # Karyon Language Spec (Canonical S-Expression Systems Language)
@@ -623,7 +623,7 @@ Identifiers match [A-Za-z_][A-Za-z0-9_]* and must not be reserved keywords/types
   (fn main () i64 (<effects>) ... 0)      ; or (fn main () void (<effects>) ...)
   Call any function with (<fn_name> <arg1> <arg2> ...)
 
-## Systems Extensions (kfc.py -- Format 2.2-sys)
+## Systems Extensions (ksc.py -- Format 2.2-sys)
   Extra types:   buf_i64 (64-bit int buffer) | cstr (NUL-terminated UTF-8 string "...")
   Hex i64 lits:  0x14171F, -0x10 (signed 64-bit i64)
   Extra effects: (sys) for OS/Wayland/PTY/FFI calls (isolated from pure () and (write) fns)

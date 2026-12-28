@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-kfc.py — Karyon Systems Compiler (Format 2.1-sys) for larger native programs like `kfoot`.
+ksc.py — Karyon Systems Compiler (Format 2.1-sys) for larger native programs like `kterm`.
 
 Extends Karyon's canonical S-expression systems language with:
   - `buf_i64` (typed 64-bit integer buffers: `new_i64`, `get`, `put`, `free`)

@@ -1,36 +1,36 @@
-; kfoot.krn — A foot-inspired Wayland Terminal Emulator written in Karyon.
+; kterm.krn — A minimal Wayland Terminal Emulator written in Karyon.
 ;
 ; Architecture:
 ;   - 100% of VT100/xterm/ANSI/UTF-8 parsing, 256-color + 24-bit truecolor SGR,
 ;     cell grid, alternate screen (?1049h/l), 512-line scrollback ring, dirty-row
 ;     tracking, keyboard encoding, and antialiased ARGB8888 pixel blending live here
 ;     in Karyon, statically checked with effect boundaries (), (write), (alloc), (sys).
-;   - Only OS/Wayland/FreeType/PTY C-struct plumbing lives in libkfoot_sys.so.
+;   - Only OS/Wayland/FreeType/PTY C-struct plumbing lives in libkterm_sys.so.
 
-(mod kfoot
-  ; ---- Thin C-ABI platform externs (libkfoot_sys.so) ----
-  (extern sys_font_init ((size_pt i64)) i64 (sys) "kfs_font_init")
-  (extern sys_cell_w () i64 (sys) "kfs_cell_w")
-  (extern sys_cell_h () i64 (sys) "kfs_cell_h")
-  (extern sys_glyph_alpha ((cp i64) (bold i64)) buf_u8 (sys) "kfs_glyph_alpha")
-  (extern sys_win_init ((w i64) (h i64) (title cstr)) i64 (sys) "kfs_win_init")
-  (extern sys_win_w () i64 (sys) "kfs_win_w")
-  (extern sys_win_h () i64 (sys) "kfs_win_h")
-  (extern sys_fb_ptr () buf_u8 (sys) "kfs_fb_ptr")
-  (extern sys_win_should_close () i64 (sys) "kfs_win_should_close")
-  (extern sys_win_resized () i64 (sys) "kfs_win_resized")
-  (extern sys_present ((x i64) (y i64) (w i64) (h i64)) void (sys) "kfs_present")
-  (extern sys_save_png ((path cstr)) i64 (sys) "kfs_save_png")
-  (extern sys_is_headless () i64 (sys) "kfs_is_headless")
-  (extern sys_headless_out () cstr (sys) "kfs_headless_out")
-  (extern sys_pty_spawn ((cols i64) (rows i64)) i64 (sys) "kfs_pty_spawn")
-  (extern sys_pty_resize ((cols i64) (rows i64)) void (sys) "kfs_pty_resize")
-  (extern sys_pty_read ((buf buf_u8) (cap i64)) i64 (write sys) "kfs_pty_read")
-  (extern sys_pty_write ((buf buf_u8) (len i64)) i64 (sys) "kfs_pty_write")
-  (extern sys_pty_alive () i64 (sys) "kfs_pty_alive")
-  (extern sys_poll ((timeout_ms i64)) i64 (sys) "kfs_poll")
-  (extern sys_key_pop ((out_ev buf_i64)) i64 (write sys) "kfs_key_pop")
-  (extern sys_cleanup () void (sys) "kfs_cleanup")
+(mod kterm
+  ; ---- Thin C-ABI platform externs (libkterm_sys.so) ----
+  (extern sys_font_init ((size_pt i64)) i64 (sys) "kts_font_init")
+  (extern sys_cell_w () i64 (sys) "kts_cell_w")
+  (extern sys_cell_h () i64 (sys) "kts_cell_h")
+  (extern sys_glyph_alpha ((cp i64) (bold i64)) buf_u8 (sys) "kts_glyph_alpha")
+  (extern sys_win_init ((w i64) (h i64) (title cstr)) i64 (sys) "kts_win_init")
+  (extern sys_win_w () i64 (sys) "kts_win_w")
+  (extern sys_win_h () i64 (sys) "kts_win_h")
+  (extern sys_fb_ptr () buf_u8 (sys) "kts_fb_ptr")
+  (extern sys_win_should_close () i64 (sys) "kts_win_should_close")
+  (extern sys_win_resized () i64 (sys) "kts_win_resized")
+  (extern sys_present ((x i64) (y i64) (w i64) (h i64)) void (sys) "kts_present")
+  (extern sys_save_png ((path cstr)) i64 (sys) "kts_save_png")
+  (extern sys_is_headless () i64 (sys) "kts_is_headless")
+  (extern sys_headless_out () cstr (sys) "kts_headless_out")
+  (extern sys_pty_spawn ((cols i64) (rows i64)) i64 (sys) "kts_pty_spawn")
+  (extern sys_pty_resize ((cols i64) (rows i64)) void (sys) "kts_pty_resize")
+  (extern sys_pty_read ((buf buf_u8) (cap i64)) i64 (write sys) "kts_pty_read")
+  (extern sys_pty_write ((buf buf_u8) (len i64)) i64 (sys) "kts_pty_write")
+  (extern sys_pty_alive () i64 (sys) "kts_pty_alive")
+  (extern sys_poll ((timeout_ms i64)) i64 (sys) "kts_poll")
+  (extern sys_key_pop ((out_ev buf_i64)) i64 (write sys) "kts_key_pop")
+  (extern sys_cleanup () void (sys) "kts_cleanup")
 
   ; =========================================================================
   ; 1. Pure Theme, Color Palette & Blending Helpers — Effect: ()
@@ -727,7 +727,7 @@
     (let ctrl (!= (band mods 2) 0))
     (let alt (!= (band mods 4) 0))
 
-    ; Shift+PageUp / Shift+PageDown scrollback navigation (like foot!)
+    ; Shift+PageUp / Shift+PageDown scrollback navigation
     (if (&& shift (== sym 0xFF55)) ; PgUp
       (do
         (let step (/ (get st 1) 2))
@@ -810,7 +810,7 @@
     (let pad_y 12)
     (let init_w (+ (* 92 cw) (* pad_x 2)))
     (let init_h (+ (* 28 ch) (* pad_y 2)))
-    (if (== (sys_win_init init_w init_h "kfoot — Karyon Wayland Terminal") 0) (ret 2))
+    (if (== (sys_win_init init_w init_h "kterm — Karyon Wayland Terminal") 0) (ret 2))
 
     (let st (new_i64 32))
     (let cells (new_i64 65536))

@@ -1,9 +1,9 @@
 /*
- * kfoot_sys.c — Thin Wayland + xdg-shell + xkbcommon + FreeType2 + PTY C shim for `kfoot`.
+ * kterm_sys.c — Thin Wayland + xdg-shell + xkbcommon + FreeType2 + PTY C shim for `kterm`.
  *
  * Strictly handles OS/Wayland/font structs and syscalls; contains ZERO terminal emulation,
  * ZERO VT100/ANSI parsing, ZERO cell grid state, and ZERO color/pixel blending (all of that
- * lives in Karyon inside `kfoot.krn`).
+ * lives in Karyon inside `kterm.krn`).
  */
 
 #define _GNU_SOURCE
@@ -33,7 +33,7 @@
 #include "xdg-shell-client-protocol.h"
 
 /* ---- Time ---- */
-int64_t kfs_time_ms(void) {
+int64_t kts_time_ms(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
@@ -73,7 +73,7 @@ static char *find_font_file(const char *pattern_str) {
     return out;
 }
 
-int64_t kfs_font_init(int64_t size_pt) {
+int64_t kts_font_init(int64_t size_pt) {
     if (size_pt < 6 || size_pt > 48) size_pt = 11;
     FcInit();
     if (FT_Init_FreeType(&g_ft) != 0) return 0;
@@ -112,10 +112,10 @@ int64_t kfs_font_init(int64_t size_pt) {
     return 1;
 }
 
-int64_t kfs_cell_w(void) { return g_cell_w; }
-int64_t kfs_cell_h(void) { return g_cell_h; }
+int64_t kts_cell_w(void) { return g_cell_w; }
+int64_t kts_cell_h(void) { return g_cell_h; }
 
-uint8_t *kfs_glyph_alpha(int64_t cp, int64_t bold) {
+uint8_t *kts_glyph_alpha(int64_t cp, int64_t bold) {
     if (cp < 0 || cp > 0x10FFFF) cp = ' ';
     uint64_t key = (((uint64_t)cp << 1) | (bold ? 1ULL : 0ULL)) + 1ULL;
     size_t idx = (size_t)((key * 2654435761ULL) & (GLYPH_CACHE_CAP - 1));
@@ -183,7 +183,7 @@ static void keyq_push(int64_t sym, int64_t mods, const char *u8, int u8len) {
     g_keyq_tail = nxt;
 }
 
-int64_t kfs_key_pop(int64_t *out_ev) {
+int64_t kts_key_pop(int64_t *out_ev) {
     if (g_keyq_head == g_keyq_tail) return 0;
     KeyEvent *e = &g_keyq[g_keyq_head];
     g_keyq_head = (g_keyq_head + 1) % KEYQ_CAP;
@@ -252,7 +252,7 @@ static void alloc_fb(int64_t w, int64_t h) {
     if (g_fb) { munmap(g_fb, g_fb_size); g_fb = NULL; }
     if (g_shm_fd >= 0) { close(g_shm_fd); g_shm_fd = -1; }
 
-    g_shm_fd = memfd_create("kfoot-shm", MFD_CLOEXEC);
+    g_shm_fd = memfd_create("kterm-shm", MFD_CLOEXEC);
     if (g_shm_fd < 0 || ftruncate(g_shm_fd, (off_t)sz) < 0) return;
     g_fb = (uint8_t *)mmap(NULL, sz, PROT_READ | PROT_WRITE, MAP_SHARED, g_shm_fd, 0);
     if (g_fb == MAP_FAILED) { g_fb = NULL; return; }
@@ -300,7 +300,7 @@ static void kbd_key(void *d, struct wl_keyboard *k, uint32_t ser, uint32_t tm, u
             g_rep_ev.mods = g_mods;
             g_rep_ev.utf8_len = n > 4 ? 4 : (n < 0 ? 0 : n);
             memcpy(g_rep_ev.utf8, u8, (size_t)g_rep_ev.utf8_len);
-            g_rep_next_ms = kfs_time_ms() + g_rep_delay;
+            g_rep_next_ms = kts_time_ms() + g_rep_delay;
         }
     } else {
         g_rep_active = false;
@@ -373,20 +373,20 @@ static void reg_global(void *d, struct wl_registry *r, uint32_t name, const char
 static void reg_remove(void *d, struct wl_registry *r, uint32_t n) { (void)d; (void)r; (void)n; }
 static const struct wl_registry_listener g_reg_l = { reg_global, reg_remove };
 
-int64_t kfs_is_headless(void) {
-    const char *e = getenv("KFOOT_HEADLESS");
+int64_t kts_is_headless(void) {
+    const char *e = getenv("KTERM_HEADLESS");
     return (e && e[0] == '1') ? 1 : 0;
 }
 
-const char *kfs_headless_out(void) {
-    const char *e = getenv("KFOOT_HEADLESS_OUT");
-    return (e && e[0]) ? e : "kfoot_headless.png";
+const char *kts_headless_out(void) {
+    const char *e = getenv("KTERM_HEADLESS_OUT");
+    return (e && e[0]) ? e : "kterm_headless.png";
 }
 
-int64_t kfs_win_init(int64_t width, int64_t height, const char *title) {
+int64_t kts_win_init(int64_t width, int64_t height, const char *title) {
     g_win_w = width;
     g_win_h = height;
-    g_headless = kfs_is_headless() != 0;
+    g_headless = kts_is_headless() != 0;
     if (g_headless) {
         alloc_fb(width, height);
         return g_fb ? 1 : 0;
@@ -404,8 +404,8 @@ int64_t kfs_win_init(int64_t width, int64_t height, const char *title) {
     xdg_surface_add_listener(g_xdg_surf, &g_xdg_surf_l, NULL);
     g_toplevel = xdg_surface_get_toplevel(g_xdg_surf);
     xdg_toplevel_add_listener(g_toplevel, &g_top_l, NULL);
-    xdg_toplevel_set_app_id(g_toplevel, "kfoot");
-    xdg_toplevel_set_title(g_toplevel, title ? title : "kfoot");
+    xdg_toplevel_set_app_id(g_toplevel, "kterm");
+    xdg_toplevel_set_title(g_toplevel, title ? title : "kterm");
     wl_surface_commit(g_surf);
 
     while (!g_configured && wl_display_dispatch(g_dpy) != -1) {}
@@ -413,17 +413,17 @@ int64_t kfs_win_init(int64_t width, int64_t height, const char *title) {
     return g_fb ? 1 : 0;
 }
 
-int64_t kfs_win_w(void) { return g_win_w; }
-int64_t kfs_win_h(void) { return g_win_h; }
-uint8_t *kfs_fb_ptr(void) { return g_fb; }
-int64_t kfs_win_should_close(void) { return g_should_close ? 1 : 0; }
-int64_t kfs_win_resized(void) {
+int64_t kts_win_w(void) { return g_win_w; }
+int64_t kts_win_h(void) { return g_win_h; }
+uint8_t *kts_fb_ptr(void) { return g_fb; }
+int64_t kts_win_should_close(void) { return g_should_close ? 1 : 0; }
+int64_t kts_win_resized(void) {
     if (!g_resized) return 0;
     g_resized = false;
     return 1;
 }
 
-void kfs_present(int64_t x, int64_t y, int64_t w, int64_t h) {
+void kts_present(int64_t x, int64_t y, int64_t w, int64_t h) {
     if (g_headless || !g_surf || !g_wl_buf) return;
     wl_surface_attach(g_surf, g_wl_buf, 0, 0);
     wl_surface_damage_buffer(g_surf, (int32_t)x, (int32_t)y, (int32_t)w, (int32_t)h);
@@ -431,7 +431,7 @@ void kfs_present(int64_t x, int64_t y, int64_t w, int64_t h) {
     wl_display_flush(g_dpy);
 }
 
-int64_t kfs_save_png(const char *path) {
+int64_t kts_save_png(const char *path) {
     if (!g_fb || !path) return 0;
     FILE *fp = fopen(path, "wb");
     if (!fp) return 0;
@@ -467,7 +467,7 @@ int64_t kfs_save_png(const char *path) {
 static int g_pty_fd = -1;
 static pid_t g_child_pid = -1;
 
-int64_t kfs_pty_spawn(int64_t cols, int64_t rows) {
+int64_t kts_pty_spawn(int64_t cols, int64_t rows) {
     struct winsize ws = { .ws_row = (unsigned short)rows, .ws_col = (unsigned short)cols,
                           .ws_xpixel = (unsigned short)g_win_w, .ws_ypixel = (unsigned short)g_win_h };
     pid_t pid = forkpty(&g_pty_fd, NULL, NULL, &ws);
@@ -475,7 +475,7 @@ int64_t kfs_pty_spawn(int64_t cols, int64_t rows) {
     if (pid == 0) {
         setenv("TERM", "xterm-256color", 1);
         setenv("COLORTERM", "truecolor", 1);
-        const char *cmd = getenv("KFOOT_CMD");
+        const char *cmd = getenv("KTERM_CMD");
         if (cmd && cmd[0]) {
             execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
         } else {
@@ -491,14 +491,14 @@ int64_t kfs_pty_spawn(int64_t cols, int64_t rows) {
     return 1;
 }
 
-void kfs_pty_resize(int64_t cols, int64_t rows) {
+void kts_pty_resize(int64_t cols, int64_t rows) {
     if (g_pty_fd < 0) return;
     struct winsize ws = { .ws_row = (unsigned short)rows, .ws_col = (unsigned short)cols,
                           .ws_xpixel = (unsigned short)g_win_w, .ws_ypixel = (unsigned short)g_win_h };
     ioctl(g_pty_fd, TIOCSWINSZ, &ws);
 }
 
-int64_t kfs_pty_read(uint8_t *buf, int64_t cap) {
+int64_t kts_pty_read(uint8_t *buf, int64_t cap) {
     if (g_pty_fd < 0) return -1;
     ssize_t n = read(g_pty_fd, buf, (size_t)cap);
     if (n > 0) return (int64_t)n;
@@ -507,13 +507,13 @@ int64_t kfs_pty_read(uint8_t *buf, int64_t cap) {
     return -1;
 }
 
-int64_t kfs_pty_write(const uint8_t *buf, int64_t len) {
+int64_t kts_pty_write(const uint8_t *buf, int64_t len) {
     if (g_pty_fd < 0 || len <= 0) return 0;
     ssize_t n = write(g_pty_fd, buf, (size_t)len);
     return n > 0 ? (int64_t)n : 0;
 }
 
-int64_t kfs_pty_alive(void) {
+int64_t kts_pty_alive(void) {
     if (g_child_pid <= 0) return 0;
     int st = 0;
     pid_t r = waitpid(g_child_pid, &st, WNOHANG);
@@ -521,7 +521,7 @@ int64_t kfs_pty_alive(void) {
     return 1;
 }
 
-int64_t kfs_poll(int64_t timeout_ms) {
+int64_t kts_poll(int64_t timeout_ms) {
     if (!g_headless && g_dpy) {
         while (wl_display_prepare_read(g_dpy) != 0)
             wl_display_dispatch_pending(g_dpy);
@@ -529,7 +529,7 @@ int64_t kfs_poll(int64_t timeout_ms) {
     }
 
     if (g_rep_active && g_rep_rate > 0) {
-        int64_t rem = g_rep_next_ms - kfs_time_ms();
+        int64_t rem = g_rep_next_ms - kts_time_ms();
         if (rem < 0) rem = 0;
         if (rem < timeout_ms) timeout_ms = rem;
     }
@@ -558,16 +558,16 @@ int64_t kfs_poll(int64_t timeout_ms) {
         } else {
             wl_display_cancel_read(g_dpy);
         }
-        if (g_rep_active && g_rep_rate > 0 && kfs_time_ms() >= g_rep_next_ms) {
+        if (g_rep_active && g_rep_rate > 0 && kts_time_ms() >= g_rep_next_ms) {
             keyq_push(g_rep_ev.keysym, g_rep_ev.mods, (const char *)g_rep_ev.utf8, (int)g_rep_ev.utf8_len);
-            g_rep_next_ms = kfs_time_ms() + (1000 / g_rep_rate);
+            g_rep_next_ms = kts_time_ms() + (1000 / g_rep_rate);
         }
     }
     if (rc > 0 && pty_idx >= 0 && (fds[pty_idx].revents & (POLLIN | POLLHUP))) return 1;
     return rc > 0 ? 2 : 0;
 }
 
-void kfs_cleanup(void) {
+void kts_cleanup(void) {
     if (g_pty_fd >= 0) { close(g_pty_fd); g_pty_fd = -1; }
     if (g_child_pid > 0) { kill(g_child_pid, SIGHUP); waitpid(g_child_pid, NULL, WNOHANG); g_child_pid = -1; }
     if (!g_headless && g_dpy) {

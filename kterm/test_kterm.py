@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """
-End-to-end test suite for `kfoot` (Karyon Wayland Terminal Emulator):
+End-to-end test suite for `kterm` (Karyon Wayland Terminal Emulator):
 1. Verifies Format-2.1 self-carrying chromatin ELF64 integrity.
-2. Runs `kfoot` in headless PTY mode executing a rich real shell + VT100/ANSI/UTF-8/truecolor
+2. Runs `kterm` in headless PTY mode executing a rich real shell + VT100/ANSI/UTF-8/truecolor
    showcase and renders `demo_dark.png`.
-3. Tests zero-source offline binary-to-binary patching directly on the compiled `./kfoot` binary
+3. Tests zero-source offline binary-to-binary patching directly on the compiled `./kterm` binary
    (unfolding ONLY `default_bg` = 42/9667 bytes, patching to a warm deep-forest theme, verifying
-   the rebuilt `./kfoot_patched` binary, and rendering `demo_patched.png`).
+   the rebuilt `./kterm_patched` binary, and rendering `demo_patched.png`).
 4. Runs Tier-0 (`--tier fast`) contract verification build too!
 """
 
@@ -17,14 +17,14 @@ import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-KFC = ROOT / "kfc.py"
-BIN = ROOT / "kfoot"
-PATCHED_BIN = ROOT / "kfoot_patched"
+KFC = ROOT / "ksc.py"
+BIN = ROOT / "kterm"
+PATCHED_BIN = ROOT / "kterm_patched"
 
 DEMO_SCRIPT = r"""
 printf '\033[2J\033[H'
 printf '\033[1;38;2;227;168;87m┌────────────────────────────────────────────────────────────────────────────────────────┐\033[0m\n'
-printf '\033[1;38;2;227;168;87m│\033[0m  \033[1;38;2;255;248;242mkfoot\033[0m  \033[2m—\033[0m  \033[38;2;82;183;136mFoot-Inspired Wayland Terminal Emulator Written in Karyon (LLVM -O3)\033[0m        \033[1;38;2;227;168;87m│\033[0m\n'
+printf '\033[1;38;2;227;168;87m│\033[0m  \033[1;38;2;255;248;242mkterm\033[0m  \033[2m—\033[0m  \033[38;2;82;183;136mMinimal Wayland Terminal Emulator Written in Karyon (LLVM -O3)\033[0m              \033[1;38;2;227;168;87m│\033[0m\n'
 printf '\033[1;38;2;227;168;87m└────────────────────────────────────────────────────────────────────────────────────────┘\033[0m\n\n'
 printf '\033[1;36m● System (live PTY):\033[0m  '
 uname -srm
@@ -51,7 +51,7 @@ printf '\033[1;36m● Cursor & Erase:\033[0m     [OLD TEXT WILL BE ERASED]\033[2
 printf '\033[1;36m● Alt Screen (?1049):\033[0m '
 printf '\033[?1049hALT SCREEN TEMP CONTENT\033[?1049l\033[32m✓ Main screen restored cleanly\033[0m\n\n'
 printf '\033[1;33m● Self-Carrying Chromatin ELF64:\033[0m  39 Karyon fns · 9.6 KB zstd AST · \033[1;32m0 B runtime RAM\033[0m\n'
-printf '\033[38;2;139;148;158m  kfoot$ \033[0m\033[1;38;2;88;166;255mpython3 kfc.py unfold ./kfoot default_bg\033[0m   \033[2m# reads 42 / 9,667 B (0.43%%)\033[0m'
+printf '\033[38;2;139;148;158m  kterm$ \033[0m\033[1;38;2;88;166;255mpython3 ksc.py unfold ./kterm default_bg\033[0m   \033[2m# reads 42 / 9,668 B (0.43%%)\033[0m'
 sleep 0.15
 """
 
@@ -61,7 +61,7 @@ def run(cmd: list[str], env: dict[str, str] | None = None) -> subprocess.Complet
 
 
 def main() -> None:
-    print("[1/6] Verifying Format-2.2 binary KIDX chromatin integrity of ./kfoot ...")
+    print("[1/6] Verifying Format-2.2 binary KIDX chromatin integrity of ./kterm ...")
     v1 = json.loads(run(["python3", str(KFC), "verify", str(BIN)]).stdout)
     assert v1["ok"] is True and v1["idx_encoding"] == "kidx-v2-zstd", v1
     assert v1["idx_bytes"] < v1["ast_bytes"], f"Expected binary idx ({v1['idx_bytes']}) < ast ({v1['ast_bytes']})"
@@ -76,11 +76,11 @@ def main() -> None:
     assert "effect=pure shown=13/39_fns 0/22_externs" in sc_pure, sc_pure
     print("      PASS: --scope sgr_apply (7/39 fns, 0 externs), --scope default_bg (7/39 fns, 0 externs), --effect pure (13/39 fns)")
 
-    print("[3/6] Running ./kfoot headless PTY + ANSI/UTF-8/Truecolor render -> demo_dark.png ...")
+    print("[3/6] Running ./kterm headless PTY + ANSI/UTF-8/Truecolor render -> demo_dark.png ...")
     env = dict(os.environ)
-    env["KFOOT_HEADLESS"] = "1"
-    env["KFOOT_HEADLESS_OUT"] = str(ROOT / "demo_dark.png")
-    env["KFOOT_CMD"] = DEMO_SCRIPT
+    env["KTERM_HEADLESS"] = "1"
+    env["KTERM_HEADLESS_OUT"] = str(ROOT / "demo_dark.png")
+    env["KTERM_CMD"] = DEMO_SCRIPT
     run([str(BIN)], env=env)
     assert (ROOT / "demo_dark.png").stat().st_size > 10_000
     print(f"      PASS: demo_dark.png ({(ROOT / 'demo_dark.png').stat().st_size:,} bytes)")
@@ -101,28 +101,28 @@ def main() -> None:
     v2 = json.loads(run(["python3", str(KFC), "verify", str(PATCHED_BIN)]).stdout)
     assert v2["ok"] is True
     env2 = dict(os.environ)
-    env2["KFOOT_HEADLESS"] = "1"
-    env2["KFOOT_HEADLESS_OUT"] = str(ROOT / "demo_patched.png")
-    env2["KFOOT_CMD"] = DEMO_SCRIPT
+    env2["KTERM_HEADLESS"] = "1"
+    env2["KTERM_HEADLESS_OUT"] = str(ROOT / "demo_patched.png")
+    env2["KTERM_CMD"] = DEMO_SCRIPT
     run([str(PATCHED_BIN)], env=env2)
     assert (ROOT / "demo_patched.png").stat().st_size > 10_000
-    print(f"      PASS: kfoot_patched verified ok=true, new merkle=#{v2['merkle_root'][:12]}, demo_patched.png rendered")
+    print(f"      PASS: kterm_patched verified ok=true, new merkle=#{v2['merkle_root'][:12]}, demo_patched.png rendered")
 
     print("[6/6] Testing Tier-0 (contracts active) build & PTY execution ...")
     with tempfile.TemporaryDirectory() as td:
-        t0_bin = Path(td) / "kfoot_t0"
+        t0_bin = Path(td) / "kterm_t0"
         run([
-            "python3", str(KFC), "build", str(ROOT / "kfoot.krn"), "-o", str(t0_bin),
-            "--tier", "fast", "-L", str(ROOT / "sys"), "-l", "kfoot_sys", "--rpath", str(ROOT / "sys"),
+            "python3", str(KFC), "build", str(ROOT / "kterm.krn"), "-o", str(t0_bin),
+            "--tier", "fast", "-L", str(ROOT / "sys"), "-l", "kterm_sys", "--rpath", str(ROOT / "sys"),
         ])
         env3 = dict(os.environ)
-        env3["KFOOT_HEADLESS"] = "1"
-        env3["KFOOT_HEADLESS_OUT"] = str(Path(td) / "t0.png")
-        env3["KFOOT_CMD"] = DEMO_SCRIPT
+        env3["KTERM_HEADLESS"] = "1"
+        env3["KTERM_HEADLESS_OUT"] = str(Path(td) / "t0.png")
+        env3["KTERM_CMD"] = DEMO_SCRIPT
         run([str(t0_bin)], env=env3)
         assert (Path(td) / "t0.png").stat().st_size > 10_000
     print("      PASS: Tier-0 runtime pre/post contracts executed with zero violations!")
-    print("\nALL 6 KFOOT END-TO-END TESTS PASSED!")
+    print("\nALL 6 KTERM END-TO-END TESTS PASSED!")
 
 
 if __name__ == "__main__":
