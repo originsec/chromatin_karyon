@@ -55,6 +55,7 @@ for idx_i, sec in enumerate(section_table):
   - **Rust `merkle_root`:** `sha256(json_compact({"preamble_sha256": sha256(norm(preamble)), "functions": sorted([[name, hash], ...])}))` using `separators=(",", ":")`.
   - **Karyon `2.1`** omits `preamble_slice` and uses scope-safe alpha-normalized 256-bit SHA-256 function hashes (with Tarjan SCC cycle hashing) and `merkle_root = sha256("\n".join(f"{name}:{hash}" for name, hash in sorted(...)))`.
   - **Rattle `2.1-rattle`** adds `"proof_merkle_root"` and `"proofs": [{"name": "Lib.antt", "hash": "<64-hex>", "proof_offset": 0, "proof_zstd_len": 310}]` referencing `.karyon.proof`.
+  - **Compact Binary + Zstd `.karyon.idx` (`2.2-sys`, magic `KIDX`):** For larger modules where raw JSON indexes outgrow `.karyon.ast`, `.karyon.idx` may use the binary `KIDX` v2 encoding instead of JSON (auto-detected by `raw[:4] == b"KIDX"`): a 12-byte header (`<4sBBHI`: magic `b"KIDX"`, version `2`, flags `0x01` = single-frame `zstd -12` body, reserved `0`, `raw_body_len`) followed by a dense binary table using 1-byte type tags, 1-byte effect bitmasks, raw 32-byte binary SHA-256 hashes, `uleb128` varints, and integer-indexed static call-graph adjacency lists (`calls_fns`, `calls_externs`). This shrinks `.karyon.idx` by ~5.7× vs. equivalent JSON and enables call-graph-scoped inspection (`inspect --agent --scope <fn_or_hash> --depth <N>` and `--effect <pure|alloc|write|io|sys>`).
 - **`.karyon.prov` (`2.1-rust`):**
   ```json
   {

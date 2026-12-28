@@ -566,9 +566,9 @@ Self-carrying chromatin containers demonstrate that compiled ahead-of-time execu
 \section{Complete Karyon Language Specification (LLM Prompt Reference)}
 \label{app:spec}
 
-Listing~\ref{lst:llmspec} reproduces \texttt{SPEC.md} verbatim (3,083 characters; 1,018 real BPE tokens under \texttt{llama-\allowbreak tokenize}).
+Listing~\ref{lst:llmspec} reproduces \texttt{SPEC.md} verbatim (3,762 characters; 1,274 real BPE tokens under \texttt{llama-\allowbreak tokenize}), including the systems extensions (\texttt{kfc.py}, Format~\texttt{2.2-sys}).
 
-\begin{lstlisting}[basicstyle=\ttfamily\footnotesize,caption={Complete Karyon language specification (\texttt{SPEC.md}, 1,018 real BPE tokens).},label={lst:llmspec}]
+\begin{lstlisting}[basicstyle=\ttfamily\footnotesize,caption={Complete Karyon language specification (\texttt{SPEC.md}, 1,274 real BPE tokens).},label={lst:llmspec}]
 # Karyon Language Spec (Canonical S-Expression Systems Language)
 Write exactly one top-level module: (mod <name> <fn>...)
 Comments start with ';' to end of line. No infix operators, no implicit casts.
@@ -622,14 +622,23 @@ Identifiers match [A-Za-z_][A-Za-z0-9_]* and must not be reserved keywords/types
 ## Entrypoint & Function Calls
   (fn main () i64 (<effects>) ... 0)      ; or (fn main () void (<effects>) ...)
   Call any function with (<fn_name> <arg1> <arg2> ...)
+
+## Systems Extensions (kfc.py -- Format 2.2-sys)
+  Extra types:   buf_i64 (64-bit int buffer) | cstr (NUL-terminated UTF-8 string "...")
+  Hex i64 lits:  0x14171F, -0x10 (signed 64-bit i64)
+  Extra effects: (sys) for OS/Wayland/PTY/FFI calls (isolated from pure () and (write) fns)
+  Bitwise i64:   (band a b) (bor a b) (bxor a b) (shl a b) (shr a b) (ashr a b) (bnot a)
+  buf_i64 ops:   (new_i64 <len>) -> buf_i64 [alloc] | (get/put/free) work on buf_i64
+  C-ABI FFI:     (extern <name> ((<p> <type>)...) <ret_type> (<effects>...) "<c_symbol>")
+                 Link flags are stored in .karyon.prov so offline binary patch replays them.
 \end{lstlisting}
 
 \section{Self-Carrying Chromatin Container Specification (Agent Prompt Reference)}
 \label{app:containerspec}
 
-Listing~\ref{lst:containerspec} summarizes the prompt-ready container specification (full 7,691-byte / 2,376-token \texttt{CONTAINER\_SPEC.md} in the repository) that allows a coding agent to inspect, lazily unfold, verify, and repack self-carrying chromatin binaries without external helper scripts.
+Listing~\ref{lst:containerspec} summarizes the prompt-ready container specification (full 8,471-byte / 2,631-token \texttt{CONTAINER\_SPEC.md} in the repository) that allows a coding agent to inspect, lazily unfold, verify, and repack self-carrying chromatin binaries without external helper scripts.
 
-\begin{lstlisting}[basicstyle=\ttfamily\scriptsize,caption={Condensed reference of the format-agnostic Self-Carrying Chromatin Container specification (full 2,376-token \texttt{CONTAINER\_SPEC.md} in repository).},label={lst:containerspec}]
+\begin{lstlisting}[basicstyle=\ttfamily\scriptsize,caption={Condensed reference of the format-agnostic Self-Carrying Chromatin Container specification (full 2,631-token \texttt{CONTAINER\_SPEC.md} in repository).},label={lst:containerspec}]
 # Self-Carrying Chromatin Container Specification (Format 2.1)
 Embeds four non-loadable (0 B runtime RAM) logical sections inside any executable:
   karyon.idx   (JSON)  -- Seekable interface index + (ast_offset, ast_zstd_len) pointers
@@ -669,6 +678,10 @@ ELF64 Wire Protocol (Formats 2.1 / 2.1-rust / 2.1-rattle):
    target in the binary's native language, compile with native compiler + opt_flags,
    recompute alloc_sections_sha256 & merkle_root, zstd-12 compress each slice,
    attach via objcopy --add-section ... --set-section-flags ...=contents,readonly.
+7. Binary Index & Call-Graph Scoping (Format 2.2-sys, magic KIDX):
+   12-byte header (<4sBBHI: "KIDX", v2, flags=1 zstd-12, resv=0, raw_len) + dense
+   binary table (1-byte type tags, effect bitmasks, raw 32-byte SHA-256, uleb128,
+   integer call-graph edges) enabling --scope <fn> --depth <N> & --effect queries.
 \end{lstlisting}
 
 \end{document}

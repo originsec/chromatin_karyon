@@ -51,3 +51,12 @@ Identifiers match [A-Za-z_][A-Za-z0-9_]* and must not be reserved keywords/types
 ## Entrypoint & Function Calls
   (fn main () i64 (<effects>) ... 0)      ; or (fn main () void (<effects>) ...)
   Call any function with (<fn_name> <arg1> <arg2> ...)
+
+## Systems Extensions (kfc.py — Format 2.2-sys)
+  Extra types:   buf_i64 (typed 64-bit int buffer) | cstr (NUL-terminated UTF-8 string literal "...")
+  Hex i64 lits:  0x14171F, -0x10 (signed 64-bit i64)
+  Extra effects: (sys) for OS/Wayland/PTY/FFI calls (statically isolated from pure () and (write) fns)
+  Bitwise i64:   (band a b) (bor a b) (bxor a b) (shl a b) (shr a b) (ashr a b) (bnot a)
+  buf_i64 ops:   (new_i64 <len>) -> buf_i64 [alloc] | (get/put/free) work uniformly on buf_i64
+  C-ABI FFI:     (extern <name> ((<p> <type>)...) <ret_type> (<effects>...) "<c_symbol>")
+                 Link flags are persisted in .karyon.prov so offline binary `patch` replays them.

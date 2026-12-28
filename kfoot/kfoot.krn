@@ -1,0 +1,880 @@
+; kfoot.krn — A foot-inspired Wayland Terminal Emulator written in Karyon.
+;
+; Architecture:
+;   - 100% of VT100/xterm/ANSI/UTF-8 parsing, 256-color + 24-bit truecolor SGR,
+;     cell grid, alternate screen (?1049h/l), 512-line scrollback ring, dirty-row
+;     tracking, keyboard encoding, and antialiased ARGB8888 pixel blending live here
+;     in Karyon, statically checked with effect boundaries (), (write), (alloc), (sys).
+;   - Only OS/Wayland/FreeType/PTY C-struct plumbing lives in libkfoot_sys.so.
+
+(mod kfoot
+  ; ---- Thin C-ABI platform externs (libkfoot_sys.so) ----
+  (extern sys_font_init ((size_pt i64)) i64 (sys) "kfs_font_init")
+  (extern sys_cell_w () i64 (sys) "kfs_cell_w")
+  (extern sys_cell_h () i64 (sys) "kfs_cell_h")
+  (extern sys_glyph_alpha ((cp i64) (bold i64)) buf_u8 (sys) "kfs_glyph_alpha")
+  (extern sys_win_init ((w i64) (h i64) (title cstr)) i64 (sys) "kfs_win_init")
+  (extern sys_win_w () i64 (sys) "kfs_win_w")
+  (extern sys_win_h () i64 (sys) "kfs_win_h")
+  (extern sys_fb_ptr () buf_u8 (sys) "kfs_fb_ptr")
+  (extern sys_win_should_close () i64 (sys) "kfs_win_should_close")
+  (extern sys_win_resized () i64 (sys) "kfs_win_resized")
+  (extern sys_present ((x i64) (y i64) (w i64) (h i64)) void (sys) "kfs_present")
+  (extern sys_save_png ((path cstr)) i64 (sys) "kfs_save_png")
+  (extern sys_is_headless () i64 (sys) "kfs_is_headless")
+  (extern sys_headless_out () cstr (sys) "kfs_headless_out")
+  (extern sys_pty_spawn ((cols i64) (rows i64)) i64 (sys) "kfs_pty_spawn")
+  (extern sys_pty_resize ((cols i64) (rows i64)) void (sys) "kfs_pty_resize")
+  (extern sys_pty_read ((buf buf_u8) (cap i64)) i64 (write sys) "kfs_pty_read")
+  (extern sys_pty_write ((buf buf_u8) (len i64)) i64 (sys) "kfs_pty_write")
+  (extern sys_pty_alive () i64 (sys) "kfs_pty_alive")
+  (extern sys_poll ((timeout_ms i64)) i64 (sys) "kfs_poll")
+  (extern sys_key_pop ((out_ev buf_i64)) i64 (write sys) "kfs_key_pop")
+  (extern sys_cleanup () void (sys) "kfs_cleanup")
+
+  ; =========================================================================
+  ; 1. Pure Theme, Color Palette & Blending Helpers — Effect: ()
+  ; =========================================================================
+
+  (fn default_fg () i64 ()
+    0xECE7DF)
+
+  (fn default_bg () i64 ()
+    0x14171F)
+
+  (fn cursor_rgb () i64 ()
+    0xE3A857)
+
+  (fn clamp_i64 ((v i64) (lo i64) (hi i64)) i64 ()
+    (pre (<= lo hi))
+    (post (&& (>= res lo) (<= res hi)))
+    (if (< v lo) lo (if (> v hi) hi v)))
+
+  (fn ansi16_rgb ((idx i64)) i64 ()
+    (pre (&& (>= idx 0) (< idx 16)))
+    (if (== idx 0)  0x1E232E
+    (if (== idx 1)  0xE06C75
+    (if (== idx 2)  0x52B788
+    (if (== idx 3)  0xE3A857
+    (if (== idx 4)  0x58A6FF
+    (if (== idx 5)  0xBC8CFF
+    (if (== idx 6)  0x56C7C7
+    (if (== idx 7)  0xD0D7DE
+    (if (== idx 8)  0x5C677A
+    (if (== idx 9)  0xF4848C
+    (if (== idx 10) 0x74D3A5
+    (if (== idx 11) 0xF3C476
+    (if (== idx 12) 0x79C0FF
+    (if (== idx 13) 0xD2A8FF
+    (if (== idx 14) 0x7AE0E0
+                    0xFFF8F2))))))))))))))))
+
+  (fn cube_level ((c i64)) i64 ()
+    (pre (&& (>= c 0) (< c 6)))
+    (if (== c 0) 0 (+ 55 (* c 40))))
+
+  (fn xterm256_rgb ((idx i64)) i64 ()
+    (let i (clamp_i64 idx 0 255))
+    (if (< i 16)
+      (ret (ansi16_rgb i)))
+    (if (< i 232)
+      (do
+        (let c (- i 16))
+        (let r (cube_level (/ c 36)))
+        (let g (cube_level (% (/ c 6) 6)))
+        (let b (cube_level (% c 6)))
+        (ret (bor (shl r 16) (bor (shl g 8) b)))))
+    (let gray (+ 8 (* (- i 232) 10)))
+    (bor (shl gray 16) (bor (shl gray 8) gray)))
+
+  (fn dim_rgb ((rgb i64)) i64 ()
+    (let r (/ (* (band (shr rgb 16) 255) 2) 3))
+    (let g (/ (* (band (shr rgb 8) 255) 2) 3))
+    (let b (/ (* (band rgb 255) 2) 3))
+    (bor (shl r 16) (bor (shl g 8) b)))
+
+  (fn blend_chan ((bg i64) (fg i64) (a i64)) i64 ()
+    (pre (&& (>= a 0) (<= a 255)))
+    (post (&& (>= res 0) (<= res 255)))
+    (/ (+ (+ (* bg (- 255 a)) (* fg a)) 127) 255))
+
+  (fn pack_meta ((cp i64) (attrs i64)) i64 ()
+    (bor (band cp 0x1FFFFF) (shl (band attrs 255) 32)))
+
+  (fn pack_colors ((fg i64) (bg i64)) i64 ()
+    (bor (band fg 0xFFFFFF) (shl (band bg 0xFFFFFF) 32)))
+
+  (fn cell_offset ((row i64) (col i64)) i64 ()
+    (* (+ (* row 256) col) 2))
+
+  ; =========================================================================
+  ; 2. Cell Grid, Scrollback Ring & Dirty Tracking — Effect: (write)
+  ; =========================================================================
+
+  (fn mark_row_dirty ((dirty buf_u8) (row i64)) void (write)
+    (if (&& (>= row 0) (< row 128))
+      (put dirty row (i2u8 1))))
+
+  (fn mark_all_dirty ((st buf_i64) (dirty buf_u8)) void (write)
+    (let rows (get st 1))
+    (for (r 0 rows)
+      (put dirty r (i2u8 1)))
+    (put st 30 1))
+
+  (fn clear_cells_range ((cells buf_i64) (dirty buf_u8) (row i64) (c0 i64) (c1 i64) (fg i64) (bg i64)) void (write)
+    (let m (pack_meta 32 0))
+    (let col_p (pack_colors fg bg))
+    (for (c c0 c1)
+      (let off (cell_offset row c))
+      (put cells off m)
+      (put cells (+ off 1) col_p))
+    (mark_row_dirty dirty row))
+
+  (fn clear_row ((st buf_i64) (cells buf_i64) (dirty buf_u8) (row i64)) void (write)
+    (clear_cells_range cells dirty row 0 (get st 0) (get st 6) (get st 7)))
+
+  (fn sb_push_row ((st buf_i64) (cells buf_i64) (sb_cells buf_i64) (row i64)) void (write)
+    (let head (get st 21))
+    (let slen (get st 22))
+    (let cols (get st 0))
+    (for (c 0 cols)
+      (let src_off (cell_offset row c))
+      (let dst_off (cell_offset head c))
+      (put sb_cells dst_off (get cells src_off))
+      (put sb_cells (+ dst_off 1) (get cells (+ src_off 1))))
+    (put st 21 (% (+ head 1) 512))
+    (if (< slen 512)
+      (put st 22 (+ slen 1))))
+
+  (fn copy_row ((cells buf_i64) (cols i64) (dst_r i64) (src_r i64)) void (write)
+    (for (c 0 cols)
+      (let so (cell_offset src_r c))
+      (let doff (cell_offset dst_r c))
+      (put cells doff (get cells so))
+      (put cells (+ doff 1) (get cells (+ so 1)))))
+
+  (fn scroll_up_region ((st buf_i64) (cells buf_i64) (sb_cells buf_i64) (dirty buf_u8) (top i64) (bot i64) (n i64)) void (write)
+    (let cols (get st 0))
+    (let span (+ (- bot top) 1))
+    (let count (clamp_i64 n 1 span))
+    ; Save evicted top rows into scrollback when scrolling the main screen from row 0
+    (if (&& (== top 0) (== (get st 18) 0))
+      (for (k 0 count)
+        (sb_push_row st cells sb_cells (+ top k))))
+    (for (r top (- (+ bot 1) count))
+      (copy_row cells cols r (+ r count))
+      (mark_row_dirty dirty r))
+    (for (r (+ (- bot count) 1) (+ bot 1))
+      (clear_row st cells dirty r)))
+
+  (fn scroll_down_region ((st buf_i64) (cells buf_i64) (dirty buf_u8) (top i64) (bot i64) (n i64)) void (write)
+    (let cols (get st 0))
+    (let span (+ (- bot top) 1))
+    (let count (clamp_i64 n 1 span))
+    (for (r bot (- (+ top count) 1) -1)
+      (copy_row cells cols r (- r count))
+      (mark_row_dirty dirty r))
+    (for (r top (+ top count))
+      (clear_row st cells dirty r)))
+
+  (fn insert_chars ((st buf_i64) (cells buf_i64) (dirty buf_u8) (n i64)) void (write)
+    (let cols (get st 0))
+    (let cx (get st 2))
+    (let cy (get st 3))
+    (let count (clamp_i64 n 1 (- cols cx)))
+    (for (c (- cols 1) (- (+ cx count) 1) -1)
+      (let so (cell_offset cy (- c count)))
+      (let doff (cell_offset cy c))
+      (put cells doff (get cells so))
+      (put cells (+ doff 1) (get cells (+ so 1))))
+    (clear_cells_range cells dirty cy cx (+ cx count) (get st 6) (get st 7)))
+
+  (fn delete_chars ((st buf_i64) (cells buf_i64) (dirty buf_u8) (n i64)) void (write)
+    (let cols (get st 0))
+    (let cx (get st 2))
+    (let cy (get st 3))
+    (let count (clamp_i64 n 1 (- cols cx)))
+    (for (c cx (- cols count))
+      (let so (cell_offset cy (+ c count)))
+      (let doff (cell_offset cy c))
+      (put cells doff (get cells so))
+      (put cells (+ doff 1) (get cells (+ so 1))))
+    (clear_cells_range cells dirty cy (- cols count) cols (get st 6) (get st 7)))
+
+  (fn swap_alt_screen ((st buf_i64) (cells buf_i64) (alt_cells buf_i64) (dirty buf_u8) (enter i64)) void (write)
+    (let cur (get st 18))
+    (if (== cur enter) (ret))
+    (let cols (get st 0))
+    (let rows (get st 1))
+    (for (r 0 rows)
+      (for (c 0 cols)
+        (let off (cell_offset r c))
+        (let m0 (get cells off))
+        (let c0 (get cells (+ off 1)))
+        (put cells off (get alt_cells off))
+        (put cells (+ off 1) (get alt_cells (+ off 1)))
+        (put alt_cells off m0)
+        (put alt_cells (+ off 1) c0)))
+    (put st 18 enter)
+    (put st 23 0)
+    (if (== enter 1)
+      (do
+        (put st 4 (get st 2))
+        (put st 5 (get st 3))
+        (put st 2 0)
+        (put st 3 0)
+        (for (r 0 rows) (clear_row st cells dirty r)))
+      (do
+        (put st 2 (clamp_i64 (get st 4) 0 (- cols 1)))
+        (put st 3 (clamp_i64 (get st 5) 0 (- rows 1)))))
+    (mark_all_dirty st dirty))
+
+  (fn term_reset ((st buf_i64) (cells buf_i64) (dirty buf_u8)) void (write)
+    (let rows (get st 1))
+    (put st 2 0)
+    (put st 3 0)
+    (put st 4 0)
+    (put st 5 0)
+    (put st 6 (default_fg))
+    (put st 7 (default_bg))
+    (put st 8 0)
+    (put st 9 0)
+    (put st 10 (- rows 1))
+    (put st 11 0)
+    (put st 12 0)
+    (put st 13 -1)
+    (put st 14 0)
+    (put st 15 0)
+    (put st 16 0)
+    (put st 17 1)
+    (put st 19 0)
+    (put st 20 0)
+    (put st 23 0)
+    (for (r 0 rows) (clear_row st cells dirty r))
+    (mark_all_dirty st dirty))
+
+  ; =========================================================================
+  ; 3. VT100 / xterm / ANSI SGR + CSI + UTF-8 Parser — Effect: (write)
+  ; =========================================================================
+
+  (fn csi_param ((params buf_i64) (nparams i64) (idx i64) (defv i64)) i64 ()
+    (if (>= idx nparams)
+      defv
+      (do
+        (let v (get params idx))
+        (if (<= v 0) defv v))))
+
+  (fn sgr_apply ((st buf_i64) (params buf_i64)) void (write)
+    (let np (get st 12))
+    (if (== np 0)
+      (do
+        (put st 6 (default_fg))
+        (put st 7 (default_bg))
+        (put st 8 0)
+        (ret)))
+    (mut i 0)
+    (while (< i np)
+      (let p (get params i))
+      (if (== p 0)
+        (do (put st 6 (default_fg)) (put st 7 (default_bg)) (put st 8 0))
+      (if (== p 1)  (put st 8 (bor (get st 8) 1))
+      (if (== p 2)  (put st 8 (bor (get st 8) 2))
+      (if (== p 4)  (put st 8 (bor (get st 8) 4))
+      (if (== p 7)  (put st 8 (bor (get st 8) 8))
+      (if (== p 22) (put st 8 (band (get st 8) (bnot 3)))
+      (if (== p 24) (put st 8 (band (get st 8) (bnot 4)))
+      (if (== p 27) (put st 8 (band (get st 8) (bnot 8)))
+      (if (&& (>= p 30) (<= p 37)) (put st 6 (ansi16_rgb (- p 30)))
+      (if (== p 39) (put st 6 (default_fg))
+      (if (&& (>= p 40) (<= p 47)) (put st 7 (ansi16_rgb (- p 40)))
+      (if (== p 49) (put st 7 (default_bg))
+      (if (&& (>= p 90) (<= p 97)) (put st 6 (ansi16_rgb (+ (- p 90) 8)))
+      (if (&& (>= p 100) (<= p 107)) (put st 7 (ansi16_rgb (+ (- p 100) 8)))
+      (if (|| (== p 38) (== p 48))
+        (do
+          (let is_fg (== p 38))
+          (if (< (+ i 1) np)
+            (do
+              (let mode (get params (+ i 1)))
+              (if (&& (== mode 5) (< (+ i 2) np))
+                (do
+                  (let rgb (xterm256_rgb (get params (+ i 2))))
+                  (if is_fg (put st 6 rgb) (put st 7 rgb))
+                  (set i (+ i 2)))
+              (if (&& (== mode 2) (< (+ i 4) np))
+                (do
+                  (let r (clamp_i64 (get params (+ i 2)) 0 255))
+                  (let g (clamp_i64 (get params (+ i 3)) 0 255))
+                  (let b (clamp_i64 (get params (+ i 4)) 0 255))
+                  (let rgb (bor (shl r 16) (bor (shl g 8) b)))
+                  (if is_fg (put st 6 rgb) (put st 7 rgb))
+                  (set i (+ i 4)))))))))
+      ))))))))))))))
+      (set i (+ i 1))))
+
+  (fn csi_dispatch ((st buf_i64) (cells buf_i64) (alt_cells buf_i64) (sb_cells buf_i64) (dirty buf_u8) (params buf_i64) (fb i64)) void (write)
+    (let cols (get st 0))
+    (let rows (get st 1))
+    (let cx (get st 2))
+    (let cy (get st 3))
+    (let top (get st 9))
+    (let bot (get st 10))
+    (let np (get st 12))
+    (let priv (get st 14))
+
+    ; DEC private modes (?h / ?l)
+    (if (&& (== priv 1) (|| (== fb 104) (== fb 108)))
+      (do
+        (let on (if (== fb 104) 1 0))
+        (for (i 0 np)
+          (let m (get params i))
+          (if (== m 25) (put st 17 on))
+          (if (== m 1)  (put st 20 on))
+          (if (|| (== m 1049) (|| (== m 1047) (== m 47)))
+            (swap_alt_screen st cells alt_cells dirty on)))
+        (ret)))
+
+    ; SGR ('m' = 109)
+    (if (== fb 109) (do (sgr_apply st params) (ret)))
+
+    ; Cursor movement clears wrap_pending
+    (put st 19 0)
+    (if (== fb 65) ; 'A' CUU
+      (do (put st 3 (clamp_i64 (- cy (csi_param params np 0 1)) top bot)) (ret)))
+    (if (== fb 66) ; 'B' CUD
+      (do (put st 3 (clamp_i64 (+ cy (csi_param params np 0 1)) top bot)) (ret)))
+    (if (== fb 67) ; 'C' CUF
+      (do (put st 2 (clamp_i64 (+ cx (csi_param params np 0 1)) 0 (- cols 1))) (ret)))
+    (if (== fb 68) ; 'D' CUB
+      (do (put st 2 (clamp_i64 (- cx (csi_param params np 0 1)) 0 (- cols 1))) (ret)))
+    (if (== fb 69) ; 'E' CNL
+      (do (put st 2 0) (put st 3 (clamp_i64 (+ cy (csi_param params np 0 1)) top bot)) (ret)))
+    (if (== fb 70) ; 'F' CPL
+      (do (put st 2 0) (put st 3 (clamp_i64 (- cy (csi_param params np 0 1)) top bot)) (ret)))
+    (if (== fb 71) ; 'G' CHA
+      (do (put st 2 (clamp_i64 (- (csi_param params np 0 1) 1) 0 (- cols 1))) (ret)))
+    (if (|| (== fb 72) (== fb 102)) ; 'H'/'f' CUP
+      (do
+        (let r (- (csi_param params np 0 1) 1))
+        (let c (- (csi_param params np 1 1) 1))
+        (put st 3 (clamp_i64 r 0 (- rows 1)))
+        (put st 2 (clamp_i64 c 0 (- cols 1)))
+        (ret)))
+    (if (== fb 100) ; 'd' VPA
+      (do (put st 3 (clamp_i64 (- (csi_param params np 0 1) 1) 0 (- rows 1))) (ret)))
+
+    ; Erase in Display ('J' = 74)
+    (if (== fb 74)
+      (do
+        (let mode (if (> np 0) (get params 0) 0))
+        (if (== mode 0)
+          (do
+            (clear_cells_range cells dirty cy cx cols (get st 6) (get st 7))
+            (for (r (+ cy 1) rows) (clear_row st cells dirty r)))
+        (if (== mode 1)
+          (do
+            (for (r 0 cy) (clear_row st cells dirty r))
+            (clear_cells_range cells dirty cy 0 (+ cx 1) (get st 6) (get st 7)))
+        (if (|| (== mode 2) (== mode 3))
+          (do
+            (for (r 0 rows) (clear_row st cells dirty r))
+            (if (== mode 3) (do (put st 21 0) (put st 22 0) (put st 23 0)))))))
+        (ret)))
+
+    ; Erase in Line ('K' = 75)
+    (if (== fb 75)
+      (do
+        (let mode (if (> np 0) (get params 0) 0))
+        (if (== mode 0) (clear_cells_range cells dirty cy cx cols (get st 6) (get st 7))
+        (if (== mode 1) (clear_cells_range cells dirty cy 0 (+ cx 1) (get st 6) (get st 7))
+        (if (== mode 2) (clear_row st cells dirty cy))))
+        (ret)))
+
+    ; Erase chars ('X' = 88)
+    (if (== fb 88)
+      (do
+        (let n (csi_param params np 0 1))
+        (clear_cells_range cells dirty cy cx (clamp_i64 (+ cx n) cx cols) (get st 6) (get st 7))
+        (ret)))
+
+    ; Insert/Delete Lines ('L'=76, 'M'=77) & Chars ('@'=64, 'P'=80)
+    (if (== fb 76) (do (if (&& (>= cy top) (<= cy bot)) (scroll_down_region st cells dirty cy bot (csi_param params np 0 1))) (ret)))
+    (if (== fb 77) (do (if (&& (>= cy top) (<= cy bot)) (scroll_up_region st cells sb_cells dirty cy bot (csi_param params np 0 1))) (ret)))
+    (if (== fb 64) (do (insert_chars st cells dirty (csi_param params np 0 1)) (ret)))
+    (if (== fb 80) (do (delete_chars st cells dirty (csi_param params np 0 1)) (ret)))
+
+    ; Scroll Up/Down ('S'=83, 'T'=84)
+    (if (== fb 83) (do (scroll_up_region st cells sb_cells dirty top bot (csi_param params np 0 1)) (ret)))
+    (if (== fb 84) (do (scroll_down_region st cells dirty top bot (csi_param params np 0 1)) (ret)))
+
+    ; Scroll Region ('r' = 114, DECSTBM)
+    (if (== fb 114)
+      (do
+        (let t0 (- (csi_param params np 0 1) 1))
+        (let b0 (- (csi_param params np 1 rows) 1))
+        (let nt (clamp_i64 t0 0 (- rows 2)))
+        (let nb (clamp_i64 b0 (+ nt 1) (- rows 1)))
+        (put st 9 nt)
+        (put st 10 nb)
+        (put st 2 0)
+        (put st 3 0)
+        (ret)))
+
+    ; Save / Restore cursor ('s'=115, 'u'=117)
+    (if (== fb 115) (do (put st 4 cx) (put st 5 cy) (ret)))
+    (if (== fb 117) (do (put st 2 (clamp_i64 (get st 4) 0 (- cols 1))) (put st 3 (clamp_i64 (get st 5) 0 (- rows 1))) (ret))))
+
+  (fn term_newline ((st buf_i64) (cells buf_i64) (sb_cells buf_i64) (dirty buf_u8)) void (write)
+    (let cy (get st 3))
+    (let top (get st 9))
+    (let bot (get st 10))
+    (put st 19 0)
+    (if (== cy bot)
+      (scroll_up_region st cells sb_cells dirty top bot 1)
+      (if (< cy (- (get st 1) 1))
+        (put st 3 (+ cy 1)))))
+
+  (fn term_put_cp ((st buf_i64) (cells buf_i64) (sb_cells buf_i64) (dirty buf_u8) (cp i64)) void (write)
+    (let cols (get st 0))
+    (if (== (get st 19) 1)
+      (do
+        (put st 2 0)
+        (term_newline st cells sb_cells dirty)))
+    (let cx (get st 2))
+    (let cy (get st 3))
+    (let off (cell_offset cy cx))
+    (put cells off (pack_meta cp (get st 8)))
+    (put cells (+ off 1) (pack_colors (get st 6) (get st 7)))
+    (mark_row_dirty dirty cy)
+    (if (>= (+ cx 1) cols)
+      (put st 19 1)
+      (put st 2 (+ cx 1))))
+
+  (fn term_feed_byte ((st buf_i64) (cells buf_i64) (alt_cells buf_i64) (sb_cells buf_i64) (dirty buf_u8) (params buf_i64) (b i64)) void (write)
+    (let vst (get st 11))
+
+    ; State 3: OSC (consume until BEL=7 or ESC=27)
+    (if (== vst 3)
+      (do
+        (if (== b 7) (put st 11 0)
+        (if (== b 27) (put st 11 4)))
+        (ret)))
+    ; State 4: OSC ESC (consume '\' = 92)
+    (if (== vst 4)
+      (do (put st 11 0) (ret)))
+    ; State 5: ESC charset designation (consume 1 byte)
+    (if (== vst 5)
+      (do (put st 11 0) (ret)))
+
+    ; State 1: ESC
+    (if (== vst 1)
+      (do
+        (if (== b 91) ; '[' -> CSI
+          (do (put st 11 2) (put st 12 0) (put st 13 -1) (put st 14 0) (ret)))
+        (if (== b 93) ; ']' -> OSC
+          (do (put st 11 3) (ret)))
+        (if (|| (== b 40) (== b 41)) ; '(' or ')' charset
+          (do (put st 11 5) (ret)))
+        (put st 11 0)
+        (if (== b 55) (do (put st 4 (get st 2)) (put st 5 (get st 3)))) ; '7' DECSC
+        (if (== b 56) (do (put st 2 (clamp_i64 (get st 4) 0 (- (get st 0) 1))) (put st 3 (clamp_i64 (get st 5) 0 (- (get st 1) 1))))) ; '8' DECRC
+        (if (== b 68) (term_newline st cells sb_cells dirty)) ; 'D' IND
+        (if (== b 69) (do (put st 2 0) (term_newline st cells sb_cells dirty))) ; 'E' NEL
+        (if (== b 77) ; 'M' RI reverse index
+          (do
+            (let cy (get st 3))
+            (let top (get st 9))
+            (if (== cy top)
+              (scroll_down_region st cells dirty top (get st 10) 1)
+              (if (> cy 0) (put st 3 (- cy 1))))))
+        (if (== b 99) (term_reset st cells dirty)) ; 'c' RIS
+        (ret)))
+
+    ; State 2: CSI
+    (if (== vst 2)
+      (do
+        (if (&& (>= b 48) (<= b 57)) ; '0'..'9'
+          (do
+            (let cur (get st 13))
+            (let nv (if (< cur 0) (- b 48) (+ (* cur 10) (- b 48))))
+            (put st 13 (if (> nv 99999) 99999 nv))
+            (ret)))
+        (if (|| (== b 59) (== b 58)) ; ';' or ':'
+          (do
+            (let np (get st 12))
+            (if (< np 16)
+              (do
+                (let cur (get st 13))
+                (put params np (if (< cur 0) 0 cur))
+                (put st 12 (+ np 1))))
+            (put st 13 -1)
+            (ret)))
+        (if (== b 63) (do (put st 14 1) (ret))) ; '?'
+        (if (== b 62) (do (put st 14 2) (ret))) ; '>'
+        (if (&& (>= b 32) (<= b 63)) (ret)) ; intermediate bytes
+        ; Final byte 0x40..0x7E
+        (let cur (get st 13))
+        (let np (get st 12))
+        (if (&& (>= cur 0) (< np 16))
+          (do (put params np cur) (put st 12 (+ np 1))))
+        (put st 11 0)
+        (if (&& (>= b 64) (<= b 126))
+          (csi_dispatch st cells alt_cells sb_cells dirty params b))
+        (ret)))
+
+    ; State 0: Ground — C0 controls
+    (if (== b 27) (do (put st 11 1) (put st 16 0) (ret))) ; ESC
+    (if (== b 13) (do (put st 2 0) (put st 19 0) (ret))) ; CR
+    (if (|| (== b 10) (|| (== b 11) (== b 12))) (do (term_newline st cells sb_cells dirty) (ret))) ; LF/VT/FF
+    (if (== b 8) ; BS
+      (do
+        (put st 19 0)
+        (let cx (get st 2))
+        (if (> cx 0) (put st 2 (- cx 1)))
+        (ret)))
+    (if (== b 9) ; TAB (8-col stops)
+      (do
+        (put st 19 0)
+        (let nxt (* (+ (/ (get st 2) 8) 1) 8))
+        (put st 2 (clamp_i64 nxt 0 (- (get st 0) 1)))
+        (ret)))
+    (if (|| (== b 7) (< b 32)) (ret)) ; BEL / other C0
+
+    ; UTF-8 multi-byte decoding
+    (let rem (get st 16))
+    (if (> rem 0)
+      (do
+        (if (== (band b 0xC0) 0x80)
+          (do
+            (let ncp (bor (shl (get st 15) 6) (band b 0x3F)))
+            (let nrem (- rem 1))
+            (put st 15 ncp)
+            (put st 16 nrem)
+            (if (== nrem 0)
+              (term_put_cp st cells sb_cells dirty ncp))
+            (ret))
+          (put st 16 0))))
+
+    (if (< b 128)
+      (do (term_put_cp st cells sb_cells dirty b) (ret)))
+    (if (== (band b 0xE0) 0xC0)
+      (do (put st 15 (band b 0x1F)) (put st 16 1) (ret)))
+    (if (== (band b 0xF0) 0xE0)
+      (do (put st 15 (band b 0x0F)) (put st 16 2) (ret)))
+    (if (== (band b 0xF8) 0xF0)
+      (do (put st 15 (band b 0x07)) (put st 16 3) (ret))))
+
+  (fn term_feed_buf ((st buf_i64) (cells buf_i64) (alt_cells buf_i64) (sb_cells buf_i64) (dirty buf_u8) (params buf_i64) (buf buf_u8) (n i64)) void (write)
+    (for (i 0 n)
+      (term_feed_byte st cells alt_cells sb_cells dirty params (u82i (get buf i)))))
+
+  ; =========================================================================
+  ; 4. Software Antialiased ARGB8888 Framebuffer Renderer
+  ; =========================================================================
+
+  (fn fill_rect_bg ((fb buf_u8) (win_w i64) (win_h i64) (x0 i64) (y0 i64) (w i64) (h i64) (rgb i64)) void (write)
+    (let r (i2u8 (band (shr rgb 16) 255)))
+    (let g (i2u8 (band (shr rgb 8) 255)))
+    (let b (i2u8 (band rgb 255)))
+    (let ff (i2u8 255))
+    (let ye (if (< (+ y0 h) win_h) (+ y0 h) win_h))
+    (let xe (if (< (+ x0 w) win_w) (+ x0 w) win_w))
+    (for (y y0 ye)
+      (let row_base (* y win_w))
+      (for (x x0 xe)
+        (let p (* (+ row_base x) 4))
+        (put fb p b)
+        (put fb (+ p 1) g)
+        (put fb (+ p 2) r)
+        (put fb (+ p 3) ff))))
+
+  (fn render_cell ((fb buf_u8) (win_w i64) (win_h i64) (px i64) (py i64) (cw i64) (ch i64) (alpha buf_u8) (fg_in i64) (bg_in i64) (attrs i64) (is_cur i64)) void (write)
+    (mut fg fg_in)
+    (mut bg bg_in)
+    (if (!= (band attrs 2) 0)
+      (set fg (dim_rgb fg)))
+    (if (!= (band attrs 8) 0)
+      (do (let tmp fg) (set fg bg) (set bg tmp)))
+    (if (== is_cur 1)
+      (do (set bg (cursor_rgb)) (set fg (default_bg))))
+
+    (let fr (band (shr fg 16) 255))
+    (let fg_c (band (shr fg 8) 255))
+    (let fb_c (band fg 255))
+    (let br (band (shr bg 16) 255))
+    (let bg_c (band (shr bg 8) 255))
+    (let bb (band bg 255))
+    (let has_ul (!= (band attrs 4) 0))
+    (let ul_y (- ch 2))
+    (let ff (i2u8 255))
+
+    (for (gy 0 ch)
+      (let sy (+ py gy))
+      (if (&& (>= sy 0) (< sy win_h))
+        (do
+          (let row_base (* sy win_w))
+          (let g_base (* gy cw))
+          (for (gx 0 cw)
+            (let sx (+ px gx))
+            (if (&& (>= sx 0) (< sx win_w))
+              (do
+                (mut a (u82i (get alpha (+ g_base gx))))
+                (if (&& has_ul (== gy ul_y)) (set a 220))
+                (let p (* (+ row_base sx) 4))
+                (if (== a 0)
+                  (do
+                    (put fb p (i2u8 bb))
+                    (put fb (+ p 1) (i2u8 bg_c))
+                    (put fb (+ p 2) (i2u8 br))
+                    (put fb (+ p 3) ff))
+                (if (== a 255)
+                  (do
+                    (put fb p (i2u8 fb_c))
+                    (put fb (+ p 1) (i2u8 fg_c))
+                    (put fb (+ p 2) (i2u8 fr))
+                    (put fb (+ p 3) ff))
+                  (do
+                    (put fb p (i2u8 (blend_chan bb fb_c a)))
+                    (put fb (+ p 1) (i2u8 (blend_chan bg_c fg_c a)))
+                    (put fb (+ p 2) (i2u8 (blend_chan br fr a)))
+                    (put fb (+ p 3) ff)))))))))))
+
+  (fn render_frame ((st buf_i64) (cells buf_i64) (sb_cells buf_i64) (dirty buf_u8)) void (write sys)
+    (let fb (sys_fb_ptr))
+    (let ww (sys_win_w))
+    (let wh (sys_win_h))
+    (let cols (get st 0))
+    (let rows (get st 1))
+    (let cw (get st 26))
+    (let ch (get st 27))
+    (let pad_x (get st 28))
+    (let pad_y (get st 29))
+    (let cx (get st 2))
+    (let cy (get st 3))
+    (let voff (get st 23))
+
+    ; Mark old & new cursor rows dirty when cursor moves
+    (if (|| (!= cx (get st 24)) (!= cy (get st 25)))
+      (do
+        (mark_row_dirty dirty (get st 25))
+        (mark_row_dirty dirty cy)
+        (put st 24 cx)
+        (put st 25 cy)))
+
+    (let full (get st 30))
+    (if (== full 1)
+      (do
+        (fill_rect_bg fb ww wh 0 0 ww wh (default_bg))
+        (put st 30 0)))
+
+    (mut min_r rows)
+    (mut max_r -1)
+    (let sb_head (get st 21))
+    (let sb_len (get st 22))
+    (let show_cur (&& (== (get st 17) 1) (== voff 0)))
+
+    (for (r 0 rows)
+      (if (|| (== full 1) (!= (u82i (get dirty r)) 0))
+        (do
+          (if (< r min_r) (set min_r r))
+          (if (> r max_r) (set max_r r))
+          (put dirty r (i2u8 0))
+          (let py (+ pad_y (* r ch)))
+          (let use_sb (&& (> voff 0) (< r voff)))
+          (let sb_row (if use_sb (% (+ (- (+ sb_head 512) voff) r) 512) 0))
+          (let live_row (- r voff))
+          (for (c 0 cols)
+            (let px (+ pad_x (* c cw)))
+            (let off (if use_sb (cell_offset sb_row c) (cell_offset live_row c)))
+            (let meta (if use_sb (get sb_cells off) (get cells off)))
+            (let colp (if use_sb (get sb_cells (+ off 1)) (get cells (+ off 1))))
+            (let cp (band meta 0x1FFFFF))
+            (let attrs (band (shr meta 32) 255))
+            (let fg (band colp 0xFFFFFF))
+            (let bg (band (shr colp 32) 0xFFFFFF))
+            (let bold (if (!= (band attrs 1) 0) 1 0))
+            (let alpha (sys_glyph_alpha cp bold))
+            (let is_cur (if (&& show_cur (&& (== r cy) (== c cx))) 1 0))
+            (render_cell fb ww wh px py cw ch alpha fg bg attrs is_cur)))))
+
+    (if (== full 1)
+      (sys_present 0 0 ww wh)
+      (if (>= max_r min_r)
+        (sys_present 0 (+ pad_y (* min_r ch)) ww (* (+ (- max_r min_r) 1) ch)))))
+
+  ; =========================================================================
+  ; 5. Keyboard Input Encoder & Resize / Event Loop
+  ; =========================================================================
+
+  (fn send3 ((out buf_u8) (a i64) (b i64) (c i64)) void (write sys)
+    (put out 0 (i2u8 a))
+    (put out 1 (i2u8 b))
+    (put out 2 (i2u8 c))
+    (sys_pty_write out 3))
+
+  (fn send4 ((out buf_u8) (a i64) (b i64) (c i64) (d i64)) void (write sys)
+    (put out 0 (i2u8 a))
+    (put out 1 (i2u8 b))
+    (put out 2 (i2u8 c))
+    (put out 3 (i2u8 d))
+    (sys_pty_write out 4))
+
+  (fn handle_key_event ((st buf_i64) (dirty buf_u8) (ev buf_i64) (out buf_u8)) void (write sys)
+    (let sym (get ev 0))
+    (let mods (get ev 1))
+    (let ulen (get ev 2))
+    (let shift (!= (band mods 1) 0))
+    (let ctrl (!= (band mods 2) 0))
+    (let alt (!= (band mods 4) 0))
+
+    ; Shift+PageUp / Shift+PageDown scrollback navigation (like foot!)
+    (if (&& shift (== sym 0xFF55)) ; PgUp
+      (do
+        (let step (/ (get st 1) 2))
+        (let nv (clamp_i64 (+ (get st 23) (if (> step 1) step 1)) 0 (get st 22)))
+        (put st 23 nv)
+        (mark_all_dirty st dirty)
+        (ret)))
+    (if (&& shift (== sym 0xFF56)) ; PgDn
+      (do
+        (let step (/ (get st 1) 2))
+        (let nv (clamp_i64 (- (get st 23) (if (> step 1) step 1)) 0 (get st 22)))
+        (put st 23 nv)
+        (mark_all_dirty st dirty)
+        (ret)))
+
+    ; Any non-scrollback key snaps view back to live bottom
+    (if (> (get st 23) 0)
+      (do (put st 23 0) (mark_all_dirty st dirty)))
+
+    ; Special XKB keysyms
+    (let pfx (if (== (get st 20) 1) 79 91)) ; 'O' in DECCKM app mode else '['
+    (if (== sym 0xFF0D) (do (put out 0 (i2u8 13)) (sys_pty_write out 1) (ret))) ; Return
+    (if (== sym 0xFF08) (do (put out 0 (i2u8 127)) (sys_pty_write out 1) (ret))) ; BackSpace
+    (if (== sym 0xFF09) (do (put out 0 (i2u8 9)) (sys_pty_write out 1) (ret))) ; Tab
+    (if (== sym 0xFF1B) (do (put out 0 (i2u8 27)) (sys_pty_write out 1) (ret))) ; Escape
+    (if (== sym 0xFF52) (do (send3 out 27 pfx 65) (ret))) ; Up
+    (if (== sym 0xFF54) (do (send3 out 27 pfx 66) (ret))) ; Down
+    (if (== sym 0xFF53) (do (send3 out 27 pfx 67) (ret))) ; Right
+    (if (== sym 0xFF51) (do (send3 out 27 pfx 68) (ret))) ; Left
+    (if (== sym 0xFF50) (do (send3 out 27 pfx 72) (ret))) ; Home
+    (if (== sym 0xFF57) (do (send3 out 27 pfx 70) (ret))) ; End
+    (if (== sym 0xFFFF) (do (send4 out 27 91 51 126) (ret))) ; Delete
+    (if (== sym 0xFF55) (do (send4 out 27 91 53 126) (ret))) ; PgUp
+    (if (== sym 0xFF56) (do (send4 out 27 91 54 126) (ret))) ; PgDn
+
+    ; Ctrl + A..Z
+    (if (&& ctrl (&& (>= sym 97) (<= sym 122)))
+      (do (put out 0 (i2u8 (- sym 96))) (sys_pty_write out 1) (ret)))
+    (if (&& ctrl (&& (>= sym 65) (<= sym 90)))
+      (do (put out 0 (i2u8 (- sym 64))) (sys_pty_write out 1) (ret)))
+
+    ; Regular UTF-8 characters (with optional Alt ESC prefix)
+    (if (> ulen 0)
+      (do
+        (mut off 0)
+        (if alt (do (put out 0 (i2u8 27)) (set off 1)))
+        (for (i 0 ulen)
+          (put out (+ off i) (i2u8 (get ev (+ 3 i)))))
+        (sys_pty_write out (+ off ulen)))))
+
+  (fn term_resize ((st buf_i64) (cells buf_i64) (dirty buf_u8) (ww i64) (wh i64)) void (write sys)
+    (let cw (get st 26))
+    (let ch (get st 27))
+    (let pad_x (get st 28))
+    (let pad_y (get st 29))
+    (let old_cols (get st 0))
+    (let old_rows (get st 1))
+    (let nc (clamp_i64 (/ (- ww (* pad_x 2)) cw) 10 256))
+    (let nr (clamp_i64 (/ (- wh (* pad_y 2)) ch) 4 128))
+    (put st 0 nc)
+    (put st 1 nr)
+    (put st 9 0)
+    (put st 10 (- nr 1))
+    (if (> nc old_cols)
+      (for (r 0 nr)
+        (clear_cells_range cells dirty r old_cols nc (default_fg) (default_bg))))
+    (if (> nr old_rows)
+      (for (r old_rows nr)
+        (clear_cells_range cells dirty r 0 nc (default_fg) (default_bg))))
+    (put st 2 (clamp_i64 (get st 2) 0 (- nc 1)))
+    (put st 3 (clamp_i64 (get st 3) 0 (- nr 1)))
+    (mark_all_dirty st dirty)
+    (sys_pty_resize nc nr))
+
+  (fn main () i64 (alloc write sys)
+    (if (== (sys_font_init 11) 0) (ret 1))
+    (let cw (sys_cell_w))
+    (let ch (sys_cell_h))
+    (let pad_x 14)
+    (let pad_y 12)
+    (let init_w (+ (* 92 cw) (* pad_x 2)))
+    (let init_h (+ (* 28 ch) (* pad_y 2)))
+    (if (== (sys_win_init init_w init_h "kfoot — Karyon Wayland Terminal") 0) (ret 2))
+
+    (let st (new_i64 32))
+    (let cells (new_i64 65536))
+    (let alt_cells (new_i64 65536))
+    (let sb_cells (new_i64 262144))
+    (let dirty (new_u8 128))
+    (let csi_params (new_i64 16))
+    (let io_buf (new_u8 8192))
+    (let key_ev (new_i64 8))
+    (let key_out (new_u8 16))
+
+    (let ww (sys_win_w))
+    (let wh (sys_win_h))
+    (let cols (clamp_i64 (/ (- ww (* pad_x 2)) cw) 10 256))
+    (let rows (clamp_i64 (/ (- wh (* pad_y 2)) ch) 4 128))
+    (put st 0 cols)
+    (put st 1 rows)
+    (put st 26 cw)
+    (put st 27 ch)
+    (put st 28 pad_x)
+    (put st 29 pad_y)
+    (put st 31 256)
+    (term_reset st cells dirty)
+    ; Initialize alt screen blank as well
+    (for (r 0 rows)
+      (clear_cells_range alt_cells dirty r 0 cols (default_fg) (default_bg)))
+    (mark_all_dirty st dirty)
+
+    (if (== (sys_pty_spawn cols rows) 0) (ret 3))
+    (render_frame st cells sb_cells dirty)
+
+    (let headless (== (sys_is_headless) 1))
+    (mut running true)
+    (while running
+      (sys_poll 16)
+      (if (== (sys_win_resized) 1)
+        (term_resize st cells dirty (sys_win_w) (sys_win_h)))
+      (while (== (sys_key_pop key_ev) 1)
+        (handle_key_event st dirty key_ev key_out))
+      ; Drain all currently available PTY bytes before painting
+      (mut got_eof false)
+      (mut reading true)
+      (while reading
+        (let n (sys_pty_read io_buf 8192))
+        (if (> n 0)
+          (term_feed_buf st cells alt_cells sb_cells dirty csi_params io_buf n)
+          (do
+            (if (< n 0) (set got_eof true))
+            (set reading false))))
+      (render_frame st cells sb_cells dirty)
+      (if (|| (== (sys_win_should_close) 1) (|| got_eof (== (sys_pty_alive) 0)))
+        (set running false)))
+
+    (if headless
+      (sys_save_png (sys_headless_out)))
+
+    (free key_out)
+    (free key_ev)
+    (free io_buf)
+    (free csi_params)
+    (free dirty)
+    (free sb_cells)
+    (free alt_cells)
+    (free cells)
+    (free st)
+    (sys_cleanup)
+    0))

@@ -394,6 +394,37 @@ Here is the chromatin view an LLM sees when inspecting `http_server_bin`:
 
 In 12 lines, an agent sees which shared library is linked, which C symbols touch the network, and that `classify_route` and `response_for` are effect-free `()` and statically blocked from calling `(net)` or `(write)` operations. Two important caveats: foreign C symbols are a trust boundary (just like `extern "C"` in Rust), and `karyon_ffi.py` is a minimal standalone demo—it performs single-`read()`/single-`write()` prefix matching (not full HTTP/1.1 framing), exposes only `build`/`inspect` (no `verify`/`unfold`/`patch` or `SHF_ALLOC` digest), hashes canonical text directly without alpha-normalization, and typechecks `pre`/`post` contracts without emitting runtime contract traps.
 
+### Stress-Testing at Larger Scale: A `foot`-Style Wayland Terminal Emulator (`kfoot`)
+
+It's not hard to make small benchmarks that favor Karyon and self-carrying chromatin containers. To see where they actually bend or break on a real application, I wrote **`kfoot`**, a working [`foot`](https://codeberg.org/dnkl/foot)-like Wayland terminal emulator in Karyon. It's about 880 lines of code (**39 functions**, **22 C-ABI externs**) and is open-sourced under `kfoot/` in the repo. Only the low-level Wayland (`wayland-client`, `xdg-shell`, `wl_shm`), `xkbcommon`, FreeType2 glyph-alpha cache, and Linux `forkpty`/`poll` plumbing live in a thin 48 KB C shim (`libkfoot_sys.so`). Everything else (multi-byte UTF-8 decoding, VT100/xterm/CSI/OSC/ESC parsing, 16-color/256-color/24-bit truecolor SGR, 512-line scrollback ring, alternate screen buffer `?1049h`/`?1049l`, dirty-row tracking, keyboard encoding, and antialiased `XRGB8888` pixel blending) is written in Karyon and compiled (via an extended systems compiler, `kfc.py`, adding `buf_i64`, `cstr`, `(extern ...)`, `(sys)`, and bitwise `i64` ops) into a **71.6 KB** native `x86_64` self-carrying binary.
+
+As the program grew from 3 functions to 39, two things got noticeably better:
+
+- **Effect boundaries became genuinely informative:** Running `kfc.py inspect --agent ./kfoot` (or filtering with `--effect pure`) shows at a glance that all **13 color, palette, and pixel-blending functions** are strictly pure `()`, and all **20 VT100, UTF-8, cell-grid, scrollback, alternate-screen, and cell-rasterizer functions** carry only `(write)`, statically unable to touch Wayland, the PTY, or heap allocation. Only **6 boundary functions** (`render_frame`, `send3`, `send4`, `handle_key_event`, `term_resize`, plus `main` with `(alloc sys write)`) are permitted to invoke `(sys)` calls. For an agent auditing or patching a terminal emulator, knowing statically that `csi_dispatch` and `sgr_apply` cannot issue OS syscalls is real architectural leverage.
+- **Zero-source patching held up on a real dynamically linked GUI binary:** Chromatin lazy unfolding paid off far more at larger scale. On our 4-function toy `metrics_bin`, unfolding one function read 23% of `.karyon.ast` (`74 / 321 B`). On 39-function `kfoot`, lazily unfolding `default_bg` via `os.pread` read just **42 of 9,667 compressed bytes (`0.43%`)**. Because `.karyon.prov` also stores `link_flags` (`-L... -lkfoot_sys -Wl,-rpath,...`), running `kfc.py patch ./kfoot default_bg bg_patch.krn -o ./kfoot_patched` rebuilt a working Wayland terminal binary with zero `.krn` source files and zero manual linker flags, passed all six Format-`2.2` integrity checks (`"ok": true`), and shifted the live PTY-rendered terminal from dark slate (`#14171F`) to deep emerald forest (`#0E1F1A`).
+
+![kfoot running a live Linux PTY shell inside Karyon's LLVM -O3 antialiased XRGB8888 renderer: UTF-8 box drawing, bold/dim/underline/reverse, 16-color, 256-color ramp, 24-bit truecolor gradient, CSI cursor erase, and ?1049 alternate screen.](images/06-kfoot-terminal-dark.png)
+
+![The exact same kfoot executable after a zero-source offline binary-to-binary patch (unfolding 42 of 9,667 compressed bytes in default_bg and replaying link_flags from .karyon.prov), shifting the background from #14171F to #0E1F1A.](images/07-kfoot-terminal-patched.png)
+
+When I built `kfoot`, I also ran straight into two real container scaling bottlenecks that 3-function kernels had hidden. I fixed both directly in `kfc.py` (Format `2.2-sys`):
+
+1. **Compact Binary + Zstd `.karyon.idx` (`KIDX` v2):** On `kfoot`, the original uncompressed JSON `.karyon.idx` section ballooned to **13,291 B** (and **16,260 B** once call-graph edges were added), outgrowing the entire `zstd -12` `.karyon.ast` section (**9,667 B**). Switching `.karyon.idx` to a compact binary encoding (`KIDX` v2: a 12-byte header, 1-byte type tags, 1-byte effect bitmasks, raw 32-byte binary SHA-256 hashes, `uleb128` varints, and integer-indexed call-graph adjacency lists) compressed in a single `zstd -12` frame shrank `.karyon.idx` from **16,260 B down to 2,868 B** (**5.67× smaller**; **4,054 B** raw binary), decoding via unbuffered `os.pread` in **`0.225 ms` median** while verifying every call-graph edge against `.karyon.ast`.
+2. **Call-Graph-Scoped Inspection (`--scope <symbol> --depth <N>`):** An unscoped `inspect --agent ./kfoot` dumps all 39 functions and 22 externs for **2,354 BPE tokens**—already 5.5× smaller than full `kfoot.krn` source (`12,910` tokens) and **120× smaller** than `objdump -d` disassembly of `.text` (`281,559` tokens; even `main` alone after LLVM `-O3` inlining hits `215,945` tokens). At 500+ functions, dumping every signature still blows up context. Storing the static call graph inside `KIDX` v2 lets an agent query only the local dependency neighborhood: `inspect --agent ./kfoot --scope sgr_apply --depth 1` returns just **7 of 39 functions and 0 of 22 externs** (**478 BPE tokens**, **27× smaller** than full source and **589× smaller** than `.text` disassembly), annotated with exact `(calls ...)` and `(callers ...)` edges:
+
+```karyon
+(idx kfoot #55f4d2ff846f (scope sgr_apply depth=1 shown=7/39_fns 0/22_externs)
+  (sig default_fg () i64 () (callers term_reset sgr_apply term_resize main) #82c460c5)
+  (sig default_bg () i64 () (callers term_reset sgr_apply render_cell render_frame term_resize main) #4e258edd)
+  (sig clamp_i64 ((v i64) (lo i64) (hi i64)) i64 () (pre (<= lo hi)) (post (&& (>= res lo) (<= res hi))) (callers xterm256_rgb scroll_up_region scroll_down_region insert_chars delete_chars swap_alt_screen sgr_apply csi_dispatch term_feed_byte handle_key_event term_resize main) #3bbb470a)
+  (sig ansi16_rgb ((idx i64)) i64 () (pre (&& (>= idx 0) (< idx 16))) (callers xterm256_rgb sgr_apply) #4af24919)
+  (sig xterm256_rgb ((idx i64)) i64 () (calls ansi16_rgb clamp_i64 cube_level) (callers sgr_apply) #a920056c)
+  (sig sgr_apply ((st buf_i64) (params buf_i64)) void (write) (calls ansi16_rgb clamp_i64 default_bg default_fg xterm256_rgb) (callers csi_dispatch) #81c59b30)
+  (sig csi_dispatch ((st buf_i64) (cells buf_i64) (alt_cells buf_i64) (sb_cells buf_i64) (dirty buf_u8) (params buf_i64) (fb i64)) void (write) (calls clamp_i64 clear_cells_range clear_row csi_param delete_chars insert_chars scroll_down_region scroll_up_region sgr_apply swap_alt_screen) (callers term_feed_byte) #1057204f))
+```
+
+Porting real application code also kept me honest about Karyon's own limits as a toy language: lacking named `struct`s, `enum`s, `match`, `i32`, and C-struct ABI types forced terminal state into raw integer slots (like `(get st 11)` for `vt_state`), deep nested `(if ...)` chains caused our one paren-count syntax bug, and a 360-line C shim was still needed to talk to Wayland. Real applications belong in a strong, memory-safe systems language like Rust or Rattle carrying this exact chromatin container.
+
 ## Discussion: Applying This to Rust, and Where Anthropic's Rattle Fits In
 
 Given what we've seen of Karyon's container, its numbers, and the way it handles live agents, two obvious questions come up: *why bother inventing a new language instead of just compressing `main.c` and bolting it onto a C binary?* And even better: *what happens if we apply Karyon's three-section container directly to memory-safe Rust, and how does that compare to Anthropic's new Rattle language?*
@@ -484,15 +515,15 @@ What excites me most about this project isn't any single benchmark row or S-expr
 
 ## Appendix: Prompt-Ready Container & Language Specifications
 
-If you'd like to drop a coding agent directly into a directory with a self-carrying chromatin binary and **zero helper scripts**, paste `CONTAINER_SPEC.md` (7,691 bytes; 2,376 real BPE tokens) into its prompt. Below it is the complete prompt-ready Karyon toy-language spec (`SPEC.md`; 3,083 bytes; 1,018 real BPE tokens). You can also experiment live in **KaryonDbg** above.
+If you'd like to drop a coding agent directly into a directory with a self-carrying chromatin binary and **zero helper scripts**, paste `CONTAINER_SPEC.md` (8,471 bytes; 2,631 real BPE tokens, including Format `2.2-sys` binary `KIDX` v2 and call-graph scoping) into its prompt. Below it is the complete prompt-ready Karyon language spec (`SPEC.md`; 3,762 bytes; 1,274 real BPE tokens, including `kfc.py` systems extensions). You can also experiment live in **KaryonDbg** above.
 
 <details>
-<summary>Expand Complete Self-Carrying Chromatin Container Specification (CONTAINER_SPEC.md — 2,376 BPE tokens)</summary>
+<summary>Expand Complete Self-Carrying Chromatin Container Specification (CONTAINER_SPEC.md — 2,631 BPE tokens)</summary>
 
 ```text
-# Self-Carrying Chromatin Container Specification (Format 2.1)
+# Self-Carrying Chromatin Container Specification (Format 2.1 / 2.2-sys)
 Embeds four non-loadable (0 B runtime RAM) logical sections inside any executable:
-  karyon.idx   (JSON)  — Seekable interface index + (ast_offset, ast_zstd_len) pointers
+  karyon.idx   (JSON or KIDX v2 binary+zstd) — Seekable interface index + call graph + slice pointers
   karyon.ast   (bytes) — Concatenated single-frame zstd-12 UTF-8 source slices
   karyon.proof (bytes) — Optional concatenated single-frame zstd-12 proof modules
   karyon.prov  (JSON)  — Provenance, Merkle root(s), runtime-plane SHA-256 digest
@@ -504,13 +535,18 @@ Format Bindings:
   Mach-O (macOS/iOS):           LC_NOTE commands (data_owner[16], offset, size)
   WebAssembly (Browser/WASI):   Custom Sections (section id = 0)
 
-Full 7,691-byte wire spec: https://github.com/originsec/karyon/blob/main/CONTAINER_SPEC.md
+KIDX v2 Binary Index (Format 2.2-sys):
+  12-byte header (<4sBBHI: "KIDX", v2, flags=1 zstd-12, resv=0, raw_len) + dense binary table
+  (1-byte type tags, effect bitmasks, raw 32-byte SHA-256, uleb128, integer call-graph edges)
+  enabling --scope <symbol> --depth <N> and --effect <pure|alloc|write|io|sys> queries.
+
+Full 8,471-byte wire spec: https://github.com/originsec/karyon/blob/main/CONTAINER_SPEC.md
 ```
 
 </details>
 
 <details>
-<summary>Expand Complete Karyon Language Specification (SPEC.md — 1,018 BPE tokens)</summary>
+<summary>Expand Complete Karyon Language Specification (SPEC.md — 1,274 BPE tokens)</summary>
 
 ```text
 # Karyon Language Spec (Canonical S-Expression Systems Language)
@@ -566,6 +602,15 @@ Identifiers match [A-Za-z_][A-Za-z0-9_]* and must not be reserved keywords/types
 ## Entrypoint & Function Calls
   (fn main () i64 (<effects>) ... 0)      ; or (fn main () void (<effects>) ...)
   Call any function with (<fn_name> <arg1> <arg2> ...)
+
+## Systems Extensions (kfc.py — Format 2.2-sys)
+  Extra types:   buf_i64 (typed 64-bit int buffer) | cstr (NUL-terminated UTF-8 string literal "...")
+  Hex i64 lits:  0x14171F, -0x10 (signed 64-bit i64)
+  Extra effects: (sys) for OS/Wayland/PTY/FFI calls (statically isolated from pure () and (write) fns)
+  Bitwise i64:   (band a b) (bor a b) (bxor a b) (shl a b) (shr a b) (ashr a b) (bnot a)
+  buf_i64 ops:   (new_i64 <len>) -> buf_i64 [alloc] | (get/put/free) work uniformly on buf_i64
+  C-ABI FFI:     (extern <name> ((<p> <type>)...) <ret_type> (<effects>...) "<c_symbol>")
+                 Link flags are persisted in .karyon.prov so offline binary `patch` replays them.
 ```
 
 </details>
