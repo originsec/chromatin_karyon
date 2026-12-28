@@ -269,31 +269,31 @@
 <p>Karyon uses an unambiguous prefix S-expression grammar whose complete prompt-ready specification (<code>SPEC.md</code>, reproduced in full at the bottom of this post) takes <strong>1,018 real BPE tokens</strong> (<code>3,083</code> characters):</p>
 <ul><li><strong>Strict static types:</strong> Value types are <code>i64</code>, <code>f64</code>, <code>u8</code>, <code>bool</code>, <code>buf_u8</code>, and <code>buf_f64</code> (<code>void</code> is return-only). Local <code>let</code> (immutable) and <code>mut</code> (mutable) bindings infer their types, numeric casts (<code>i2f</code>, <code>f2i</code>, <code>i2u8</code>, <code>u82i</code>) are always explicit, float literals must be finite, and buffers are not comparable.</li><li><strong>Static effect annotations (not full algebraic effects):</strong> Each function declares an effect subset from <code>{alloc, write, io}</code>. Heap allocation and <code>free</code> require <code>alloc</code>; buffer writes (<code>put</code>) require <code>write</code>; printing requires <code>io</code>. Calling <code>g</code> from <code>f</code> requires <code>effects(g) ⊆ effects(f)</code>. Because <code>put</code> requires <code>write</code>, an empty effect set <code>()</code> genuinely rules out allocation, I/O, and buffer writes transitively (while still permitting local <code>mut</code> state and reads from caller-supplied buffers).</li><li><strong>Pure <code>pre</code>/<code>post</code> contracts:</strong> Contracts must typecheck as <code>bool</code> under <code>()</code>, and postconditions evaluate against the function&#x27;s original entry parameter bindings plus <code>res</code> (for buffers, preserving the pointer binding rather than snapshotting buffer contents). In <strong>Tier 0 (<code>fast</code>)</strong>, contracts compile to runtime traps emitting JSON diagnostics and exit code <code>101</code>. In <strong>Tier 1 (<code>release</code>)</strong>, contracts are cleanly elided—I deliberately avoid lowering unverified preconditions to <code>@llvm.assume</code>, because an incorrect LLM-written precondition would become LLVM undefined behavior.</li></ul>
 <p>Here is the <a href="https://en.wikipedia.org/wiki/Sieve_of_Eratosthenes" target="_blank" rel="noopener">Sieve of Eratosthenes</a> written in Karyon:</p>
-<div class="code-block"><span class="code-lang">karyon</span><pre><code>(mod sieve
-  (fn mark_composites ((flags buf_u8) (n i64)) void (write)
-    (pre (&gt; n 1))
-    (mut p 2)
-    (while (&lt;= (* p p) n)
-      (if (== (get flags p) (i2u8 0))
-        (for (m (* p p) (+ n 1) p)
-          (put flags m (i2u8 1))))
-      (set p (+ p 1))))
+<div class="code-block"><span class="code-lang">karyon</span><pre><code>(<span style="color:#ff7b72">mod</span> sieve
+  (<span style="color:#ff7b72">fn</span> mark_composites ((flags <span style="color:#d2a8ff">buf_u8</span>) (n <span style="color:#d2a8ff">i64</span>)) <span style="color:#d2a8ff">void</span> (<span style="color:#7ee787">write</span>)
+    (<span style="color:#ff7b72">pre</span> (&gt; n <span style="color:#79c0ff">1</span>))
+    (<span style="color:#ff7b72">mut</span> p <span style="color:#79c0ff">2</span>)
+    (<span style="color:#ff7b72">while</span> (&lt;= (* p p) n)
+      (<span style="color:#ff7b72">if</span> (== (<span style="color:#79c0ff">get</span> flags p) (<span style="color:#79c0ff">i2u8</span> <span style="color:#79c0ff">0</span>))
+        (<span style="color:#ff7b72">for</span> (m (* p p) (+ n <span style="color:#79c0ff">1</span>) p)
+          (<span style="color:#79c0ff">put</span> flags m (<span style="color:#79c0ff">i2u8</span> <span style="color:#79c0ff">1</span>))))
+      (<span style="color:#ff7b72">set</span> p (+ p <span style="color:#79c0ff">1</span>))))
 
-  (fn count_primes ((n i64)) i64 (alloc write)
-    (pre (&gt; n 1))
-    (post (&gt;= res 0))
-    (let flags (new_u8 (+ n 1)))
+  (<span style="color:#ff7b72">fn</span> count_primes ((n <span style="color:#d2a8ff">i64</span>)) <span style="color:#d2a8ff">i64</span> (<span style="color:#7ee787">alloc</span> <span style="color:#7ee787">write</span>)
+    (<span style="color:#ff7b72">pre</span> (&gt; n <span style="color:#79c0ff">1</span>))
+    (<span style="color:#ff7b72">post</span> (&gt;= <span style="color:#ffa657">res</span> <span style="color:#79c0ff">0</span>))
+    (<span style="color:#ff7b72">let</span> flags (<span style="color:#79c0ff">new_u8</span> (+ n <span style="color:#79c0ff">1</span>)))
     (mark_composites flags n)
-    (mut cnt 0)
-    (for (i 2 (+ n 1))
-      (if (== (get flags i) (i2u8 0))
-        (set cnt (+ cnt 1))))
-    (free flags)
+    (<span style="color:#ff7b72">mut</span> cnt <span style="color:#79c0ff">0</span>)
+    (<span style="color:#ff7b72">for</span> (i <span style="color:#79c0ff">2</span> (+ n <span style="color:#79c0ff">1</span>))
+      (<span style="color:#ff7b72">if</span> (== (<span style="color:#79c0ff">get</span> flags i) (<span style="color:#79c0ff">i2u8</span> <span style="color:#79c0ff">0</span>))
+        (<span style="color:#ff7b72">set</span> cnt (+ cnt <span style="color:#79c0ff">1</span>))))
+    (<span style="color:#79c0ff">free</span> flags)
     cnt)
 
-  (fn main () i64 (alloc io write)
-    (print_i64 (count_primes 5000000))
-    0))</code></pre></div>
+  (<span style="color:#ff7b72">fn</span> main () <span style="color:#d2a8ff">i64</span> (<span style="color:#7ee787">alloc</span> <span style="color:#7ee787">io</span> <span style="color:#7ee787">write</span>)
+    (<span style="color:#79c0ff">print_i64</span> (count_primes <span style="color:#79c0ff">5000000</span>))
+    <span style="color:#79c0ff">0</span>))</code></pre></div>
 <p>You can&#x27;t miss each function&#x27;s side-effect boundary: <code>mark_composites</code> writes to its caller&#x27;s buffer (<code>(write)</code>), <code>count_primes</code> allocates and frees scratch memory (<code>(alloc write)</code>), and <code>main</code> prints the result (<code>(alloc io write)</code>). If an agent accidentally drops a <code>print_i64</code> call inside an effect-free <code>()</code> function like Mandelbrot&#x27;s <code>in_set</code>, the compiler rejects it statically with structured JSON:</p>
 <div class="code-block"><span class="code-lang">json</span><pre><code>{&quot;ok&quot;: false, &quot;errors&quot;: [{
   &quot;code&quot;: &quot;E_EFFECT&quot;, &quot;fn&quot;: &quot;in_set&quot;,
@@ -302,19 +302,19 @@
 }]}</code></pre></div>
 <h3>Human Readability as a View (Not the Storage Format)</h3>
 <p>Karyon stores canonical S-expressions inside the binary, not human-formatted code. If you do want a familiar indented view, <code>karyon.py view sieve_bin --fn count_primes</code> projects the embedded AST into clean pseudocode directly from the compiled executable:</p>
-<div class="code-block"><span class="code-lang">pseudocode</span><pre><code>fn count_primes(n: i64) -&gt; i64  // #64625ead2e4c [alloc+write]
-  requires (n &gt; 1)
-  ensures  (res &gt;= 0)
+<div class="code-block"><span class="code-lang">pseudocode</span><pre><code><span style="color:#ff7b72">fn</span> count_primes(n: <span style="color:#d2a8ff">i64</span>) -&gt; <span style="color:#d2a8ff">i64</span>  <span style="color:#8b949e">// #64625ead2e4c [alloc+write]</span>
+  <span style="color:#ff7b72">requires</span> (n &gt; <span style="color:#79c0ff">1</span>)
+  <span style="color:#ff7b72">ensures</span>  (<span style="color:#ffa657">res</span> &gt;= <span style="color:#79c0ff">0</span>)
 {
-  let flags = new_u8((n + 1))
+  <span style="color:#ff7b72">let</span> flags = <span style="color:#79c0ff">new_u8</span>((n + <span style="color:#79c0ff">1</span>))
   mark_composites(flags, n)
-  let mut cnt = 0
-  for i in 2..(n + 1) {
-    if (flags[i] == i2u8(0)) {
-      cnt = (cnt + 1)
+  <span style="color:#ff7b72">let</span> <span style="color:#ff7b72">mut</span> cnt = <span style="color:#79c0ff">0</span>
+  <span style="color:#ff7b72">for</span> i <span style="color:#ff7b72">in</span> <span style="color:#79c0ff">2</span>..(n + <span style="color:#79c0ff">1</span>) {
+    <span style="color:#ff7b72">if</span> (flags[i] == <span style="color:#79c0ff">i2u8</span>(<span style="color:#79c0ff">0</span>)) {
+      cnt = (cnt + <span style="color:#79c0ff">1</span>)
     }
   }
-  free(flags)
+  <span style="color:#79c0ff">free</span>(flags)
   cnt
 }</code></pre></div>
 <p>My honest expectation going forward is that we won&#x27;t have manual human auditors reading source files by hand for much longer, and if a human audit is ever needed, we&#x27;ll likely use LLMs to translate and explain the system&#x27;s view for us anyway. Still, because it&#x27;s useful to have a deterministic escape hatch that doesn&#x27;t depend on a model to inspect what&#x27;s inside a binary, Karyon includes this zero-LLM projector out of the box.</p>
@@ -408,43 +408,43 @@ $ ./metrics_v2
 <p>The output went cleanly from <code>110</code> (<code>2 × (1 + ... + 10)</code>) to <code>385</code> (<code>1² + ... + 10²</code>). Without being asked, Claude also noticed in its final notes a neat consequence of Karyon&#x27;s dependency hashing: <code>sum_window</code> and <code>main</code> automatically received new content hashes because they depend on <code>score_item</code>, whereas <code>clamp</code> kept its original hash untouched.</p>
 <figure style="margin:24px 0;padding:10px;background:#fff8f2;border:1px solid var(--border);border-radius:10px;"><img src="images/04-agent-zero-source-patch.png" alt="Zero-source binary patching unfolds one compressed function slice, propagates transitive Merkle hashes upward, and rebuilds a verified executable." style="width:100%;height:auto;display:block;border-radius:6px;"><figcaption style="margin-top:8px;font-size:13px;color:var(--muted);text-align:center;">Zero-source binary patching unfolds one compressed function slice, propagates transitive Merkle hashes upward, and rebuilds a verified executable.</figcaption></figure>
 <p>For Task 2 in the same session, Claude wrote a brand-new program (<code>coprime.krn</code>) to count ordered coprime pairs <code>(a, b)</code> with <code>1 &lt;= a, b &lt;= 200</code> using a pure recursive <code>gcd</code> with <code>pre</code>/<code>post</code> contracts. Having read <code>SPEC.md</code> (along with <code>karyon.py</code> CLI help and brief flag excerpts during Task 1), Claude wrote <code>coprime.krn</code>, compiled <code>coprime_bin</code> in <code>51.64 ms</code> (build time) with zero Karyon syntax, type, or effect errors, verified <code>&quot;ok&quot;: true</code>, and printed <code>24463</code> (matching Python&#x27;s <code>math.gcd</code>). Across both tasks, the 6 core Bash calls included 2 CLI/shell retries (checking an invalid <code>compile --help</code> subcommand and a zsh alias collision on <code>r()</code>).</p>
-<div class="code-block"><span class="code-lang">karyon</span><pre><code>(mod coprime
-  (fn gcd ((a i64) (b i64)) i64 ()
-    (pre (&gt; a 0))
-    (pre (&gt; b 0))
-    (post (&gt;= res 1))
-    (let r (% a b))
-    (if (== r 0) b (gcd b r)))
+<div class="code-block"><span class="code-lang">karyon</span><pre><code>(<span style="color:#ff7b72">mod</span> coprime
+  (<span style="color:#ff7b72">fn</span> gcd ((a <span style="color:#d2a8ff">i64</span>) (b <span style="color:#d2a8ff">i64</span>)) <span style="color:#d2a8ff">i64</span> ()
+    (<span style="color:#ff7b72">pre</span> (&gt; a <span style="color:#79c0ff">0</span>))
+    (<span style="color:#ff7b72">pre</span> (&gt; b <span style="color:#79c0ff">0</span>))
+    (<span style="color:#ff7b72">post</span> (&gt;= <span style="color:#ffa657">res</span> <span style="color:#79c0ff">1</span>))
+    (<span style="color:#ff7b72">let</span> r (% a b))
+    (<span style="color:#ff7b72">if</span> (== r <span style="color:#79c0ff">0</span>) b (gcd b r)))
 
-  (fn count_coprime ((n i64)) i64 ()
-    (pre (&gt; n 0))
-    (post (&gt;= res 1))
-    (mut count 0)
-    (for (a 1 (+ n 1))
-      (for (b 1 (+ n 1))
-        (if (== (gcd a b) 1) (set count (+ count 1)))))
+  (<span style="color:#ff7b72">fn</span> count_coprime ((n <span style="color:#d2a8ff">i64</span>)) <span style="color:#d2a8ff">i64</span> ()
+    (<span style="color:#ff7b72">pre</span> (&gt; n <span style="color:#79c0ff">0</span>))
+    (<span style="color:#ff7b72">post</span> (&gt;= <span style="color:#ffa657">res</span> <span style="color:#79c0ff">1</span>))
+    (<span style="color:#ff7b72">mut</span> count <span style="color:#79c0ff">0</span>)
+    (<span style="color:#ff7b72">for</span> (a <span style="color:#79c0ff">1</span> (+ n <span style="color:#79c0ff">1</span>))
+      (<span style="color:#ff7b72">for</span> (b <span style="color:#79c0ff">1</span> (+ n <span style="color:#79c0ff">1</span>))
+        (<span style="color:#ff7b72">if</span> (== (gcd a b) <span style="color:#79c0ff">1</span>) (<span style="color:#ff7b72">set</span> count (+ count <span style="color:#79c0ff">1</span>)))))
     count)
 
-  (fn main () i64 (io)
-    (print_i64 (count_coprime 200))
-    0))</code></pre></div>
+  (<span style="color:#ff7b72">fn</span> main () <span style="color:#d2a8ff">i64</span> (<span style="color:#7ee787">io</span>)
+    (<span style="color:#79c0ff">print_i64</span> (count_coprime <span style="color:#79c0ff">200</span>))
+    <span style="color:#79c0ff">0</span>))</code></pre></div>
 <p>To keep expectations grounded: this is a single-model feasibility demonstration on two small programs, not a controlled benchmark across multiple models or against C, Rust, or DWARF <code>-gembed-source</code>. (For full provenance, this live session ran against the earlier 2,390-byte <code>SPEC.md</code> and 1,963-line format-<code>2.0</code> <code>karyon.py</code> snapshot recorded in <code>agent_demo/transcript.md</code>; all three preserved historical binaries still pass <code>karyon verify</code> via its legacy format-<code>2.0</code> verification path.) And <code>karyon patch</code> is an <strong>offline binary-to-binary rebuild</strong> (extracting the embedded module AST, replacing the target function, typechecking, and recompiling via <code>clang</code>), not live patching of a running process in memory.</p>
 <h2>Scaling Beyond Kernels: Linking Shared Objects and a Minimal HTTP Demo</h2>
 <p>A fair question is how Karyon connects to OS syscalls and existing C shared libraries (<code>.so</code>). Because Karyon lowers to LLVM IR using C-ABI calling conventions for <code>i64</code>, <code>double</code>, and pointer (<code>ptr</code>) types, C functions whose signatures fit those types can be declared directly via <code>(extern ...)</code>; typical POSIX functions that return 32-bit <code>int</code> or take C structs require a thin C shim.</p>
 <p>In <code>ffi_demo/</code>, I built a minimal standalone FFI prototype (<code>karyon_ffi.py</code>) adding <code>(extern ...)</code>, <code>cstr</code> literals, and a <code>(net)</code> effect, compiled a thin POSIX socket shim (<code>libkaryon_net.so</code>), and compiled a minimal HTTP responder (<code>http_server.krn</code>) into a self-carrying ELF64 executable (<code>http_server_bin</code>, dynamically linked against <code>libkaryon_net.so</code> and <code>libc.so.6</code>). It handles live requests (<code>GET /</code> → <code>200 OK</code>, <code>GET /health</code> → <code>200 OK</code> JSON, other paths → <code>404 Not Found</code>), with 802 compressed bytes in <code>.karyon.ast</code>.</p>
 <p>Here is the chromatin view an LLM sees when inspecting <code>http_server_bin</code>:</p>
-<div class="code-block"><span class="code-lang">karyon</span><pre><code>(idx http_server #aa3c515e5c58 (libs -lkaryon_net)
-  (extern tcp_listen ((port i64)) i64 (net) &quot;krn_tcp_listen&quot;)
-  (extern tcp_accept ((fd i64)) i64 (net) &quot;krn_tcp_accept&quot;)
-  (extern tcp_read ((fd i64) (buf buf_u8) (cap i64)) i64 (net write) &quot;krn_tcp_read&quot;)
-  (extern tcp_write_cstr ((fd i64) (body cstr)) i64 (net) &quot;krn_tcp_write_cstr&quot;)
-  (extern tcp_close ((fd i64)) i64 (net) &quot;krn_tcp_close&quot;)
-  (extern buf_starts_with ((buf buf_u8) (n i64) (prefix cstr)) i64 () &quot;krn_buf_starts_with&quot;)
-  (sig classify_route ((req buf_u8) (n i64)) i64 () (pre (&gt;= n 0)) (post (&amp;&amp; (&gt;= res 0) (&lt;= res 2))) #6d64c95d)
-  (sig response_for ((route i64)) cstr () #cb3aed9c)
-  (sig handle_client ((cfd i64) (buf buf_u8) (cap i64)) i64 (net write) (pre (&gt;= cfd 0)) (pre (&gt; cap 0)) #76c4ded6)
-  (sig serve ((port i64) (max_reqs i64)) i64 (alloc io net write) (pre (&gt; port 0)) (pre (&gt; max_reqs 0)) #aac17149)
-  (sig main () i64 (alloc io net write) #9d5863d9))</code></pre></div>
+<div class="code-block"><span class="code-lang">karyon</span><pre><code>(<span style="color:#ff7b72">idx</span> http_server <span style="color:#79c0ff">#aa3c515e5c58</span> (<span style="color:#ff7b72">libs</span> -lkaryon_net)
+  (<span style="color:#ff7b72">extern</span> tcp_listen ((port <span style="color:#d2a8ff">i64</span>)) <span style="color:#d2a8ff">i64</span> (<span style="color:#7ee787">net</span>) <span style="color:#a5d6ff">&quot;krn_tcp_listen&quot;</span>)
+  (<span style="color:#ff7b72">extern</span> tcp_accept ((fd <span style="color:#d2a8ff">i64</span>)) <span style="color:#d2a8ff">i64</span> (<span style="color:#7ee787">net</span>) <span style="color:#a5d6ff">&quot;krn_tcp_accept&quot;</span>)
+  (<span style="color:#ff7b72">extern</span> tcp_read ((fd <span style="color:#d2a8ff">i64</span>) (buf <span style="color:#d2a8ff">buf_u8</span>) (cap <span style="color:#d2a8ff">i64</span>)) <span style="color:#d2a8ff">i64</span> (<span style="color:#7ee787">net</span> <span style="color:#7ee787">write</span>) <span style="color:#a5d6ff">&quot;krn_tcp_read&quot;</span>)
+  (<span style="color:#ff7b72">extern</span> tcp_write_cstr ((fd <span style="color:#d2a8ff">i64</span>) (body <span style="color:#d2a8ff">cstr</span>)) <span style="color:#d2a8ff">i64</span> (<span style="color:#7ee787">net</span>) <span style="color:#a5d6ff">&quot;krn_tcp_write_cstr&quot;</span>)
+  (<span style="color:#ff7b72">extern</span> tcp_close ((fd <span style="color:#d2a8ff">i64</span>)) <span style="color:#d2a8ff">i64</span> (<span style="color:#7ee787">net</span>) <span style="color:#a5d6ff">&quot;krn_tcp_close&quot;</span>)
+  (<span style="color:#ff7b72">extern</span> buf_starts_with ((buf <span style="color:#d2a8ff">buf_u8</span>) (n <span style="color:#d2a8ff">i64</span>) (prefix <span style="color:#d2a8ff">cstr</span>)) <span style="color:#d2a8ff">i64</span> () <span style="color:#a5d6ff">&quot;krn_buf_starts_with&quot;</span>)
+  (<span style="color:#ff7b72">sig</span> classify_route ((req <span style="color:#d2a8ff">buf_u8</span>) (n <span style="color:#d2a8ff">i64</span>)) <span style="color:#d2a8ff">i64</span> () (<span style="color:#ff7b72">pre</span> (&gt;= n <span style="color:#79c0ff">0</span>)) (<span style="color:#ff7b72">post</span> (&amp;&amp; (&gt;= <span style="color:#ffa657">res</span> <span style="color:#79c0ff">0</span>) (&lt;= <span style="color:#ffa657">res</span> <span style="color:#79c0ff">2</span>))) <span style="color:#79c0ff">#6d64c95d</span>)
+  (<span style="color:#ff7b72">sig</span> response_for ((route <span style="color:#d2a8ff">i64</span>)) <span style="color:#d2a8ff">cstr</span> () <span style="color:#79c0ff">#cb3aed9c</span>)
+  (<span style="color:#ff7b72">sig</span> handle_client ((cfd <span style="color:#d2a8ff">i64</span>) (buf <span style="color:#d2a8ff">buf_u8</span>) (cap <span style="color:#d2a8ff">i64</span>)) <span style="color:#d2a8ff">i64</span> (<span style="color:#7ee787">net</span> <span style="color:#7ee787">write</span>) (<span style="color:#ff7b72">pre</span> (&gt;= cfd <span style="color:#79c0ff">0</span>)) (<span style="color:#ff7b72">pre</span> (&gt; cap <span style="color:#79c0ff">0</span>)) <span style="color:#79c0ff">#76c4ded6</span>)
+  (<span style="color:#ff7b72">sig</span> serve ((port <span style="color:#d2a8ff">i64</span>) (max_reqs <span style="color:#d2a8ff">i64</span>)) <span style="color:#d2a8ff">i64</span> (<span style="color:#7ee787">alloc</span> <span style="color:#7ee787">io</span> <span style="color:#7ee787">net</span> <span style="color:#7ee787">write</span>) (<span style="color:#ff7b72">pre</span> (&gt; port <span style="color:#79c0ff">0</span>)) (<span style="color:#ff7b72">pre</span> (&gt; max_reqs <span style="color:#79c0ff">0</span>)) <span style="color:#79c0ff">#aac17149</span>)
+  (<span style="color:#ff7b72">sig</span> main () <span style="color:#d2a8ff">i64</span> (<span style="color:#7ee787">alloc</span> <span style="color:#7ee787">io</span> <span style="color:#7ee787">net</span> <span style="color:#7ee787">write</span>) <span style="color:#79c0ff">#9d5863d9</span>))</code></pre></div>
 <p>In 12 lines, an agent sees which shared library is linked, which C symbols touch the network, and that <code>classify_route</code> and <code>response_for</code> are effect-free <code>()</code> and statically blocked from calling <code>(net)</code> or <code>(write)</code> operations. Two important caveats: foreign C symbols are a trust boundary (just like <code>extern &quot;C&quot;</code> in Rust), and <code>karyon_ffi.py</code> is a minimal standalone demo—it performs single-<code>read()</code>/single-<code>write()</code> prefix matching (not full HTTP/1.1 framing), exposes only <code>build</code>/<code>inspect</code> (no <code>verify</code>/<code>unfold</code>/<code>patch</code> or <code>SHF_ALLOC</code> digest), hashes canonical text directly without alpha-normalization, and typechecks <code>pre</code>/<code>post</code> contracts without emitting runtime contract traps.</p>
 <h2>Discussion: Applying This to Rust, and Where Anthropic&#x27;s Rattle Fits In</h2>
 <p>Given what we&#x27;ve seen of Karyon&#x27;s container, its numbers, and the way it handles live agents, two obvious questions come up: <em>why bother inventing a new language instead of just compressing <code>main.c</code> and bolting it onto a C binary?</em> And even better: <em>what happens if we apply Karyon&#x27;s three-section container directly to memory-safe Rust, and how does that compare to Anthropic&#x27;s new Rattle language?</em></p>

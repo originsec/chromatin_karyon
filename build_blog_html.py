@@ -76,6 +76,55 @@ def render_table(block: str) -> str:
     return "".join(out)
 
 
+def highlight_karyon_html(code: str, lang: str) -> str:
+    if lang not in ("karyon", "pseudocode"):
+        return html.escape(code)
+    pat = (
+        r'(;[^\n]*|//[^\n]*|"(?:\\.|[^"\\])*"|#[0-9a-fA-F]{6,64}\b|'
+        r'\b(?:mod|fn|extern|idx-rust|idx-rattle|idx|sig|libs|pre|post|requires|ensures|'
+        r'let|mut|set|if|else|while|for|in|step|do|ret|return)\b|'
+        r'\b(?:i64|f64|u8|bool|void|buf_u8|buf_f64|cstr)\b|'
+        r'\b(?:alloc|write|io|net)\b|'
+        r'\b(?:new_u8|new_f64|free|get|put|print_i64|print_f64|i2f|f2i|i2u8|u82i|neg)\b|'
+        r'\b(?:true|false|res)\b|'
+        r'(?<![A-Za-z0-9_])-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b)'
+    )
+    kw = {"mod","fn","extern","idx","idx-rust","idx-rattle","sig","libs","pre","post","requires","ensures","let","mut","set","if","else","while","for","in","step","do","ret","return"}
+    ty = {"i64","f64","u8","bool","void","buf_u8","buf_f64","cstr"}
+    ef = {"alloc","write","io","net"}
+    bi = {"new_u8","new_f64","free","get","put","print_i64","print_f64","i2f","f2i","i2u8","u82i","neg"}
+    out = []
+    pos = 0
+    for m in re.finditer(pat, code):
+        if m.start() > pos:
+            out.append(html.escape(code[pos:m.start()]))
+        tok = m.group(0)
+        esc = html.escape(tok)
+        if tok.startswith(";") or tok.startswith("//"):
+            col = "#8b949e"
+        elif tok.startswith('"'):
+            col = "#a5d6ff"
+        elif tok.startswith("#"):
+            col = "#79c0ff"
+        elif tok in kw:
+            col = "#ff7b72"
+        elif tok in ty:
+            col = "#d2a8ff"
+        elif tok in ef:
+            col = "#7ee787"
+        elif tok in bi:
+            col = "#79c0ff"
+        elif tok == "res":
+            col = "#ffa657"
+        else:
+            col = "#79c0ff"
+        out.append(f'<span style="color:{col}">{esc}</span>')
+        pos = m.end()
+    if pos < len(code):
+        out.append(html.escape(code[pos:]))
+    return "".join(out)
+
+
 def md_to_html(body: str) -> str:
     blocks = [b.strip("\n") for b in re.split(r"(```.*?```)|\n\n+", body, flags=re.S) if b and b.strip()]
     out: list[str] = []
@@ -98,7 +147,7 @@ def md_to_html(body: str) -> str:
             lang = m.group(1) if m else ""
             code = m.group(2) if m else b.strip("`")
             badge = f'<span class="code-lang">{html.escape(lang)}</span>' if lang else ""
-            out.append(f'<div class="code-block">{badge}<pre><code>{html.escape(code)}</code></pre></div>')
+            out.append(f'<div class="code-block">{badge}<pre><code>{highlight_karyon_html(code, lang)}</code></pre></div>')
             continue
         if b.startswith("### "):
             out.append(f"<h3>{inline_md(b[4:].strip())}</h3>")
