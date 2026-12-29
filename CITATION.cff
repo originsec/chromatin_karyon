@@ -1,0 +1,33 @@
+cff-version: 1.2.0
+title: "Self-Carrying Chromatin Containers (with Karyon)"
+message: "If you use this code or build on the concept of self-carrying chromatin containers in your research or engineering, please cite this work."
+type: software
+authors:
+  - family-names: Kaplan
+    given-names: David
+    affiliation: "Origin Technology"
+    email: david@originhq.com
+repository-code: "https://github.com/originsec/chromatin_karyon"
+url: "https://www.originhq.com/research/karyon-self-carrying-binaries"
+license: MIT
+keywords:
+  - self-carrying-binaries
+  - chromatin-containers
+  - ai-agents
+  - compilers
+  - elf64
+  - webassembly
+  - rust
+  - formal-verification
+  - karyon
+preferred-citation:
+  type: article
+  title: "Self-Carrying Chromatin Containers: Format-Agnostic, Lazily Unfoldable Executables for AI Agents"
+  authors:
+    - family-names: Kaplan
+      given-names: David
+      affiliation: "Origin Technology"
+      email: david@originhq.com
+  year: 2026
+  month: 12
+  url: "https://github.com/originsec/chromatin_karyon/blob/main/paper/karyon_arxiv.pdf"

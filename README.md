@@ -20,10 +20,13 @@ Drawing inspiration from **eukaryotic chromatin folding** (carrying the compress
 | **`.karyon.ast`** | Independently compressed per-function source slices (`zstd -12`), allowing an agent to seek via unbuffered `os.pread` and **lazily unfold** only the single function it needs without touching `.text` or unrelated code. | `0 B` |
 | **`.karyon.prov`** | Build provenance (`compiler`, `opt_flags`, `link_flags`, `target_arch`), Merkle root over all function hashes, and a SHA-256 digest binding the container to every loadable (`SHF_ALLOC`) executable section. | `0 B` |
 | **`.karyon.proof`** *(optional)* | Independently seekable formal proof slices (demonstrated with Anthropic's **Rattle / AnTT** verification stack). | `0 B` |
+| **`.karyon.sem`** *(optional, regeneratable)* | Non-authoritative semantic routing cache (`KSEM`: 1-bit packed vectors + 16 B/fn AST MinHash), bound to `idx_sha256` and excluded from core Ed25519 signing so future models can re-embed offline from `.karyon.ast` without touching `.text` or invalidating publisher signatures. | `0 B` |
 
 ### Why This Architecture Matters
-- **Format-agnostic:** Reference native implementation binds to Linux **ELF64** (non-`SHF_ALLOC` sections, mapped outside `PT_LOAD` segments so the OS loader ignores them at launch), and our live browser debugger targets **WebAssembly** custom sections. The same layout maps cleanly to Windows **PE/COFF** and macOS **Mach-O**.
-- **Language-agnostic:** Works directly on real memory-safe systems languages—this repo includes end-to-end prototypes for **Rust** (`rust_demo/`, Format `2.1-rust`), **Anthropic's Rattle / AnTT** (`rattle_demo/`, Format `2.1-rattle`), and **Karyon** (`karyon.py`, `kterm/ksc.py`, Format `2.2-sys`). Agents inspect and patch in the binary's *native* language.
+- **Format-agnostic:** Reference native implementation binds to Linux **ELF64** (non-`SHF_ALLOC` sections strictly outside `PT_LOAD` segments so zero declared loadable segment bytes are added), and our live browser debugger targets **WebAssembly** custom sections. The same layout maps cleanly to Windows **PE/COFF** and macOS **Mach-O**.
+- **Language-agnostic:** Works directly on real memory-safe systems languages—this repo includes end-to-end prototypes for **Rust** (`rust_demo/`, Format `2.1-rust`), **Anthropic's Rattle / AnTT** (`rattle_demo/`, Format `2.1-rattle`), and **Karyon** (`karyon.py`, `kterm/ksc.py`, Format `2.2-sys`), plus scaled dictionary/sharded/signed containers (`chromatin_scale/`, Format `2.3-chromatin`). Agents inspect and patch in the binary's *native* language.
+- **Lossless dictionary folding + probabilistic routing at scale:** Keeping `.karyon.ast` 100% lossless with an optional 2–4 KB trained `zstd` dictionary (`KAST`, saving **24.0%** net on `kterm` and **18.9%–21.6%** on 1,000 distinct Python 3.14 stdlib functions) while confining probabilistic structures to the routing plane (sharded 64-fn `KIDX` v3, 12-bit 3-wise Binary Fuse Filters, model-agnostic `micro_tags`, and optional `.karyon.sem`) preserves deterministic canonical recovery and sub-millisecond single-shard lookups (`0.54 ms` at 50,000 synthetic records vs. `411 ms` monolithic decode).
+- **Optional Ed25519 provenance signing:** `.karyon.prov` supports optional RFC 8032 Ed25519 signatures over `elf_runtime_sha256`, `idx_sha256`, `ast_sha256`, and `merkle_root` (`verify --pubkey`), authenticating the builder and blocking simultaneous-replacement forgery while still allowing offline `reindex-sem` upgrades.
 - **Vertical context folding beats syntax golf:** Horizontal syntax compression (e.g., APL/Jelly) saves ~1.5×–5× at the cost of BPE friction and zero error-detecting redundancy. Chromatin folding + call-graph scoping (`--scope <symbol> --depth <N>`) delivers **100×–589×** context reduction over `.text` disassembly (e.g., inspecting `sgr_apply` in 39-function `kterm` costs **478 BPE tokens** vs. **281,559 tokens** of `x86_64` disassembly, and lazily unfolding `default_bg` reads just **42 of 9,668 compressed bytes = 0.43%**).
 - **Zero-helper-script interoperability:** Because the container is an open wire format ([`CONTAINER_SPEC.md`](CONTAINER_SPEC.md)), an AI coding agent given *only* a compiled Rust chromatin binary and the spec can write its own `os.pread` reader, unfold one function, patch it, recompile with `rustc`, and repack a verified binary on the first try.
 
@@ -77,13 +80,17 @@ python3 kterm/test_kterm.py                    # builds libkterm_sys.so + kterm 
 python3 kterm/ksc.py inspect --agent kterm/kterm --scope sgr_apply --depth 1
 python3 kterm/ksc.py unfold kterm/kterm default_bg
 python3 kterm/ksc.py verify kterm/kterm
+# 5. Scaled chromatin containers (KAST dict, sharded KIDX v3, Binary Fuse, .karyon.sem, Ed25519 signing)
+python3 chromatin_scale/test_chromatin_v3.py
+python3 chromatin_scale/bench_scale.py
 ```
 
 ---
 
 ## Repository Contents
 
-- [`CONTAINER_SPEC.md`](CONTAINER_SPEC.md) — Format-agnostic self-carrying chromatin container wire specification (`2,631` real BPE tokens, including Format `2.2-sys` binary `KIDX` v2 and call-graph scoping).
+- [`CONTAINER_SPEC.md`](CONTAINER_SPEC.md) — Format-agnostic self-carrying chromatin container wire specification (covering core Formats `2.1`/`2.2-sys` and scaled/signed Format `2.3-chromatin`).
+- [`chromatin_scale/`](chromatin_scale/) — Scaled chromatin container engine (`chromatin_v3.py`, exact 12-bit 3-wise Binary Fuse Filter `binary_fuse.py`, P0/P1 regression suite `test_chromatin_v3.py`, and honest level-matched scale benchmarks `bench_scale.py` / `scale_benchmark_results.json`): dictionary-folded `KAST`, sharded `KIDX` v3 + micro-tags, optional regeneratable `.karyon.sem`, complete `elf_runtime_sha256`, and optional Ed25519 provenance signing.
 - [`paper/`](paper/) — Academic arXiv-format LaTeX preprint (`karyon_arxiv.tex`, `references.bib`, [`karyon_arxiv.pdf`](paper/karyon_arxiv.pdf)).
 - [`rust_demo/`](rust_demo/) & [`rattle_demo/`](rattle_demo/) — Self-carrying chromatin container prototypes (`2.1-rust` and `2.1-rattle` with `.karyon.proof` formal proof slices) applied to Rust and Anthropic's Rattle/AnTT.
 - [`kterm/`](kterm/) — Clean-room Wayland terminal emulator in Karyon (`kterm.krn`, 39 functions, 22 C-ABI externs, 48 KB C shim) + extended systems compiler (`ksc.py`, Format `2.2-sys` compact binary+zstd `KIDX` v2 index & `--scope`/`--effect` call-graph queries).
@@ -96,7 +103,20 @@ python3 kterm/ksc.py verify kterm/kterm
 - [`ffi_demo/`](ffi_demo/) — Standalone C-ABI FFI prototype (`karyon_ffi.py`), POSIX socket shim (`libkaryon_net.c`), and minimal HTTP responder (`http_server.krn`).
 - [`test_karyon.py`](test_karyon.py) — Soundness, hashing, codegen, and tamper-detection regression tests.
 
-## License & Author
+## License, Attribution & Citation
 
-MIT License — see [`LICENSE`](LICENSE).  
+**MIT License** — `Copyright (c) 2026 David Kaplan, Origin Technology` — see [`LICENSE`](LICENSE).
+
+If you use this code or build upon the concept of **self-carrying chromatin containers** (or Karyon) in your research, tools, or products, please credit **David Kaplan (Origin Technology)** and cite this work (machine-readable metadata is provided in [`CITATION.cff`](CITATION.cff)):
+
+```bibtex
+@misc{kaplan2026chromatin,
+  author       = {David Kaplan},
+  title        = {Self-Carrying Chromatin Containers: Format-Agnostic, Lazily Unfoldable Executables for {AI} Agents},
+  howpublished = {Origin Technology Research Preprint, \url{https://github.com/originsec/chromatin_karyon}},
+  year         = {2026},
+  month        = dec
+}
+```
+
 David Kaplan · Origin Technology (`{david@originhq.com, davkaplan@gmail.com}`)
