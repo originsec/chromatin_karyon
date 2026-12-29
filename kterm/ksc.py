@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-ksc.py — Karyon Systems Compiler (Format 2.1-sys) for larger native programs like `kterm`.
+ksc.py — Karyon Systems Compiler (Format 2.2-sys) for larger native programs like `kterm`.
 
 Extends Karyon's canonical S-expression systems language with:
   - `buf_i64` (typed 64-bit integer buffers: `new_i64`, `get`, `put`, `free`)
@@ -1994,7 +1994,7 @@ def patch_binary(bin_path: Path, target: str, patch_file: Path, out_path: Path) 
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Karyon Systems Compiler (Format 2.1-sys)")
+    ap = argparse.ArgumentParser(description="Karyon Systems Compiler (Format 2.2-sys)")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     pb = sub.add_parser("build")

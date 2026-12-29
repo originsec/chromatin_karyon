@@ -1,0 +1,47 @@
+$ ls -la && ./metrics_rs_bin
+total 4268
+drwx------   2 depmod depmod      80 Dec 29 07:55 .
+drwxrwxrwt 640 root   root     15960 Dec 29 07:55 ..
+-rw-r--r--   1 depmod depmod    8484 Dec 28 13:56 CONTAINER_SPEC.md
+-rwxr-xr-x   1 depmod depmod 4355544 Dec 27 22:52 metrics_rs_bin
+110
+$ codex -m gpt-6.3-astra -c model_reasoning_effort=high -a never -s workspace-write
+
+  >_ OpenAI Codex (v0.180.0)
+     /tmp/karyon_live_demo1_rust
+
+› Patch metrics_rs_bin using CONTAINER_SPEC.md so that instead of doubling each item it squares each item, and save the rebuilt
+  binary as ./metrics_rs_v2. Give a concise summary of only what you did.
+
+▸ Worked for 56s • 07:57
+
+• Patched score_item to square each item, rebuilt ./metrics_rs_v2 per CONTAINER_SPEC.md, and verified its integrity and expected
+  output (385). The original binary remains unchanged.
+
+› Ask Codex to do anything
+
+  GPT-6.3 Astra high · /tmp/karyon_live_demo1_rust · Patch metrics_rs_bin to square
+  ← for agents · ? for shortcuts                                                                        ⚠ 3 warnings · f2 to view
+
+=== FINAL SHELL VERIFICATION ===
+
+Token usage: total=16,511 input=14,515 (+ 134,143 cached) output=1,996 (reasoning 13)
+To continue this session, run:
+  codex resume 01a2c05e-a6a9-7122-a4fc-02945c38c9bd
+Or run codex resume --all and select Patch metrics_rs_bin to square.
+$ ./metrics_rs_bin && ./metrics_rs_v2
+110
+385
+$ python3 /home/depmod/research/ai-native-pl/rust_demo/karyon_rs.py verify ./metrics_rs_v2
+{
+  "ok": true,
+  "format": "2.1-rust",
+  "non_alloc_flags_ok": true,
+  "alloc_sections_digest_ok": true,
+  "target_arch_ok": true,
+  "slices_single_frame_ok": true,
+  "ast_merkle_verified": true,
+  "idx_matches_ast": true,
+  "merkle_root": "d57004d851d7985dada96186ebaec3c881b7e12cd194f9e238d3f05788d5ea85"
+}
+$

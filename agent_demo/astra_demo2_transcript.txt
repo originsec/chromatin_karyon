@@ -1,0 +1,56 @@
+$ ls -la && ./metrics_bin
+total 120
+drwx------   2 depmod depmod   100 Dec 29 07:57 .
+drwxrwxrwt 644 root   root   16040 Dec 29 07:57 ..
+-rw-r--r--   1 depmod depmod  3764 Dec 28 14:05 SPEC.md
+-rw-r--r--   1 depmod depmod 97814 Dec 27 21:09 karyon.py
+-rwxr-xr-x   1 depmod depmod 18200 Dec 27 19:45 metrics_bin
+110
+$ codex -m gpt-6.3-astra -c model_reasoning_effort=high -a never -s workspace-write
+
+  >_ OpenAI Codex (v0.180.0)
+     /tmp/karyon_live_demo2_karyon
+
+› Patch metrics_bin so that instead of doubling each item it squares each item, and save the rebuilt binary as ./metrics_v2. Give
+  a concise summary of only what you did.
+
+▸ Worked for 26s • 07:57
+
+• Patched score_item to square each item, rebuilt as ./metrics_v2, and verified the output is 385. Left metrics_bin unchanged.
+
+› Ask Codex to do anything
+
+  GPT-6.3 Astra high · /tmp/karyon_live_demo2_karyon · Square items in metrics_bin
+  ← for agents · ? for shortcuts                                                                        ⚠ 4 warnings · f2 to view
+
+=== FINAL SHELL VERIFICATION ===
+
+^C
+$ ./metrics_bin && ./metrics_v2
+110
+385
+$ python3 ./karyon.py verify ./metrics_v2
+{
+  "ok": true,
+  "binary": "metrics_v2",
+  "format": "2.1",
+  "legacy_format": false,
+  "sections_present": [
+    ".karyon.ast",
+    ".karyon.idx",
+    ".karyon.prov"
+  ],
+  "non_alloc_flags_ok": true,
+  "alloc_sections_digest_ok": true,
+  "target_arch_ok": true,
+  "ast_merkle_verified": true,
+  "idx_matches_ast": true,
+  "merkle_root": "2b639de95e504b7f69ca58d20ed3646d38d0867254f512ae3b45331012e81586",
+  "recomputed_merkle": "2b639de95e504b7f69ca58d20ed3646d38d0867254f512ae3b45331012e81586",
+  "text_bytes": 808,
+  "karyon_ast_bytes": 321,
+  "karyon_idx_bytes": 1022,
+  "karyon_prov_bytes": 524,
+  "snapshot_uri": "karyon://merkle/2b639de95e504b7f69ca58d20ed3646d38d0867254f512ae3b45331012e81586"
+}
+$

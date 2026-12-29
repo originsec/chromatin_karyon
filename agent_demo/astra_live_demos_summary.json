@@ -1,0 +1,22 @@
+{
+  "demo1": {
+    "demo": "demo1_rust",
+    "mp4": "/home/depmod/research/ai-native-pl/agent_demo/astra_demo1_spec_only_rust.mp4",
+    "mp4_bytes": 1142436,
+    "duration_s": 83.4,
+    "v1_out": "110",
+    "v2_out": "385",
+    "verify_rc": 0,
+    "verify_out": "{\n  \"ok\": true,\n  \"format\": \"2.1-rust\",\n  \"non_alloc_flags_ok\": true,\n  \"alloc_sections_digest_ok\": true,\n  \"target_arch_ok\": true,\n  \"slices_single_frame_ok\": true,\n  \"ast_merkle_verified\": true,\n  \"idx_matches_ast\": true,\n  \"merkle_root\": \"d57004d851d7985dada96186ebaec3c881b7e12cd194f9e238d3f05788d5ea85\"\n}"
+  },
+  "demo2": {
+    "demo": "demo2_karyon",
+    "mp4": "/home/depmod/research/ai-native-pl/agent_demo/astra_demo2_karyon_patch.mp4",
+    "mp4_bytes": 751769,
+    "duration_s": 51.05,
+    "v1_out": "110",
+    "v2_out": "385",
+    "verify_rc": 0,
+    "verify_out": "{\n  \"ok\": true,\n  \"binary\": \"metrics_v2\",\n  \"format\": \"2.1\",\n  \"legacy_format\": false,\n  \"sections_present\": [\n    \".karyon.ast\",\n    \".karyon.idx\",\n    \".karyon.prov\"\n  ],\n  \"non_alloc_flags_ok\": true,\n  \"alloc_sections_digest_ok\": true,\n  \"target_arch_ok\": true,\n  \"ast_merkle_verified\": true,\n  \"idx_matches_ast\": true,\n  \"merkle_root\": \"2b639de95e504b7f69ca58d20ed3646d38d0867254f512ae3b45331012e81586\",\n  \"recomputed_merkle\": \"2b639de95e504b7f69ca58d20ed3646d38d0867254f512ae3b45331012e81586\",\n  \"text_bytes\": 808,\n  \"karyon_ast_bytes\": 321,\n  \"karyon_idx_bytes\": 1022,\n  \"karyon_prov_bytes\": 524,\n  \"snapshot_uri\": \"karyon://merkle/2b639de95e504b7f69ca58d20ed3646d38d0867254f512ae3b45331012e81586\"\n}"
+  }
+}

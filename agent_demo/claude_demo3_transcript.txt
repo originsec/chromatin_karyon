@@ -1,0 +1,68 @@
+=== BEFORE · ./kterm · live Wayland · 3.5 s ===
+Dark slate background, ANSI palette, indexed color, truecolor and animated UTF-8.
+
+=== AGENT SESSION ===
+
+$ ls -la
+total 156
+drwx------   2 depmod depmod    80 Dec 29 08:00 .
+drwxrwxrwt 649 root   root   16140 Dec 29 08:00 ..
+-rw-r--r--   1 depmod depmod 85258 Dec 29 08:00 ksc.py
+-rwxr-xr-x   1 depmod depmod 71560 Dec 28 14:05 kterm
+$ claude --permission-mode bypassPermissions --effort medium
+
+ ▐▛███▛█   Claude Code v2.1.358
+▝▜██████▀  Opus 5.6 with medium effort · CVP: Defense Access · Claude Team
+ ▝▝   ▝▝   /tmp/karyon_live_demo3_kterm
+
+⚠ Safe mode: all customizations are off (CLAUDE.md, skills, plugins, hooks, MCP, agents, and more) · managed hooks, managed
+  plugins' hooks, and settings policy from your organization still apply; managed skills, CLAUDE.md, and MCP servers do not
+  Unset CLAUDE_CODE_SAFE_MODE to turn customizations back on
+⚠ Code Mode (experimental) is on
+
+❯ Change the background color of ./kterm to forest green and save the rebuilt binary as ./kterm_patched. Give a concise summary
+  of only what you did.
+
+  Made 1 scratchpad edit +1, ran 9 shell commands
+
+● Patched default_bg and rebuilt; now rendering both binaries headlessly to confirm the color.
+
+  Read 1 file, ran 3 shell commands
+
+● ./kterm_patched is built, with a forest green (#228B22) background.
+
+  - Change: I used ksc.py patch to change the default_bg function embedded in ./kterm from #14171F to #228B22, then recompiled. No
+    other function's source changed, and ./kterm itself is untouched.
+  - Check: ksc.py verify passes on the new binary. I also ran it headlessly, and the background pixels I sampled were
+    rgb(34,139,34), with text and cursor drawn normally. I didn't open it in a live Wayland window.
+
+✻ Brewed for 29s · done 8:00 AM
+
+❯ /exit
+
+=== FINAL SHELL VERIFICATION ===
+
+Resume this session with:
+CLAUDE_CODE_EXPERIMENTAL_CODE_MODE=1 claude --permission-mode bypassPermissions --effort medium --resume c95ad8e9-db99-45ba-9f15-c
+dcf85803cdb
+$ python3 ./ksc.py verify ./kterm_patched
+{
+  "ok": true,
+  "format": "2.2-sys",
+  "idx_encoding": "kidx-v2-zstd",
+  "idx_bytes": 2866,
+  "ast_bytes": 9668,
+  "module": "kterm",
+  "functions": 39,
+  "non_alloc_flags_ok": true,
+  "alloc_sections_digest_ok": true,
+  "target_arch_ok": true,
+  "slices_single_frame_ok": true,
+  "ast_merkle_verified": true,
+  "idx_matches_ast": true,
+  "merkle_root": "18ec131677f1891b2f1b638dd613e4820110494b15aaae5425369a5f811a12e9"
+}
+$
+
+=== AFTER · ./kterm_patched · live Wayland · 4.0 s ===
+Forest green background, same shell showcase.
