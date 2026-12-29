@@ -40,9 +40,17 @@ import time
 from pathlib import Path
 from typing import Any
 
-AI_NATIVE_PL = Path("/home/depmod/research/ai-native-pl")
-if str(AI_NATIVE_PL) not in sys.path:
-    sys.path.insert(0, str(AI_NATIVE_PL))
+_REPO_CANDIDATES = [
+    Path(__file__).resolve().parent.parent,
+    Path.cwd(),
+]
+if os.environ.get("CHROMATIN_KARYON_ROOT"):
+    _REPO_CANDIDATES.insert(0, Path(os.environ["CHROMATIN_KARYON_ROOT"]))
+for _cand in _REPO_CANDIDATES:
+    if (_cand / "chromatin_scale").is_dir():
+        if str(_cand) not in sys.path:
+            sys.path.insert(0, str(_cand))
+        break
 
 from chromatin_scale import chromatin_v3 as c3  # noqa: E402
 
@@ -150,18 +158,18 @@ def tokenize_rust(src: str) -> list[tuple[str, str, int, int]]:
             prev_kind = "STR"
             continue
 
-        # Byte char literal: b'...'
+        # Byte char literal: b'...' (including b'\\', b'\'', b'\x7f')
         if ch == "b" and i + 1 < n and src[i + 1] == "'":
             start = i
             i += 2
-            while i < n:
-                if src[i] == "\\":
-                    i += 2
-                elif src[i] == "'":
+            if i < n and src[i] == "\\":
+                i += 1
+                if i < n:
                     i += 1
-                    break
-                else:
-                    i += 1
+            while i < n and src[i] != "'":
+                i += 1
+            if i < n:
+                i += 1
             tokens.append(("CHAR", src[start:i], start, i))
             prev_kind = "CHAR"
             continue
@@ -182,18 +190,25 @@ def tokenize_rust(src: str) -> list[tuple[str, str, int, int]]:
             prev_kind = "STR"
             continue
 
-        # Char literal vs lifetime ('a vs 'x' / '\n' / '\x7f' / '\u{...}')
+        # Char literal vs lifetime ('a vs 'x' / '\\' / '\'' / '\n' / '\x7f' / '\u{...}')
         if ch == "'":
             start = i
             # Escape char literal: '\...'
             if i + 1 < n and src[i + 1] == "\\":
                 i += 2
-                while i < n and src[i] != "'":
-                    if src[i] == "\\":
-                        i += 2
-                    else:
+                if i < n and src[i] == "u" and i + 1 < n and src[i + 1] == "{":
+                    # Unicode escape '\u{...}'
+                    i += 2
+                    while i < n and src[i] != "}" and src[i] != "\n":
                         i += 1
-                if i < n:
+                    if i < n and src[i] == "}":
+                        i += 1
+                elif i < n:
+                    # Advance past escaped character (handles '\\', '\'', '\n', '\x..' cleanly)
+                    i += 1
+                while i < n and src[i] != "'" and src[i] != "\n":
+                    i += 1
+                if i < n and src[i] == "'":
                     i += 1
                 tokens.append(("CHAR", src[start:i], start, i))
                 prev_kind = "CHAR"
@@ -801,13 +816,25 @@ def collect_cargo_workspace(workspace_dir: Path) -> dict[str, Any]:
     }
 
 
+def _safe_join(root: Path, rel: str) -> Path:
+    """Safely join a container-supplied relative path under root, rejecting traversal/absolutes."""
+    p = Path(rel)
+    if p.is_absolute() or ".." in p.parts or rel.startswith("/") or "\\" in rel:
+        raise ValueError(f"Unsafe relative path in container preamble: {rel!r}")
+    root_res = root.resolve()
+    target = (root_res / p).resolve()
+    if root_res not in target.parents:
+        raise ValueError(f"Path escapes reconstruction root: {rel!r}")
+    return target
+
+
 def _reconstruct_workspace_from_binary(
     bin_path: Path,
     dest_dir: Path,
     vendor_dir: Path,
     patch_fn_name: str | None = None,
     patch_fn_src: str | None = None,
-) -> tuple[dict[str, Any], list[dict[str, Any]], dict[str, bytes], bytes]:
+) -> tuple[dict[str, Any], list[dict[str, Any]], dict[str, bytes], bytes, int]:
     """Unpack ALL scaffolds + functions directly from a chromatin binary into dest_dir."""
     with open(bin_path, "rb", buffering=0) as fp:
         fd = fp.fileno()
@@ -872,18 +899,20 @@ def _reconstruct_workspace_from_binary(
                 patched_fn_rec = fn
                 break
 
-    # Materialize static files (Cargo.toml, Cargo.lock, build.rs, templates)
+    # Materialize static files (Cargo.toml, Cargo.lock, build.rs, templates) safely under dest_dir
     for rel, content in pre_obj["static_files"].items():
-        out_p = dest_dir / rel
+        out_p = _safe_join(dest_dir, rel)
         out_p.parent.mkdir(parents=True, exist_ok=True)
         out_p.write_text(content, encoding="utf-8")
 
     # Materialize every .rs file by substituting function markers into each scaffold
     fn_text = {k: v.decode("utf-8") for k, v in fn_sources.items()}
     marker_re = re.compile(r"/\*@KARYON_FN:(.+?)@\*/")
+    total_rs_bytes = 0
     for rel, scaffold in pre_obj["scaffolds"].items():
         restored = marker_re.sub(lambda m: fn_text[m.group(1)], scaffold)
-        out_p = dest_dir / rel
+        total_rs_bytes += len(restored.encode("utf-8"))
+        out_p = _safe_join(dest_dir, rel)
         out_p.parent.mkdir(parents=True, exist_ok=True)
         out_p.write_text(restored, encoding="utf-8")
 
@@ -896,7 +925,7 @@ def _reconstruct_workspace_from_binary(
         encoding="utf-8",
     )
 
-    return prov, all_fns, fn_sources, pre_bytes
+    return prov, all_fns, fn_sources, pre_bytes, total_rs_bytes
 
 
 # ---------------------------------------------------------------------------
@@ -1131,25 +1160,37 @@ def cmd_patch(args: argparse.Namespace) -> None:
     vendor_dir = Path(args.vendor).resolve()
     out_elf = Path(args.output).resolve()
 
+    # Security gate: require trusted input verification before unpacking/rebuilding
+    # (Cargo builds execute build.rs and proc-macros, so untrusted binaries MUST NOT be rebuilt).
+    if args.verify_pubkey:
+        c3.verify_chromatin_elf(bin_in, pubkey_path=Path(args.verify_pubkey), strict_sem=False)
+    elif args.trust_unsigned_input:
+        c3.verify_chromatin_elf(bin_in, pubkey_path=None, strict_sem=False)
+    else:
+        raise SystemExit(
+            "Refusing to rebuild unauthenticated input binary. "
+            "Pass --verify-pubkey <pub.pem> (recommended) or --trust-unsigned-input for local research artifacts."
+        )
+
+    if not re.match(r"^[A-Za-z0-9_.-]+$", args.bin_name):
+        raise SystemExit(f"Invalid --bin-name: {args.bin_name!r}")
+
     with tempfile.TemporaryDirectory(prefix="chromatin_cargo_patch_") as td:
         td_p = Path(td)
         ws_dir = td_p / "workspace"
         ws_dir.mkdir()
 
         t_rec0 = time.perf_counter()
-        prov, all_fns, fn_sources, pre_bytes = _reconstruct_workspace_from_binary(
+        prov, all_fns, fn_sources, pre_bytes, updated_rs_bytes = _reconstruct_workspace_from_binary(
             bin_in, ws_dir, vendor_dir, patch_fn_name=args.symbol, patch_fn_src=patch_src
         )
         t_reconstruct = (time.perf_counter() - t_rec0) * 1000.0
 
-        # Run offline Cargo release build directly from the reconstructed workspace!
+        # Always run the fixed local Cargo offline release command — NEVER execute untrusted
+        # build_cmd strings from the input artifact's unsigned provenance section.
         t_build0 = time.perf_counter()
-        build_cmd = prov.get("compiler", {}).get(
-            "build_cmd",
-            ["cargo", "build", "--release", "--offline", "--locked", "--bin", args.bin_name],
-        )
+        build_cmd = ["cargo", "build", "--release", "--offline", "--locked", "--bin", args.bin_name]
         env = os.environ.copy()
-        # Preserve deterministic git revision string if desired, or let build.rs omit cleanly
         proc = subprocess.run(
             build_cmd,
             cwd=str(ws_dir),
@@ -1170,24 +1211,29 @@ def cmd_patch(args: argparse.Namespace) -> None:
         if prov.get("compiler", {}).get("stripped", True):
             subprocess.run(["strip", str(base_elf)], check=True)
 
-        # Rebuild Format 2.3 call_fns name lists from existing fn_ids
-        id_to_name = {f["fn_id"]: f["name"] for f in all_fns}
+        # Re-extract fresh workspace metadata (refreshes call edges, counts, and raw bytes!)
+        fresh_ws = collect_cargo_workspace(ws_dir)
         fn_dicts: list[dict[str, Any]] = []
-        for f in all_fns:
+        fresh_sources: dict[str, bytes] = {}
+        for idx, rec in enumerate(fresh_ws["functions"]):
             fn_dicts.append(
                 {
-                    "name": f["name"],
-                    "decl_order": f["decl_order"],
-                    "signature": f["signature"],
-                    "params": f["params"],
-                    "ret": f["ret"],
-                    "effects": f["effects"],
-                    "pre": f.get("pre", []),
-                    "post": f.get("post", []),
-                    "calls_fns": [id_to_name[cid] for cid in f["calls_fn_ids"] if cid in id_to_name],
-                    "micro_tags": f.get("micro_tags", []),
+                    "name": rec["name"],
+                    "decl_order": idx,
+                    "signature": rec["signature"],
+                    "params": rec["params"],
+                    "ret": rec["ret"],
+                    "effects": rec["effects"],
+                    "pre": [],
+                    "post": [],
+                    "calls_fns": rec["calls_fns"],
                 }
             )
+            fresh_sources[rec["name"]] = rec["source"].encode("utf-8")
+
+        updated_compiler = dict(prov.get("compiler", {}))
+        updated_compiler["workspace_rs_bytes"] = updated_rs_bytes
+        updated_compiler["workspace_loc"] = fresh_ws["total_loc"]
 
         t_pack0 = time.perf_counter()
         pack_target = td_p / "repacked_unsigned" if args.sign_key else out_elf
@@ -1197,10 +1243,10 @@ def cmd_patch(args: argparse.Namespace) -> None:
             module=prov["module"],
             language="rust",
             functions=fn_dicts,
-            fn_sources_by_name=fn_sources,
+            fn_sources_by_name=fresh_sources,
             profile="raw-bytes",
-            preamble_source=pre_bytes,
-            compiler_info=prov.get("compiler", {}),
+            preamble_source=fresh_ws["preamble_bytes"],
+            compiler_info=updated_compiler,
             shard_size=prov.get("shard_size", 64),
             use_ast_dict=bool(prov.get("ast_dict_used", True)),
             ast_dict_size=16384,
@@ -1297,6 +1343,8 @@ def main() -> None:
     p_pt.add_argument("-o", "--output", required=True)
     p_pt.add_argument("--vendor", required=True)
     p_pt.add_argument("--bin-name", default="rg")
+    p_pt.add_argument("--verify-pubkey", default=None, help="Verify input Ed25519 signature before rebuilding")
+    p_pt.add_argument("--trust-unsigned-input", action="store_true", help="Explicitly allow rebuilding a trusted unsigned local artifact")
     p_pt.add_argument("--sign-key", default=None)
     p_pt.set_defaults(func=cmd_patch)
 

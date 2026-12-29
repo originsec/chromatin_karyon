@@ -739,7 +739,7 @@ def _alpha_norm(node: Any, scopes: list[dict[str, str]], next_slot: list[int], c
             scopes.pop()
             return [head, cond, th, el]
         return [head, cond, th]
-    if op in callee_map and lookup(op) is None:
+    if op in callee_map:
         return [Sym("#" + callee_map[op]), *[_alpha_norm(x, scopes, next_slot, callee_map) for x in node[1:]]]
     return [head, *[_alpha_norm(x, scopes, next_slot, callee_map) for x in node[1:]]]
 
@@ -765,7 +765,7 @@ def _collect_calls(node: Any, locals_set: set[str], fn_names: set[str], out: set
             for e in node[1:]:
                 _collect_calls(e, set(locals_set), fn_names, out)
             return
-        if op in fn_names and op not in locals_set:
+        if op in fn_names:
             out.add(op)
     for x in node[1:]:
         _collect_calls(x, locals_set, fn_names, out)
@@ -906,7 +906,7 @@ def emit_llvm_ir(mod: Module, tier: str = "release") -> str:
         "declare {i64, i1} @llvm.sadd.with.overflow.i64(i64, i64)",
     ]
     for ex in mod.externs:
-        ps = ", ".join(f"{'zeroext ' if pt in ('u8', 'bool') else ''}{LLVM_TY[pt]}" for _, pt in ex.params)
+        ps = ", ".join(f"{LLVM_TY[pt]}{' zeroext' if pt in ('u8', 'bool') else ''}" for _, pt in ex.params)
         rt = f"{'zeroext ' if ex.ret in ('u8', 'bool') else ''}{LLVM_TY[ex.ret]}"
         decls.append(f"declare {rt} @{ex.c_sym}({ps})")
 
@@ -1312,8 +1312,8 @@ def emit_llvm_ir(mod: Module, tier: str = "release") -> str:
                 _, av = gen(a, env)
                 if terminated[0]:
                     return ("never", "")
-                zext = "zeroext " if (is_ext and pt in ("u8", "bool")) else ""
-                cargs.append(f"{zext}{LLVM_TY[pt]} {av}")
+                zext = " zeroext" if (is_ext and pt in ("u8", "bool")) else ""
+                cargs.append(f"{LLVM_TY[pt]}{zext} {av}")
             rt = f"{'zeroext ' if (is_ext and rtype in ('u8', 'bool')) else ''}{LLVM_TY[rtype]}"
             if rtype == "void":
                 emit(f"call void {csym}({', '.join(cargs)})")

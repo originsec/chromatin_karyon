@@ -1,20 +1,21 @@
-# Self-Carrying Chromatin Container Specification (Format 2.1)
+# Self-Carrying Chromatin Container Specification (Formats 2.1 – 2.3)
 
-A **self-carrying chromatin container** embeds a compact, seekable semantic interface index, independently compressed per-function source slices, optional formal proof slices, and a runtime-plane integrity digest directly inside a compiled binary, using **non-loadable** (non-mapped) auxiliary storage so the OS/VM loader incurs **zero runtime RAM overhead**.
+A **self-carrying chromatin container** embeds a compact, seekable semantic interface index, independently compressed per-function source slices, optional formal proof slices, and a runtime-plane integrity digest directly inside a compiled binary, using **non-loadable** (non-mapped) auxiliary storage so the OS/VM loader incurs **zero added PT_LOAD segment bytes**.
 
-## 1. Format-Agnostic Logical Model (Four Non-Loadable Sections)
-Every chromatin container carries three mandatory logical sections plus one optional proof section:
+## 1. Format-Agnostic Logical Model (Three Mandatory + Two Optional Sections)
+Every chromatin container carries three mandatory logical sections plus two optional sections:
 
-- `karyon.idx` (JSON) — Seekable interface index: format version, language, module name, Merkle root(s), item order, optional preamble slice pointer, and per-item signatures, types, effects/contracts, 256-bit content hashes, and exact `(ast_offset, ast_zstd_len)` byte slices.
-- `karyon.ast` (raw bytes) — Concatenation of independently compressed **single-frame Zstandard (`zstd`)** UTF-8 source slices (optional preamble slice + one slice per function). Independent framing allows lazy unfolding of one function without decompressing siblings.
-- `karyon.proof` (raw bytes, optional) — Concatenation of independently compressed single-frame `zstd` formal proof modules (e.g., `.antt` modules).
-- `karyon.prov` (JSON) — Provenance & runtime-plane integrity metadata: format, language, module, Merkle root(s), runtime-plane SHA-256 digest, target architecture, compiler version/flags, embedded byte counts, and `snapshot_uri`.
+- `karyon.idx` (JSON or binary `KIDX` v2/v3) — Seekable interface index: format version, language, module name, Merkle root(s), item order, optional preamble slice pointer, and per-item signatures, types, effects/contracts, 256-bit content hashes, and exact `(ast_offset, ast_zstd_len)` byte slices.
+- `karyon.ast` (raw bytes) — Concatenation of independently compressed **single-frame Zstandard (`zstd`)** UTF-8 source slices (optional preamble slice + one slice per function; optionally prefixed with a `KAST` trained dictionary header in Format 2.3). Independent framing allows lazy unfolding of one function without decompressing siblings.
+- `karyon.prov` (JSON) — Provenance & runtime-plane integrity metadata: format, language, module, Merkle root(s), runtime-plane SHA-256 digest(s), target architecture, compiler version/flags, embedded byte counts, `snapshot_uri`, and optional Ed25519 publisher signature.
+- `karyon.proof` (raw bytes, optional) — Concatenation of independently compressed single-frame `zstd` companion proof modules (e.g., `.antt` modules).
+- `karyon.sem` (raw bytes, optional) — Non-authoritative, regeneratable semantic routing cache (`KSEM`, excluded from publisher Ed25519 signing).
 
 ### Container Format Bindings
-- **ELF64 (Linux/BSD — native reference implementation):** Sections `.karyon.idx`, `.karyon.ast`, `.karyon.proof`, `.karyon.prov` with `SHF_ALLOC` (0x2) **unset** (`sh_addr = 0`, outside `PT_LOAD`). Added via `objcopy --add-section <sec>=<file> --set-section-flags <sec>=contents,readonly`.
-- **PE/COFF (Windows):** Non-mapped `IMAGE_DIRECTORY_ENTRY_DEBUG` entries (`AddressOfRawData = 0`, non-zero `PointerToRawData`) or a structured non-mapped trailing overlay outside `SizeOfImage` (0 B VA/RAM overhead).
-- **Mach-O (macOS/iOS):** Non-mapped `LC_NOTE` load commands (`data_owner[16]` set to `"karyon.idx"`, `"karyon.ast"`, `"karyon.proof"`, `"karyon.prov"` with `(offset, size)`; ignored by `dyld`, covered by `codesign`).
-- **WebAssembly (Browser/WASI — live web implementation):** Custom Sections (`section id = 0`) named `karyon.idx`, `karyon.ast`, `karyon.proof`, `karyon.prov` (ignored at instantiation per Wasm spec).
+- **ELF64 (Linux/BSD — native reference implementation):** Sections `.karyon.idx`, `.karyon.ast`, `.karyon.prov`, and optional `.karyon.proof` / `.karyon.sem` with `SHF_ALLOC` (0x2) **unset** (`sh_addr = 0`, outside `PT_LOAD`). Added via `objcopy --add-section <sec>=<file> --set-section-flags <sec>=contents,readonly`.
+- **PE/COFF (Windows — proposed binding):** Non-mapped `IMAGE_DIRECTORY_ENTRY_DEBUG` entries (`AddressOfRawData = 0`, non-zero `PointerToRawData`) or a structured non-mapped trailing overlay outside `SizeOfImage`.
+- **Mach-O (macOS/iOS — proposed binding):** Non-mapped `LC_NOTE` load commands (`data_owner[16]` set to `"karyon.idx"`, `"karyon.ast"`, `"karyon.prov"`, etc., with `(offset, size)`; ignored by `dyld`, covered by `codesign`).
+- **WebAssembly (Browser/WASI — browser simulation profile `2.0-wasm`):** Custom Sections (`section id = 0`) named `karyon.idx`, `karyon.ast`, `karyon.prov` (ignored by guest linear memory at instantiation per Wasm spec).
 
 ## 2. ELF64 Wire Specification (Formats `2.1`, `2.1-rust`, `2.1-rattle`)
 

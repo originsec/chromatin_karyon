@@ -25,7 +25,7 @@ clang -O2 -fPIC -shared -Wall -Wextra -I. \
   -lutil -o libkterm_sys.so
 cd ..
 
-# 2. Compile kterm.krn -> Format-2.1 self-carrying chromatin ELF64 binary
+# 2. Compile kterm.krn -> Format-2.2-sys self-carrying chromatin ELF64 binary
 python3 ksc.py build kterm.krn -o kterm -L sys -l kterm_sys --rpath "$PWD/sys"
 
 # 3. Launch live on Wayland / Hyprland!
@@ -47,7 +47,7 @@ python3 ksc.py inspect --agent ./kterm --scope sgr_apply --depth 1
 # List only strictly pure () functions (13/39 fns)
 python3 ksc.py inspect --agent ./kterm --effect pure
 
-# Lazily unfold ONE function out of 39 (reads 42 / 9,667 compressed bytes = 0.43%)
+# Lazily unfold ONE function out of 39 (reads 42 / 9,668 compressed bytes = 0.43%)
 python3 ksc.py unfold ./kterm default_bg
 
 # Offline binary-to-binary theme patch directly on the compiled ELF64 executable
@@ -63,4 +63,4 @@ python3 ksc.py verify ./kterm_patched
 python3 test_kterm.py
 ```
 
-Runs 5 end-to-end checks: chromatin verification, live PTY + ANSI/UTF-8/256-color/24-bit truecolor headless rendering (`demo_dark.png`), lazy single-slice unfolding (`42 / 9,667 B`), zero-source offline theme patching (`demo_patched.png`), and Tier-0 (`--tier fast`) runtime `pre`/`post` contract checking.
+Runs 6 end-to-end checks: chromatin verification, live PTY + ANSI/UTF-8/256-color/24-bit truecolor headless rendering (`demo_dark.png`), lazy single-slice unfolding (`42 / 9,668 B`), zero-source offline theme patching (`demo_patched.png`), call-graph scoping, and Tier-0 (`--tier fast`) runtime `pre`/`post` contract checking.

@@ -1,0 +1,89 @@
+{
+  "latencies_ms": {
+    "negative_lookup_fuse_median": 0.0037,
+    "positive_lookup_1shard_median": 0.6154,
+    "cold_unfold_1slice_median": 1.4222
+  },
+  "scopes": {
+    "version": {
+      "symbol": "core::flags::doc::version::generate_long",
+      "shown_fns": 6,
+      "total_fns": 2854,
+      "shards_decompressed": 1,
+      "shards_total": 45,
+      "idx_bytes_read": 43590,
+      "elapsed_ms": 1.685,
+      "unfolded_fn": "core::flags::doc::version::generate_short",
+      "unfolded_slice_zstd_bytes": 51,
+      "total_ast_bytes": 536858
+    },
+    "searcher": {
+      "symbol": "searcher::searcher::Searcher::search_reader",
+      "shown_fns": 8,
+      "total_fns": 2854,
+      "shards_decompressed": 3,
+      "shards_total": 45,
+      "idx_bytes_read": 54462,
+      "elapsed_ms": 2.785,
+      "unfolded_fn": "searcher::searcher::Searcher::search_reader",
+      "unfolded_slice_zstd_bytes": 135,
+      "total_ast_bytes": 536858
+    }
+  },
+  "security_tests": {
+    "offline_sem_reindex_preserves_ed25519_sig": true,
+    "reindexed_model_id": "future-embed-v2",
+    "text_1byte_tamper_rejected": true,
+    "tamper_error": "alloc_sections_sha256 mismatch (runtime plane altered)"
+  },
+  "file_sizes_bytes": {
+    "rg_with_dwarf_debug1": 30012016,
+    "rg_stripped_clean": 4627528,
+    "rg_chromatin_signed": 5582544,
+    "rg_patched_signed": 5582688,
+    "full_source_rs_bytes": 1728255,
+    "disassembly_text_bytes": 35333570
+  },
+  "bpe_tokens_literal": {
+    "scoped_version.txt": {
+      "bytes": 1283,
+      "bpe_tokens": 392
+    },
+    "unfolded_version.txt": {
+      "bytes": 112,
+      "bpe_tokens": 27
+    },
+    "scoped_searcher.txt": {
+      "bytes": 2367,
+      "bpe_tokens": 740
+    },
+    "unfolded_searcher.txt": {
+      "bytes": 293,
+      "bpe_tokens": 82
+    },
+    "full_source.rs": {
+      "bytes": 1728255,
+      "bpe_tokens": 417517
+    },
+    "disassembly.txt": {
+      "bytes": 35333570,
+      "bpe_tokens": 21980282
+    },
+    "CONTAINER_SPEC.md": {
+      "bytes": 11466,
+      "bpe_tokens": 3458
+    },
+    "SPEC.md": {
+      "bytes": 3764,
+      "bpe_tokens": 1274
+    }
+  },
+  "token_savings": {
+    "version_scope_plus_unfold_tokens": 419,
+    "searcher_scope_plus_unfold_tokens": 822,
+    "version_vs_full_source_x": 996.5,
+    "version_vs_disasm_x": 52458.9,
+    "searcher_vs_full_source_x": 507.9,
+    "searcher_vs_disasm_x": 26740.0
+  }
+}

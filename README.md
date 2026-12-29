@@ -2,8 +2,8 @@
 
 **Format- and language-agnostic native executables that carry their own lazily readable source slices, semantic interface index, build provenance, and optional formal proofs—with zero runtime memory overhead.**
 
-- **Research Blog Post (with live WebAssembly `KaryonDbg` debugger & demo videos):** [Beyond Human Ergonomics: Programming Languages in the Era of AI](https://www.originhq.com/research/karyon-self-carrying-binaries)
-- **Academic Preprint (PDF):** [`paper/karyon_arxiv.pdf`](paper/karyon_arxiv.pdf) — *Self-Carrying Chromatin Containers: Executable-Embedded Lazy Source Folding for AI-Maintained Native Software*
+- **Research Blog Post (with live WebAssembly `KaryonDbg` debugger & demo videos):** [Beyond human ergonomics: Self-carrying chromatin containers for malleable software](https://www.originhq.com/research/karyon-self-carrying-binaries)
+- **Academic Preprint (PDF):** [`paper/karyon_arxiv.pdf`](paper/karyon_arxiv.pdf) — *Self-Carrying Chromatin Containers: Format-Agnostic, Lazily Unfoldable Executables for AI Agents*
 - **Open Wire Specification (prompt-ready for agents):** [`CONTAINER_SPEC.md`](CONTAINER_SPEC.md)
 
 ---
@@ -12,7 +12,7 @@
 
 Standard ahead-of-time (AOT) compilation is one-way: once compiled to native machine code, high-level types, effects, contracts, and source structure are stripped away. Handing an autonomous coding agent a deployed executable means either hunting down the matching Git repository, commit, and build flags—or spending tens to hundreds of thousands of context tokens disassembling `.text`.
 
-Drawing inspiration from **eukaryotic chromatin folding** (carrying the compressed genome inside the cell while keeping ~95% folded away until a specific gene is transcribed), a **self-carrying chromatin container** embeds four non-loadable sections directly inside a compiled native executable alongside its loadable machine code:
+Drawing inspiration from **eukaryotic chromatin folding** (keeping DNA tightly packed in the nucleus while regulatory mechanisms control selective transcription), a **self-carrying chromatin container** embeds three mandatory plus two optional non-loadable sections directly inside a compiled native executable alongside its loadable machine code:
 
 | Section | Role | Runtime RAM |
 |---|---|---:|
@@ -24,10 +24,10 @@ Drawing inspiration from **eukaryotic chromatin folding** (carrying the compress
 
 ### Why This Architecture Matters
 - **Format-agnostic:** Reference native implementation binds to Linux **ELF64** (non-`SHF_ALLOC` sections strictly outside `PT_LOAD` segments so zero declared loadable segment bytes are added), and our live browser debugger targets **WebAssembly** custom sections. The same layout maps cleanly to Windows **PE/COFF** and macOS **Mach-O**.
-- **Language-agnostic:** Works directly on real memory-safe systems languages—this repo includes end-to-end prototypes for **Rust** (`rust_demo/`, Format `2.1-rust`), **Anthropic's Rattle / AnTT** (`rattle_demo/`, Format `2.1-rattle`), and **Karyon** (`karyon.py`, `kterm/ksc.py`, Format `2.2-sys`), plus scaled dictionary/sharded/signed containers (`chromatin_scale/`, Format `2.3-chromatin`). Agents inspect and patch in the binary's *native* language.
+- **Language-agnostic:** Works directly on real memory-safe systems languages—this repo includes end-to-end prototypes for **Rust** (`rust_demo/karyon_rs.py`, Format `2.1-rust`, plus multi-crate Cargo workspace tooling `rust_demo/chromatin_cargo.py` tested on 10-crate, 50,372-LOC, 2,854-function `BurntSushi/ripgrep` v16.0.0), **Anthropic's Rattle / AnTT** companion proofs (`rattle_demo/`, Format `2.1-rattle`), and **Karyon** (`karyon.py`, `kterm/ksc.py`, Format `2.2-sys`), plus scaled dictionary/sharded/signed containers (`chromatin_scale/`, Format `2.3-chromatin`). Agents inspect and patch in the binary's *native* language.
 - **Lossless dictionary folding + probabilistic routing at scale:** Keeping `.karyon.ast` 100% lossless with an optional 2–4 KB trained `zstd` dictionary (`KAST`, saving **24.0%** net on `kterm` and **18.9%–21.6%** on 1,000 distinct Python 3.14 stdlib functions) while confining probabilistic structures to the routing plane (sharded 64-fn `KIDX` v3, 12-bit 3-wise Binary Fuse Filters, model-agnostic `micro_tags`, and optional `.karyon.sem`) preserves deterministic canonical recovery and sub-millisecond single-shard lookups (`0.54 ms` at 50,000 synthetic records vs. `411 ms` monolithic decode).
 - **Optional Ed25519 provenance signing:** `.karyon.prov` supports optional RFC 8032 Ed25519 signatures over `elf_runtime_sha256`, `idx_sha256`, `ast_sha256`, and `merkle_root` (`verify --pubkey`), authenticating the builder and blocking simultaneous-replacement forgery while still allowing offline `reindex-sem` upgrades.
-- **Vertical context folding beats syntax golf:** Horizontal syntax compression (e.g., APL/Jelly) saves ~1.5×–5× at the cost of BPE friction and zero error-detecting redundancy. Chromatin folding + call-graph scoping (`--scope <symbol> --depth <N>`) delivers **100×–589×** context reduction over `.text` disassembly (e.g., inspecting `sgr_apply` in 39-function `kterm` costs **478 BPE tokens** vs. **281,559 tokens** of `x86_64` disassembly, and lazily unfolding `default_bg` reads just **42 of 9,668 compressed bytes = 0.43%**).
+- **Vertical context folding vs. syntax golf:** Horizontal syntax compression (e.g., APL/Jelly) targets character density at the cost of BPE friction and reduced static checking. Chromatin folding + call-graph scoping (`--scope <symbol> --depth <N>`) cuts selected retrieval payloads dramatically over full source or `.text` disassembly (e.g., `default_bg` scoped + unfolded in 39-function `kterm` is **589 BPE tokens** vs. **277,712** for `.text` disassembly; `Searcher::search_reader` in 2,854-function `ripgrep` is **822 BPE tokens** vs. **417,517** full source and **21.98M** disassembly).
 - **Zero-helper-script interoperability:** Because the container is an open wire format ([`CONTAINER_SPEC.md`](CONTAINER_SPEC.md)), an AI coding agent given *only* a compiled Rust chromatin binary and the spec can write its own `os.pread` reader, unfold one function, patch it, recompile with `rustc`, and repack a verified binary on the first try.
 
 ---
@@ -54,7 +54,7 @@ To push beyond microbenchmarks, [`kterm/`](kterm/) implements a clean-room **Way
 
 ## Quick Start
 
-Requirements: Python 3.14+ (stdlib `compression.zstd`), `clang`, GNU `objcopy` (`binutils`), Linux `x86_64` (plus `rustc` for `rust_demo/` and Wayland/FreeType2 dev libs for `kterm/`).
+Requirements: Python 3.14+ (stdlib `compression.zstd`), `clang`, GNU `objcopy` (`binutils`), Linux `x86_64` (plus `numpy` and `cryptography` for `chromatin_scale/`, `rustc`/`cargo` for `rust_demo/`, and Wayland/FreeType2 dev libs for `kterm/`).
 
 ```bash
 # 1. Run compiler soundness & container verifier regression tests
@@ -75,8 +75,8 @@ python3 karyon.py inspect --agent sieve_bin    # seeks straight to .karyon.idx +
 python3 karyon.py unfold sieve_bin count_primes
 python3 karyon.py view sieve_bin --fn count_primes
 
-# 4. Build & inspect kterm with call-graph scoping (Format 2.2-sys, KIDX v2)
-python3 kterm/test_kterm.py                    # builds libkterm_sys.so + kterm and runs tests
+# 4. Inspect & test kterm with call-graph scoping (Format 2.2-sys, KIDX v2; see kterm/README.md for shim build)
+python3 kterm/test_kterm.py                    # verifies built kterm binary and runs 6 end-to-end checks
 python3 kterm/ksc.py inspect --agent kterm/kterm --scope sgr_apply --depth 1
 python3 kterm/ksc.py unfold kterm/kterm default_bg
 python3 kterm/ksc.py verify kterm/kterm
@@ -92,13 +92,13 @@ python3 chromatin_scale/bench_scale.py
 - [`CONTAINER_SPEC.md`](CONTAINER_SPEC.md) — Format-agnostic self-carrying chromatin container wire specification (covering core Formats `2.1`/`2.2-sys` and scaled/signed Format `2.3-chromatin`).
 - [`chromatin_scale/`](chromatin_scale/) — Scaled chromatin container engine (`chromatin_v3.py`, exact 12-bit 3-wise Binary Fuse Filter `binary_fuse.py`, P0/P1 regression suite `test_chromatin_v3.py`, and honest level-matched scale benchmarks `bench_scale.py` / `scale_benchmark_results.json`): dictionary-folded `KAST`, sharded `KIDX` v3 + micro-tags, optional regeneratable `.karyon.sem`, complete `elf_runtime_sha256`, and optional Ed25519 provenance signing.
 - [`paper/`](paper/) — Academic arXiv-format LaTeX preprint (`karyon_arxiv.tex`, `references.bib`, [`karyon_arxiv.pdf`](paper/karyon_arxiv.pdf)).
-- [`rust_demo/`](rust_demo/) & [`rattle_demo/`](rattle_demo/) — Self-carrying chromatin container prototypes (`2.1-rust` and `2.1-rattle` with `.karyon.proof` formal proof slices) applied to Rust and Anthropic's Rattle/AnTT.
+- [`rust_demo/`](rust_demo/) & [`rattle_demo/`](rattle_demo/) — Self-carrying chromatin container prototypes (`2.1-rust` single-file `karyon_rs.py`, `2.3-chromatin` multi-crate Cargo `chromatin_cargo.py` + `ripgrep` benchmark data, and `2.1-rattle` companion `.karyon.proof` slices checked with Anthropic's `antt`).
 - [`kterm/`](kterm/) — Clean-room Wayland terminal emulator in Karyon (`kterm.krn`, 39 functions, 22 C-ABI externs, 48 KB C shim) + extended systems compiler (`ksc.py`, Format `2.2-sys` compact binary+zstd `KIDX` v2 index & `--scope`/`--effect` call-graph queries).
 - [`karyon.py`](karyon.py) — Reference Karyon parser, static type/effect/contract checker, 256-bit alpha-normalized + Tarjan SCC content hasher, two-tier LLVM IR compiler, and seekable ELF64 container CLI (`check`, `build`, `inspect`, `unfold`, `view`, `patch`, `verify`).
 - [`SPEC.md`](SPEC.md) — Complete prompt-ready Karyon language specification (`1,274` real BPE tokens, including `ksc.py` systems extensions).
 - [`DESIGN.md`](DESIGN.md) — Architecture, ELF64 section layout, integrity model, and limitations.
 - [`agent_demo/`](agent_demo/) — Paced live screen recordings, transcripts, and artifacts from interactive Codex (`gpt-6.3-astra`) and Claude Code (`Opus 5.6`) zero-source patching demos.
-- [`bench/`](bench/), [`run_benchmarks.py`](run_benchmarks.py), [`tokenize_bench.py`](tokenize_bench.py), [`RESULTS.md`](RESULTS.md) — Reproducible runtime, compile-latency, container-size, real 128K BPE token (including APL/J/BQN/Jelly comparisons), and fault-injection benchmarks.
+- [`bench/`](bench/), [`run_benchmarks.py`](run_benchmarks.py), [`tokenize_bench.py`](tokenize_bench.py), [`RESULTS.md`](RESULTS.md) — Reproducible runtime, compile-latency, container-size, real 151,936-vocab BPE token (`qwen2` pretokenizer, including APL/J/BQN/Jelly snippet comparisons), and fault-injection benchmarks.
 - [`playground.js`](playground.js) — Browser Karyon → self-carrying WebAssembly (`.wasm`) compiler, binary inspector, disassembler, lazy unfolder, and patcher powering **KaryonDbg** on the blog post.
 - [`ffi_demo/`](ffi_demo/) — Standalone C-ABI FFI prototype (`karyon_ffi.py`), POSIX socket shim (`libkaryon_net.c`), and minimal HTTP responder (`http_server.krn`).
 - [`test_karyon.py`](test_karyon.py) — Soundness, hashing, codegen, and tamper-detection regression tests.
