@@ -3,7 +3,7 @@
 **Format- and language-agnostic native executables that carry their own lazily readable source slices, semantic interface index, build provenance, and optional formal proofs—with zero runtime memory overhead.**
 
 - **Research Blog Post (with live WebAssembly `KaryonDbg` debugger & demo videos):** [Beyond human ergonomics: Self-carrying chromatin containers for malleable software](https://www.originhq.com/research/self-carrying-chromatin-containers)
-- **Academic Preprint (PDF):** [`paper/karyon_arxiv.pdf`](paper/karyon_arxiv.pdf) — *Self-Carrying Chromatin Containers: Format-Agnostic, Lazily Unfoldable Executables*
+- **Paper (PDF):** [`paper/chromatin_kaplan2027.pdf`](paper/chromatin_kaplan2027.pdf) — *Self-Carrying Chromatin Containers: Format-Agnostic, Lazily Unfoldable Executables*
 - **Open Wire Specification (prompt-ready for agents):** [`CONTAINER_SPEC.md`](CONTAINER_SPEC.md)
 
 ---
@@ -93,7 +93,7 @@ python3 chromatin_scale/bench_scale.py
 
 - [`CONTAINER_SPEC.md`](CONTAINER_SPEC.md) — Format-agnostic self-carrying chromatin container wire specification.
 - [`chromatin_scale/`](chromatin_scale/) — Scaled chromatin container engine (`chromatin_v3.py`, exact 12-bit 3-wise Binary Fuse Filter `binary_fuse.py`, P0/P1 regression suite `test_chromatin_v3.py`, and honest level-matched scale benchmarks `bench_scale.py` / `scale_benchmark_results.json`): dictionary-folded `KAST`, sharded `KIDX` v3 + micro-tags, optional regeneratable `.karyon.sem`, complete `elf_runtime_sha256`, and optional Ed25519 provenance signing.
-- [`paper/`](paper/) — Academic arXiv-format LaTeX preprint (`karyon_arxiv.tex`, `references.bib`, [`karyon_arxiv.pdf`](paper/karyon_arxiv.pdf)).
+- [`paper/`](paper/) — Paper and LaTeX source (`chromatin_kaplan2027.tex`, `references.bib`, [`chromatin_kaplan2027.pdf`](paper/chromatin_kaplan2027.pdf)).
 - [`rust_demo/`](rust_demo/) & [`rattle_demo/`](rattle_demo/) — Self-carrying chromatin container prototypes (`2.1-rust` single-file `karyon_rs.py`, `2.3-chromatin` multi-crate Cargo `chromatin_cargo.py` + `ripgrep` benchmark data, and `2.1-rattle` companion `.karyon.proof` slices checked with Anthropic's `antt`).
 - [`kterm/`](kterm/) — Clean-room Wayland terminal emulator in Karyon (`kterm.krn`, 39 functions, 22 C-ABI externs, 48 KB C shim) + extended systems compiler (`ksc.py`, Format `2.2-sys` compact binary+zstd `KIDX` v2 index & `--scope`/`--effect` call-graph queries).
 - [`karyon.py`](karyon.py) — Reference Karyon parser, static type/effect/contract checker, 256-bit alpha-normalized + Tarjan SCC content hasher, two-tier LLVM IR compiler, and seekable ELF64 container CLI (`check`, `build`, `inspect`, `unfold`, `view`, `patch`, `verify`).
