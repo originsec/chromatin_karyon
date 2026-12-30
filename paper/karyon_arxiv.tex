@@ -923,9 +923,11 @@ The Rust slicer leaves structures, enums, and traits in the file scaffolding. It
 \section{Conclusion}
 \label{sec:conclusion}
 
-The two version commands in our opening example share one formatter. The container exposed that relationship and supplied the source for the edit. In the \texttt{ripgrep} build, carrying the application source and its index increased the size on disk by 20.6\% and added no bytes to the loadable segments. The build tool could recover the application files locally, leaving only the toolchain and third-party dependencies to be supplied separately.
+A useful test of malleable software is what happens when a user wants to change it a second time. After the first edit, the published source may no longer describe the program they run. A chromatin container carries the revised source forward with the executable. The next edit can start from the user's own version, even if the original checkout is gone.
 
-An indexed archive was smaller and faster when available. Embedding serves a different practical goal of malleable computing. A user who keeps a copy of a program also keeps the source needed to understand and change it.
+A coding agent can follow calls through the index and retrieve individual functions as source. In \texttt{ripgrep}, reading the shared formatter and a summary of nearby calls took just 0.10\% of the tokens needed to read the full application source. Carrying the source, index, and metadata added 20.6\% to the file on disk without enlarging its loadable segments. We edited the formatter, rebuilt the program offline, and packaged the revised source with it.
+
+A user may want to keep a customization private but share a bug fix with the project. By comparing the source carried by their builds immediately before and after the fix, they could prepare a patch for review without including their earlier changes. Chromatin containers could thus give users a way to adapt software on their own terms and contribute useful changes back to the people who maintain it.
 
 \paragraph{Artifacts.}
 The comparison scripts and per-trial results accompany this paper in \texttt{rust\_demo/comparison/}. The compiler, packers, and earlier agent transcripts are available under the MIT license at \url{https://github.com/originsec/chromatin_karyon}. The repository includes citation metadata in \texttt{CITATION.cff}.
