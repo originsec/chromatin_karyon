@@ -919,8 +919,6 @@ Our largest compiled application was \texttt{ripgrep}. The 50,000-record fixture
 
 The Rust slicer leaves structures, enums, and traits in the file scaffolding. Its estimated call edges may miss dependencies or introduce spurious ones. Compiler integration could expose resolved calls, macro expansions, and type definitions. Karyon's unchecked buffers and the separate AnTT model also limit the safety claims we can make about the examples.
 
-Finally, an offline rebuild still requires a trusted build environment. The Cargo prototype requires a trusted public key or an explicit opt-in for unsigned input. It confines extracted paths and invokes a fixed local build command. Dependencies and build scripts still require isolation. A content-addressed snapshot referenced by \texttt{snapshot\_uri} could simplify provisioning the dependencies.
-
 % ==========================================================================
 \section{Conclusion}
 \label{sec:conclusion}
