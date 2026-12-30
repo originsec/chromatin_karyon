@@ -108,7 +108,7 @@ The index (\texttt{.idx}), source (\texttt{.ast}), and provenance (\texttt{.prov
 \end{tabular}
 \end{table*}
 
-On Linux, the packer runs \texttt{objcopy} after linking, with flags \texttt{contents,readonly}. The resulting sections have zero virtual addresses and no \texttt{SHF\_ALLOC} flag. We also check that their file ranges lie outside every \texttt{PT\_LOAD} segment. In the browser, JavaScript writes WebAssembly custom sections (section ID~0, profile \texttt{2.0-wasm}). These sections occupy space in the module file even though the program need not copy them into linear memory.
+On Linux, the packer runs \texttt{objcopy} after linking, with flags \texttt{contents,readonly}. The resulting sections have zero virtual addresses and no \texttt{SHF\_ALLOC} flag. We also check that their file ranges lie outside every \texttt{PT\_LOAD} segment. In the browser, JavaScript writes WebAssembly custom sections (section ID~0). These sections occupy space in the module file even though the program need not copy them into linear memory.
 
 Table~\ref{tab:format_bindings} also outlines two proposed bindings. On Windows, even discardable PE sections contribute to \texttt{SizeOfImage}. A debug entry with a nonzero \texttt{PointerToRawData} and zero \texttt{AddressOfRawData} could instead locate data by file offset. On Mach-O, the five names fit in the 16-byte owner field of \texttt{LC\_NOTE}, which also records an offset and length.
 
@@ -135,7 +135,7 @@ Table~\ref{tab:format_bindings} also outlines two proposed bindings. On Windows,
 
   \node[draw=blue!55!black, dashed, rounded corners=2.5pt, inner sep=4pt, fit=(text)(rodata)(data)] (ptload) {};
 
-  \node[ksec, below=34pt of ptload] (kidx) {\makebox[1.25cm][l]{\texttt{.idx}}{\scriptsize Chromatin index (JSON / sharded \texttt{KIDX})}};
+  \node[ksec, below=34pt of ptload] (kidx) {\makebox[1.25cm][l]{\texttt{.idx}}{\scriptsize Function index (\texttt{KIDX})}};
   \node[ksec, below=3pt of kidx]  (kast) {\makebox[1.25cm][l]{\texttt{.ast}}{\scriptsize Per-fn \texttt{zstd} source slices (\texttt{KAST} dict)}};
   \node[psec, below=3pt of kast]  (kprf) {\makebox[1.25cm][l]{\texttt{.proof}}{\scriptsize Optional \texttt{zstd} proof slices (e.g., AnTT)}};
   \node[ssec, below=3pt of kprf]  (ksem) {\makebox[1.25cm][l]{\texttt{.sem}}{\scriptsize Optional replaceable routing cache (\texttt{KSEM})}};
@@ -147,7 +147,7 @@ Table~\ref{tab:format_bindings} also outlines two proposed bindings. On Windows,
   \node[font=\sffamily\scriptsize\bfseries, text=orange!75!black, rotate=90, anchor=south] (lblna) at ([xshift=-3pt]nonalloc.west) {Non-\texttt{ALLOC} (\texttt{0x0})};
 
   \node[draw=black!70, thick, rounded corners=4pt, inner sep=8pt, fit=(elfhdr)(ptload)(nonalloc)(lblpt)(lblna),
-        label={[font=\sffamily\small\bfseries, yshift=2pt]above:Self-Carrying Chromatin Container (Format 2.3; ELF64 prototype prefix \texttt{.karyon.*})}] (elfbox) {};
+        label={[font=\sffamily\small\bfseries, yshift=2pt]above:Self-Carrying Chromatin Container (ELF64 prefix \texttt{.karyon.*})}] (elfbox) {};
 
   \node[osbox, right=1.85cm of ptload] (osload) {\textbf{OS Kernel Loader}\\{\scriptsize \texttt{mmap} \texttt{PT\_LOAD} only}};
   \node[osbox, right=0.85cm of osload] (proc) {\textbf{Process Memory}\\{\scriptsize Native AOT speed}\\{\scriptsize \textbf{0\,B} Container \texttt{PT\_LOAD}}};
@@ -169,7 +169,7 @@ Table~\ref{tab:format_bindings} also outlines two proposed bindings. On Windows,
   \coordinate (loop_bot) at ([yshift=-0.62cm]elfbox.south);
   \draw[->, thick, dashed, orange!75!black]
     (patch.south) |- (loop_bot -| elfbox.south)
-    node[pos=0.75, below=2pt, font=\sffamily\scriptsize, text=orange!75!black] {offline binary-to-binary rebuild (\texttt{bin\_v2})}
+    node[pos=0.75, below=2pt, font=\sffamily\scriptsize, text=orange!75!black] {rebuilt executable}
     -- (elfbox.south);
 \end{tikzpicture}%
 }
@@ -183,11 +183,13 @@ Table~\ref{tab:format_bindings} also outlines two proposed bindings. On Windows,
 A reader starts with the ELF header, section table, and section name table. The \texttt{inspect} command reads the provenance and index to find a symbol. It can follow calls in either direction up to a specified depth or filter functions by effect. These queries require no reads from the code, source, or proof sections.
 
 \paragraph{Index.}
-Each record in \texttt{.idx} gives the symbol, a 256-bit content hash, and the offset and compressed length of its source slice. Records can also carry types, effects, contracts, safety attributes, and proof references. The index preserves declaration order and identifies the module, language, format version, and Merkle root.
+Each record in \texttt{.idx} gives the symbol, a 256-bit content hash, and the offset and compressed length of its source slice. Records can also carry types, effects, contracts, safety attributes, and proof references. The index preserves declaration order and identifies the module, language, and Merkle root.
 
-For small programs we use JSON. On the 39-function terminal emulator \texttt{kterm}, the JSON index alone occupied 16,260\,B, compared with 9,668\,B for the compressed source. We therefore introduced a dense binary index (\texttt{KIDX}~v2, profile \texttt{2.2-sys}). A 12-byte header precedes a table compressed with \texttt{zstd -12}. The table uses one-byte type tags, effect bitmasks, raw 32-byte hashes, \texttt{uleb128} integers, and adjacency lists of function IDs. This reduced the index to 2,872\,B, which took 0.225\,ms to decode.
+We call the binary index \texttt{KIDX}. It encodes types as one-byte tags, effects as bitmasks, hashes as 32 raw bytes, and call relationships as lists of function IDs. Variable-length integers use \texttt{uleb128} encoding.
 
-Decoding the entire index for every lookup becomes expensive as programs grow. In \texttt{KIDX}~v3 (profile \texttt{2.3-chromatin}), we sort records by name and compress groups of 64 independently. A directory locates each group, or shard. Global IDs link callers and callees across shards, so a breadth-first traversal reads only the shards it visits.
+To measure the cost of the index, we first stored all records in a single table compressed with \texttt{zstd -12} and preceded by a 12-byte header. For \texttt{kterm}, a terminal emulator with 39 functions, this took 2,872\,B and decoded in 0.225\,ms. A JSON representation of the index took 16,260\,B, more than the 9,668\,B of compressed source.
+
+With a single compressed table, looking up one function requires decoding the entire index. To limit the work per lookup, we sort the records by name and compress them in groups of 64. A directory locates each group, or \emph{shard}. Global function IDs link callers and callees across shards. The reader can then follow calls without decoding unrelated shards.
 
 Two 12-bit, three-way Binary Fuse Filters~\cite{graf2022binaryfuse} reduce unnecessary reads. The symbol filter can rule out a missing name before the reader opens a shard. The tag filter skips shards that lack a requested keyword among their build-time tags (\texttt{micro\_tags}). Neither filter has false negatives. A positive result requires checking the index because the expected false-positive rate is $2^{-12}$.
 
@@ -200,7 +202,7 @@ In the \texttt{KAST} layout, a 12-byte header and a shared dictionary (2--16\,KB
 When the symbol name is unknown, \texttt{.sem} provides a replaceable search index (\texttt{KSEM}). Each function has a 256-bit vector and a 16-byte MinHash sketch of token trigrams for near-duplicate searches. The prototype uses term-frequency SimHash. The format also accommodates binary embeddings~\cite{kusupati2022matryoshka}. A digest ties the cache to its index. If the model version differs, the reader falls back to keyword tags after reading only the cache header.
 
 \paragraph{Provenance and rebuilds.}
-The \texttt{.prov} record identifies the profile, language, module, target architecture, compiler flags, byte counts, and Merkle roots. It may include a dependency snapshot URI. After verifying the input, \texttt{patch} reconstructs the source in a confined temporary directory, replaces the selected function, runs the applicable checks, invokes the local compiler, and packs the result into a new executable.
+The \texttt{.prov} record identifies the language, module, target architecture, compiler flags, byte counts, and Merkle roots. It may include a dependency snapshot URI. After verifying the input, \texttt{patch} reconstructs the source in a confined temporary directory, replaces the selected function, runs the applicable checks, invokes the local compiler, and packs the result into a new executable.
 
 Under ELF stripping tools, GNU \texttt{strip -{}-strip-all} preserves non-\texttt{ALLOC} chromatin sections, whereas \texttt{llvm-strip -{}-strip-all} removes them. Keeping sections outside \texttt{PT\_LOAD} guarantees zero added \emph{declared} loadable segment bytes (\texttt{p\_memsz}), though adjacent file bytes on the same 4\,KiB page can share OS page-cache pages with the tail of the final loadable segment.
 
@@ -209,9 +211,9 @@ Under ELF stripping tools, GNU \texttt{strip -{}-strip-all} preserves non-\textt
 
 A digest stored alongside the source can detect corruption. Anyone who can replace the entire file can also replace its digests. To authenticate a release, a reader needs a trusted public key obtained independently of the executable.
 
-The ELF verifier checks the architecture against \texttt{e\_machine}, requires unique container sections, and checks their flags and placement. The digest \texttt{alloc\_sections\_sha256} covers sections marked \texttt{SHF\_ALLOC}. Version~2.3 also hashes the ELF header, the ordered program header table, and every file-backed byte of each \texttt{PT\_LOAD} segment, including gaps between sections. This second digest, \texttt{elf\_runtime\_sha256}, masks only the header fields that \texttt{objcopy} changes (\texttt{e\_shoff}, \texttt{e\_shnum}, and \texttt{e\_shstrndx}).
+The ELF verifier checks the architecture against \texttt{e\_machine}, requires unique container sections, and checks their flags and placement. The digest \texttt{alloc\_sections\_sha256} covers sections marked \texttt{SHF\_ALLOC}. The verifier also hashes the ELF header, the ordered program header table, and every file-backed byte of each \texttt{PT\_LOAD} segment, including gaps between sections. This second digest, \texttt{elf\_runtime\_sha256}, masks only the header fields that \texttt{objcopy} changes (\texttt{e\_shoff}, \texttt{e\_shnum}, and \texttt{e\_shstrndx}).
 
-With \texttt{verify -{}-pubkey}, the reader checks an Ed25519 signature~\cite{rfc8032} and the raw section digests before decompressing any source. The signed message uses domain-separated canonical JSON (\texttt{karyon.prov.sig.v2}). It covers the runtime and allocated-section digests, digests of the index, source, dictionary and preamble, the Merkle root, profile, language, module, architecture, function count, and uncompressed source size. The verifier checks that slices partition the payload without gaps or overlaps, each contains exactly one frame, and the decoded symbols and Merkle roots agree with the index.
+With \texttt{verify -{}-pubkey}, the reader checks an Ed25519 signature~\cite{rfc8032} and the raw section digests before decompressing any source. The signed message uses domain-separated canonical JSON. It covers the runtime and allocated-section digests, digests of the index, source, dictionary and preamble, the Merkle root, format identifier, language, module, architecture, function count, and uncompressed source size. The verifier checks that slices partition the payload without gaps or overlaps, each contains exactly one frame, and the decoded symbols and Merkle roots agree with the index.
 
 A signature identifies the key that endorsed the package. Establishing that the compiler produced the executable from the supplied source requires additional evidence, such as a reproducible build. Editing the source requires a new signature to authenticate the result. The search cache is outside the signed data, so \texttt{reindex-sem} can regenerate it locally. Search results are hints that the reader must resolve against the authoritative index.
 
@@ -365,7 +367,7 @@ We measured compression on \texttt{kterm} and on 1,000 distinct top-level functi
 
 \begin{table*}[t]
 \centering
-\caption{Storage and warm-cache latency at matched Zstandard levels. Full 2.3 includes dictionary-compressed source, the sharded index, and the search cache. The Python sample measures compression only.}
+\caption{Storage and warm-cache latency at matched Zstandard levels. The total includes dictionary-compressed source, the sharded index, and the search cache. The Python sample measures compression only.}
 \label{tab:scale_eval}
 \footnotesize
 \setlength{\tabcolsep}{5pt}
@@ -374,7 +376,7 @@ We measured compression on \texttt{kterm} and on 1,000 distinct top-level functi
 \toprule
 \multicolumn{8}{@{}l}{\textbf{Panel A: Container Payload Footprint (Level-Matched \texttt{zstd})}} \\
 \midrule
-\textbf{Workload (zstd)} & \textbf{Plain AST} & \textbf{Dict KAST} & \textbf{Mono KIDX} & \textbf{Shard.\ KIDX} & \textbf{KSEM} & \textbf{Mono+KAST} & \textbf{Full 2.3} \\
+\textbf{Workload (zstd)} & \textbf{Plain AST} & \textbf{Dict KAST} & \textbf{Single table} & \textbf{Sharded} & \textbf{KSEM} & \textbf{Table + KAST} & \textbf{Total} \\
 \midrule
 \texttt{kterm} (39 fns, L12) & 9,668\,B & 7,345\,B (-24.0\%) & 2,872\,B & 6,525\,B & 1,969\,B & 10,217\,B & 15,839\,B \\
 Py stdlib (1k, L12) & 301,949\,B & 236,629\,B (-21.6\%) (b) & --- & --- & --- & --- & --- \\
@@ -390,7 +392,7 @@ Synth.\ (50k, L6) & 12.42\,MB & 7.12\,MB (-42.7\%) & 2.43\,MB & 3.85\,MB & 2.40\
 \toprule
 \multicolumn{6}{@{}l}{\textbf{Panel B: Selective Index Access, Filter Rejection, and Semantic Search Latencies}} \\
 \midrule
-\textbf{Workload} & \textbf{Mono+Plain Size} & \textbf{Mono Decode} & \textbf{1-Shard Lookup} & \textbf{Hamming Scan} & \textbf{Full \texttt{search()}} \\
+\textbf{Workload} & \textbf{Table + plain source} & \textbf{Table decode} & \textbf{1-Shard Lookup} & \textbf{Hamming Scan} & \textbf{Full \texttt{search()}} \\
 \midrule
 \texttt{kterm} (39 fns) & 12,540\,B & --- & 0.58\,ms (a) & --- & 0.89\,ms \\
 Synth.\ (1k rec.) & 295,534\,B & 4.39\,ms & 0.70\,ms & 0.05\,ms & 5.86\,ms \\
@@ -422,12 +424,12 @@ The Rust packer works on source files and the linked executable. It requires no 
 \subsection{From a single file to \texttt{ripgrep}}
 \label{sec:rust}
 
-We compiled the three kernels and a small scoring program with \texttt{rustc -C opt-level=3 -C target-cpu=native} and packed them with \texttt{rust\_demo/karyon\_rs.py} (profile \texttt{2.1-rust}). The kernel executables retained about 3.9\,MB of debug information each, so their relative size increases in Table~\ref{tab:rust_rattle} depend heavily on the choice of baseline. In the scoring program we retrieved \texttt{score\_item} from a 51-byte frame, edited it, and rebuilt the program offline. Its output changed from 110 to 385.
+We compiled the three kernels and a small scoring program with \texttt{rustc -C opt-level=3 -C target-cpu=native} and packed them with \texttt{rust\_demo/karyon\_rs.py}. The kernel executables retained about 3.9\,MB of debug information each, so their relative size increases in Table~\ref{tab:rust_rattle} depend heavily on the choice of baseline. In the scoring program we retrieved \texttt{score\_item} from a 51-byte frame, edited it, and rebuilt the program offline. Its output changed from 110 to 385.
 
 \paragraph{Workspace reconstruction.}
 We used \texttt{ripgrep} v16.0.0 (commit \texttt{496a9db8af}). Its 10 workspace crates contained 81 application source files totaling 50,372 lines (1.73\,MB), excluding benchmarks, examples, and integration tests. Our Rust 2024 slicer identified 2,854 functions and estimated 6,041 call edges by lexical analysis.
 
-The packer (\texttt{chromatin\_cargo.py}, profile~2.3) stores the text between functions in a compressed preamble along with Cargo manifests, \texttt{Cargo.lock}, and templates referenced by \texttt{include\_str!}. We reconstructed all 81 files and compared them byte for byte with the originals. All matched.
+The packer (\texttt{chromatin\_cargo.py}) stores the text between functions in a compressed preamble along with Cargo manifests, \texttt{Cargo.lock}, and templates referenced by \texttt{include\_str!}. We reconstructed all 81 files and compared them byte for byte with the originals. All matched.
 
 \paragraph{Space cost.}
 We stripped the release executable before packing it. The container added 955,016\,B to the 4,627,528-byte file (20.6\%) and left the declared size of its loadable segments unchanged. The 45-shard index occupied 278.7\,KB, the search cache 137.1\,KB, and signed provenance 2,094\,B. Omitting the cache reduced the increase to 17.7\%. A 16\,KB dictionary (6.7\,KB compressed) reduced source storage from 713.6 to 536.9\,KB.
@@ -527,7 +529,7 @@ These sessions demonstrate that an agent can use the format with or without a su
 \subsection{Rechecking a companion proof}
 \label{sec:rattle}
 
-The scoring example also illustrates what an embedded proof can establish. We used AnTT, the proof assistant paired with Anthropic's Rattle language~\cite{rattle2026}. Our prototype (\texttt{karyon\_rattle.py}, profile \texttt{2.1-rattle}) stores the model and theorem from \texttt{Lib.antt} in a 310-byte compressed proof section. The interface exposes the proof hash and the function's totality, preconditions, postconditions, and panic conditions. The reader retrieved \texttt{score\_item} from 123 of 636 source bytes.
+The scoring example also illustrates what an embedded proof can establish. We used AnTT, the proof assistant paired with Anthropic's Rattle language~\cite{rattle2026}. Our prototype (\texttt{karyon\_rattle.py}) stores the model and theorem from \texttt{Lib.antt} in a 310-byte compressed proof section. The interface exposes the proof hash and the function's totality, preconditions, postconditions, and panic conditions. The reader retrieved \texttt{score\_item} from 123 of 636 source bytes.
 
 With no local source files, \texttt{verify -{}-recheck-proofs} extracted the module and ran \texttt{antt check} in 264.57\,ms. We then changed the model to square its input but left the theorem predicting a sum of 110. AnTT rejected the theorem because the model now computed 385. After we updated the theorem, checking succeeded in 270.79\,ms and the rebuilt executable printed 385.
 
@@ -636,9 +638,9 @@ The comparison scripts and per-trial results accompany this paper in \texttt{rus
 \section{Complete Karyon Language Specification (LLM Prompt Reference)}
 \label{app:spec}
 
-Listing~\ref{lst:llmspec} reproduces \texttt{SPEC.md} verbatim (3,764 bytes; 1,274 literal input BPE tokens under the Qwen2 151,936-vocab tokenizer via \texttt{llama-\allowbreak tokenize}), including the systems extensions (\texttt{ksc.py}, Format~\texttt{2.2-sys}).
+Listing~\ref{lst:llmspec} presents the Karyon language specification, including the systems extensions in \texttt{ksc.py}. The repository file \texttt{SPEC.md} occupies 3,764 bytes and takes 1,274 input tokens under the Qwen2 tokenizer.
 
-\begin{lstlisting}[basicstyle=\ttfamily\scriptsize,caption={Complete Karyon language specification (\texttt{SPEC.md}, 3,764 bytes / 1,274 input BPE tokens).},label={lst:llmspec}]
+\begin{lstlisting}[basicstyle=\ttfamily\scriptsize,caption={Karyon language specification adapted from \texttt{SPEC.md}.},label={lst:llmspec}]
 # Karyon Language Spec (Canonical S-Expression Systems Language)
 Write exactly one top-level module: (mod <name> <fn>...)
 Comments start with ';' to end of line. No infix operators, no implicit casts.
@@ -693,7 +695,7 @@ Identifiers match [A-Za-z_][A-Za-z0-9_]* and must not be reserved keywords/types
   (fn main () i64 (<effects>) ... 0)      ; or (fn main () void (<effects>) ...)
   Call any function with (<fn_name> <arg1> <arg2> ...)
 
-## Systems Extensions (ksc.py -- Format 2.2-sys)
+## Systems Extensions (ksc.py)
   Extra types:   buf_i64 (typed 64-bit int buffer) | cstr (NUL-terminated UTF-8 string literal "...")
   Hex i64 lits:  0x14171F, -0x10 (signed 64-bit i64)
   Extra effects: (sys) for OS/Wayland/PTY/FFI calls (statically isolated from pure () and (write) fns)
@@ -713,7 +715,7 @@ Listing~\ref{lst:containerspec} summarizes the prompt-ready container specificat
 # Self-Carrying Chromatin Container Specification
 Embeds 3 mandatory + 2 optional non-loadable (0 B PT_LOAD RAM) logical sections
 (implementations may optionally namespace sections, e.g. .karyon.* in prototype):
-  .idx   (JSON / compact or sharded binary) -- Seekable index + slice ptrs
+  .idx   (KIDX or JSON) -- Function index and source offsets
   .ast   (single-frame zstd, opt. dict)     -- Lossless per-fn source slices
   .prov  (JSON)  -- Provenance, Merkle root(s), runtime SHA-256, opt. Ed25519
   .proof (bytes) -- Optional independent single-frame zstd proof modules
@@ -755,9 +757,9 @@ ELF64 Wire Protocol:
    opt-in), reconstruct source inside a confined temp dir, patch in native lang,
    compile with local fixed toolchain invocation (never untrusted build_cmd),
    recompute digests & merkle_root, zstd-compress slices, attach via objcopy.
-7. Compact Index, Sharding & Epigenetic Routing:
-   - Compact .idx: zstd dense table + call graph (--scope / --effect).
-   - Sharded .idx: 64-fn compressed shards + directory + 12-bit 3-wise Binary
+7. Indexing, compression and search:
+   - KIDX: function records and call graph (--scope / --effect).
+   - Group records in 64-function shards with a directory and 12-bit Binary
      Fuse Filters (sym_fuse, tag_fuse) + model-agnostic micro_tags.
    - Dictionary-folded .ast: optional 12-B header + zstd trained dict + slices.
    - .sem: optional non-authoritative 32-B 1-bit vectors + 16-B MinHash,
