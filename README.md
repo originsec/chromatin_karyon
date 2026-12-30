@@ -3,7 +3,7 @@
 **Format- and language-agnostic native executables that carry their own lazily readable source slices, semantic interface index, build provenance, and optional formal proofs—with zero runtime memory overhead.**
 
 - **Research Blog Post (with live WebAssembly `KaryonDbg` debugger & demo videos):** [Beyond human ergonomics: Self-carrying chromatin containers for malleable software](https://www.originhq.com/research/karyon-self-carrying-binaries)
-- **Academic Preprint (PDF):** [`paper/karyon_arxiv.pdf`](paper/karyon_arxiv.pdf) — *Self-Carrying Chromatin Containers: Format-Agnostic, Lazily Unfoldable Executables for AI Agents*
+- **Academic Preprint (PDF):** [`paper/karyon_arxiv.pdf`](paper/karyon_arxiv.pdf) — *Self-Carrying Chromatin Containers: Format-Agnostic, Lazily Unfoldable Executables*
 - **Open Wire Specification (prompt-ready for agents):** [`CONTAINER_SPEC.md`](CONTAINER_SPEC.md)
 
 ---
@@ -16,11 +16,13 @@ Drawing inspiration from **eukaryotic chromatin folding** (keeping DNA tightly p
 
 | Section | Role | Runtime RAM |
 |---|---|---:|
-| **`.karyon.idx`** | Seekable pre-parsed semantic interface index (`KIDX` v2 compact binary + `zstd`): function signatures, effect sets, contracts, 256-bit alpha-normalized content hashes, static call-graph adjacency lists, and exact byte offsets into `.karyon.ast`. | `0 B` |
-| **`.karyon.ast`** | Independently compressed per-function source slices (`zstd -12`), allowing an agent to seek via unbuffered `os.pread` and **lazily unfold** only the single function it needs without touching `.text` or unrelated code. | `0 B` |
-| **`.karyon.prov`** | Build provenance (`compiler`, `opt_flags`, `link_flags`, `target_arch`), Merkle root over all function hashes, and a SHA-256 digest binding the container to every loadable (`SHF_ALLOC`) executable section. | `0 B` |
-| **`.karyon.proof`** *(optional)* | Independently seekable formal proof slices (demonstrated with Anthropic's **Rattle / AnTT** verification stack). | `0 B` |
-| **`.karyon.sem`** *(optional, regeneratable)* | Non-authoritative semantic routing cache (`KSEM`: 1-bit packed vectors + 16 B/fn AST MinHash), bound to `idx_sha256` and excluded from core Ed25519 signing so future models can re-embed offline from `.karyon.ast` without touching `.text` or invalidating publisher signatures. | `0 B` |
+| **`.idx`** | Seekable pre-parsed semantic interface index (JSON or compact/sharded binary + `zstd`): function signatures, effect sets, contracts, 256-bit content hashes, static call-graph adjacency lists, Binary Fuse Filters, and exact byte offsets into `.ast`. | `0 B` |
+| **`.ast`** | Independently compressed per-function source slices (`zstd -12`, with optional trained dictionary), allowing an agent to seek via unbuffered `os.pread` and **lazily unfold** only the single function it needs without touching `.text` or unrelated code. | `0 B` |
+| **`.prov`** | Build provenance (`compiler`, `opt_flags`, `link_flags`, `target_arch`), Merkle root over all function hashes, runtime-plane SHA-256 digests (`alloc_sections_sha256`, `elf_runtime_sha256`), and optional Ed25519 publisher signature. | `0 B` |
+| **`.proof`** *(optional)* | Independently seekable formal proof slices (demonstrated with Anthropic's **Rattle / AnTT** verification stack). | `0 B` |
+| **`.sem`** *(optional, regeneratable)* | Non-authoritative semantic routing cache (1-bit packed vectors + 16 B/fn AST MinHash), bound to `idx_sha256` and excluded from core Ed25519 signing so future models can re-embed offline from `.ast` without touching `.text` or invalidating publisher signatures. | `0 B` |
+
+*(The reference ELF64 prototype scripts in this repository namespace these five logical sections under `.karyon.*`.)*
 
 ### Why This Architecture Matters
 - **Format-agnostic:** Reference native implementation binds to Linux **ELF64** (non-`SHF_ALLOC` sections strictly outside `PT_LOAD` segments so zero declared loadable segment bytes are added), and our live browser debugger targets **WebAssembly** custom sections. The same layout maps cleanly to Windows **PE/COFF** and macOS **Mach-O**.
@@ -89,7 +91,7 @@ python3 chromatin_scale/bench_scale.py
 
 ## Repository Contents
 
-- [`CONTAINER_SPEC.md`](CONTAINER_SPEC.md) — Format-agnostic self-carrying chromatin container wire specification (covering core Formats `2.1`/`2.2-sys` and scaled/signed Format `2.3-chromatin`).
+- [`CONTAINER_SPEC.md`](CONTAINER_SPEC.md) — Format-agnostic self-carrying chromatin container wire specification.
 - [`chromatin_scale/`](chromatin_scale/) — Scaled chromatin container engine (`chromatin_v3.py`, exact 12-bit 3-wise Binary Fuse Filter `binary_fuse.py`, P0/P1 regression suite `test_chromatin_v3.py`, and honest level-matched scale benchmarks `bench_scale.py` / `scale_benchmark_results.json`): dictionary-folded `KAST`, sharded `KIDX` v3 + micro-tags, optional regeneratable `.karyon.sem`, complete `elf_runtime_sha256`, and optional Ed25519 provenance signing.
 - [`paper/`](paper/) — Academic arXiv-format LaTeX preprint (`karyon_arxiv.tex`, `references.bib`, [`karyon_arxiv.pdf`](paper/karyon_arxiv.pdf)).
 - [`rust_demo/`](rust_demo/) & [`rattle_demo/`](rattle_demo/) — Self-carrying chromatin container prototypes (`2.1-rust` single-file `karyon_rs.py`, `2.3-chromatin` multi-crate Cargo `chromatin_cargo.py` + `ripgrep` benchmark data, and `2.1-rattle` companion `.karyon.proof` slices checked with Anthropic's `antt`).
@@ -103,16 +105,18 @@ python3 chromatin_scale/bench_scale.py
 - [`ffi_demo/`](ffi_demo/) — Standalone C-ABI FFI prototype (`karyon_ffi.py`), POSIX socket shim (`libkaryon_net.c`), and minimal HTTP responder (`http_server.krn`).
 - [`test_karyon.py`](test_karyon.py) — Soundness, hashing, codegen, and tamper-detection regression tests.
 
-## License, Attribution & Citation
+## License
 
 **MIT License** — `Copyright (c) 2026 David Kaplan, Origin Technology` — see [`LICENSE`](LICENSE).
 
-If you use this code or build upon the concept of **self-carrying chromatin containers** (or Karyon) in your research, tools, or products, please credit **David Kaplan (Origin Technology)** and cite this work (machine-readable metadata is provided in [`CITATION.cff`](CITATION.cff)):
+## Cite
+
+If you use this code or build upon the concept of **self-carrying chromatin containers** in your research, tools, or products, please cite this work (machine-readable metadata is also provided in [`CITATION.cff`](CITATION.cff)):
 
 ```bibtex
 @misc{kaplan2026chromatin,
   author       = {David Kaplan},
-  title        = {Self-Carrying Chromatin Containers: Format-Agnostic, Lazily Unfoldable Executables for {AI} Agents},
+  title        = {Self-Carrying Chromatin Containers: Format-Agnostic, Lazily Unfoldable Executables},
   howpublished = {Origin Technology Research Preprint, \url{https://github.com/originsec/chromatin_karyon}},
   year         = {2026},
   month        = dec

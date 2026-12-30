@@ -718,26 +718,26 @@ Identifiers match [A-Za-z_][A-Za-z0-9_]* and must not be reserved keywords/types
 \section{Chromatin Container Specification (Agent Prompt Reference)}
 \label{app:containerspec}
 
-Listing~\ref{lst:containerspec} summarizes the prompt-ready container specification covering Formats~\texttt{2.1}--\texttt{2.3} (full 11,466-byte / 3,458-token \texttt{CONTAINER\_SPEC.md} in the repository and companion blog post) that allows a coding agent to inspect, lazily unfold, verify, and repack self-carrying chromatin binaries without external helper scripts.
+Listing~\ref{lst:containerspec} summarizes the prompt-ready container specification (full 13,471-byte \texttt{CONTAINER\_SPEC.md} in the repository) that allows a coding agent to inspect, lazily unfold, verify, and repack self-carrying chromatin binaries without external helper scripts.
 
-\begin{lstlisting}[basicstyle=\ttfamily\scriptsize,caption={Condensed reference of the format-agnostic Self-Carrying Chromatin Container specification, Formats~\texttt{2.1}--\texttt{2.3} (full 11,466-byte / 3,458-token \texttt{CONTAINER\_SPEC.md} in repository).},label={lst:containerspec}]
-# Self-Carrying Chromatin Container Specification (Formats 2.1 - 2.3)
+\begin{lstlisting}[basicstyle=\ttfamily\scriptsize,caption={Condensed reference of the format-agnostic Self-Carrying Chromatin Container specification (full 13,471-byte \texttt{CONTAINER\_SPEC.md} in repository).},label={lst:containerspec}]
+# Self-Carrying Chromatin Container Specification
 Embeds 3 mandatory + 2 optional non-loadable (0 B PT_LOAD RAM) logical sections
-(ELF64 reference prototype namespace prefix: .karyon.*):
-  .idx   (JSON / KIDX v2 / sharded KIDX v3) -- Seekable index + slice ptrs
-  .ast   (zstd / KAST dict) -- Independent single-frame zstd source slices
+(implementations may optionally namespace sections, e.g. .karyon.* in prototype):
+  .idx   (JSON / compact or sharded binary) -- Seekable index + slice ptrs
+  .ast   (single-frame zstd, opt. dict)     -- Lossless per-fn source slices
   .prov  (JSON)  -- Provenance, Merkle root(s), runtime SHA-256, opt. Ed25519
   .proof (bytes) -- Optional independent single-frame zstd proof modules
-  .sem   (KSEM)  -- Optional replaceable 1-bit semantic + MinHash cache
+  .sem   (bytes) -- Optional replaceable 1-bit semantic + MinHash cache
 
 Format Bindings:
-  ELF64 (Linux/BSD, ref impl):  .<ns>.{idx,ast,prov,proof,sem} with SHF_ALLOC=0
+  ELF64 (Linux/BSD, ref impl):  .idx, .ast, .prov, .proof, .sem (SHF_ALLOC=0)
   PE/COFF (Windows):            IMAGE_DIRECTORY_ENTRY_DEBUG (AddressOfRawData=0)
                                 or structured non-mapped trailing overlay
   Mach-O (macOS/iOS):           LC_NOTE commands (data_owner[16], offset, size)
   WebAssembly (Browser/WASI):   Custom Sections (section id = 0)
 
-ELF64 Wire Protocol (Formats 2.1 / 2.2-sys / 2.3-chromatin):
+ELF64 Wire Protocol:
 1. Unbuffered I/O: open(path, "rb", buffering=0) + os.pread(fd, size, offset).
    Read 64-byte ELF64 header (\x7fELF, class=2, LE=1; e_machine @18, e_shoff @40,
    e_shentsize @58, e_shnum @60, e_shstrndx @62), section headers (<IIQQQQIIQQ),
@@ -745,33 +745,33 @@ ELF64 Wire Protocol (Formats 2.1 / 2.2-sys / 2.3-chromatin):
 2. Inspect & Lazy Unfold (zero .text read): pread ONLY .prov + .idx;
    to unfold one function, issue one pread at ast_sh.sh_offset + ast_offset of
    length ast_zstd_len and decompress that exact single zstd frame (using the
-   shared KAST dictionary when present).
+   shared .ast dictionary when present).
 3. Runtime-Plane Digests:
    - alloc_sections_sha256: in section-table order idx_i, for every SHF_ALLOC
      section ((sh_flags & 0x2) != 0), hash (idx_i, name\0, sh_type, sh_addr,
      sh_size, bytes unless SHT_NOBITS).
-   - elf_runtime_sha256 (Format 2.3): hashes 64-B ELF header (masking only
-     e_shoff/e_shnum/e_shstrndx), full ordered Program Header Table, and all
-     file-backed PT_LOAD bytes while asserting chromatin sections sit outside PT_LOAD.
-4. Rust 2.1-rust Hashing:
+   - elf_runtime_sha256: hashes 64-B ELF header (masking only e_shoff, e_shnum,
+     e_shstrndx), full ordered Program Header Table, and all file-backed PT_LOAD
+     bytes while asserting chromatin sections sit strictly outside PT_LOAD.
+4. Source-Language Hashing (e.g. Rust):
    norm(s): strip // comments, trim lines, drop blanks, collapse whitespace to " ".
    fn_hash = sha256(norm(fn_src)); merkle_root = sha256(compact_json(
      {"preamble_sha256": sha256(norm(preamble)), "functions": sorted([name, hash])}))
    target_arch: 62->"x86_64", 183->"aarch64", 243->"riscv64".
-5. Verify & Optional Ed25519 Signing (karyon.prov.sig.v2): assert unique
-   SHF_ALLOC==0 sections, target_arch == e_machine, runtime digests,
-   single-frame zstd partition, and merkle_root. Under --pubkey, verify Ed25519
-   signature over core digests BEFORE decompressing untrusted zstd frames.
+5. Verify & Optional Ed25519 Signing: assert unique SHF_ALLOC==0 sections,
+   target_arch == e_machine, runtime digests, single-frame zstd partition, and
+   merkle_root. Under --pubkey, verify Ed25519 signature over core digests
+   BEFORE decompressing untrusted zstd frames.
 6. Offline Patch & Repack: authenticate input first (trusted --pubkey or explicit
    opt-in), reconstruct source inside a confined temp dir, patch in native lang,
    compile with local fixed toolchain invocation (never untrusted build_cmd),
    recompute digests & merkle_root, zstd-compress slices, attach via objcopy.
-7. Binary Index, Sharding & Epigenetic Routing (Formats 2.2-sys / 2.3-chromatin):
-   - KIDX v2 (2.2-sys): 12-B header + zstd dense table + call graph (--scope).
-   - KIDX v3 (2.3): 64-fn compressed shards + directory + 12-bit 3-wise Binary
+7. Compact Index, Sharding & Epigenetic Routing:
+   - Compact .idx: zstd dense table + call graph (--scope / --effect).
+   - Sharded .idx: 64-fn compressed shards + directory + 12-bit 3-wise Binary
      Fuse Filters (sym_fuse, tag_fuse) + model-agnostic micro_tags.
-   - KAST (2.3): optional 12-B header + zstd trained dict + per-fn frames.
-   - KSEM (2.3): optional non-authoritative 32-B 1-bit vectors + 16-B MinHash,
+   - Dictionary-folded .ast: optional 12-B header + zstd trained dict + slices.
+   - .sem: optional non-authoritative 32-B 1-bit vectors + 16-B MinHash,
      excluded from signing so offline reindex-sem preserves publisher signatures.
 \end{lstlisting}
 

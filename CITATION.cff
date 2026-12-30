@@ -1,5 +1,5 @@
 cff-version: 1.2.0
-title: "Self-Carrying Chromatin Containers (with Karyon)"
+title: "Self-Carrying Chromatin Containers"
 message: "If you use this code or build on the concept of self-carrying chromatin containers in your research or engineering, please cite this work."
 type: software
 authors:
@@ -19,10 +19,9 @@ keywords:
   - webassembly
   - rust
   - formal-verification
-  - karyon
 preferred-citation:
   type: article
-  title: "Self-Carrying Chromatin Containers: Format-Agnostic, Lazily Unfoldable Executables for AI Agents"
+  title: "Self-Carrying Chromatin Containers: Format-Agnostic, Lazily Unfoldable Executables"
   authors:
     - family-names: Kaplan
       given-names: David

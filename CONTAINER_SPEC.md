@@ -1,84 +1,131 @@
-# Self-Carrying Chromatin Container Specification (Formats 2.1 – 2.3)
+# Self-Carrying Chromatin Container Specification
 
-A **self-carrying chromatin container** embeds a compact, seekable semantic interface index, independently compressed per-function source slices, optional formal proof slices, and a runtime-plane integrity digest directly inside a compiled binary, using **non-loadable** (non-mapped) auxiliary storage so the OS/VM loader incurs **zero added PT_LOAD segment bytes**.
+A **self-carrying chromatin container** embeds a compact, seekable semantic interface index, independently compressed per-function source slices, build provenance with runtime-plane integrity digests, optional formal proof slices, and an optional semantic routing cache directly inside a compiled binary. All container payloads live in **non-loadable** (non-mapped) auxiliary storage so the OS or VM loader incurs **zero added loadable segment (`PT_LOAD`) bytes**.
 
-## 1. Format-Agnostic Logical Model (Three Mandatory + Two Optional Sections)
-Every chromatin container carries three mandatory logical sections plus two optional sections:
+---
 
-- `karyon.idx` (JSON or binary `KIDX` v2/v3) — Seekable interface index: format version, language, module name, Merkle root(s), item order, optional preamble slice pointer, and per-item signatures, types, effects/contracts, 256-bit content hashes, and exact `(ast_offset, ast_zstd_len)` byte slices.
-- `karyon.ast` (raw bytes) — Concatenation of independently compressed **single-frame Zstandard (`zstd`)** UTF-8 source slices (optional preamble slice + one slice per function; optionally prefixed with a `KAST` trained dictionary header in Format 2.3). Independent framing allows lazy unfolding of one function without decompressing siblings.
-- `karyon.prov` (JSON) — Provenance & runtime-plane integrity metadata: format, language, module, Merkle root(s), runtime-plane SHA-256 digest(s), target architecture, compiler version/flags, embedded byte counts, `snapshot_uri`, and optional Ed25519 publisher signature.
-- `karyon.proof` (raw bytes, optional) — Concatenation of independently compressed single-frame `zstd` companion proof modules (e.g., `.antt` modules).
-- `karyon.sem` (raw bytes, optional) — Non-authoritative, regeneratable semantic routing cache (`KSEM`, excluded from publisher Ed25519 signing).
+## 1. Format-Agnostic Logical Model
 
-### Container Format Bindings
-- **ELF64 (Linux/BSD — native reference implementation):** Sections `.karyon.idx`, `.karyon.ast`, `.karyon.prov`, and optional `.karyon.proof` / `.karyon.sem` with `SHF_ALLOC` (0x2) **unset** (`sh_addr = 0`, outside `PT_LOAD`). Added via `objcopy --add-section <sec>=<file> --set-section-flags <sec>=contents,readonly`.
+Every chromatin container carries **three mandatory** logical sections plus **two optional** logical sections:
+
+- **`.idx`** *(mandatory — JSON or compact binary)* — Seekable interface index containing container metadata (format identifier, language, module name, Merkle root(s), item order, optional preamble slice pointer) and per-function descriptors: symbol name, 256-bit content hash, signature/types, effect annotations or safety attributes, contracts, call-graph adjacency lists, and exact `(ast_offset, ast_zstd_len)` byte-range pointers into `.ast`.
+- **`.ast`** *(mandatory — raw bytes)* — Concatenation of independently compressed **single-frame RFC 8878 Zstandard (`zstd`)** UTF-8 source slices (an optional module preamble slice plus one slice per function), optionally preceded by a small trained `zstd` dictionary header. Independent framing enables **lazy unfolding** of any single function without decompressing sibling functions.
+- **`.prov`** *(mandatory — JSON)* — Provenance and integrity metadata: format identifier, language, module name, Merkle root(s), runtime-plane SHA-256 digest(s), target architecture, compiler version and flags, embedded byte counts, optional `snapshot_uri`, and optional Ed25519 publisher signature.
+- **`.proof`** *(optional — raw bytes)* — Concatenation of independently compressed single-frame `zstd` companion formal proof modules (e.g., `.antt` modules), indexed from `.idx`.
+- **`.sem`** *(optional — raw bytes)* — Non-authoritative, regeneratable semantic routing cache (packed 1-bit binary semantic vectors and optional token-trigram MinHash sketches), bound to `idx_sha256` for staleness detection and excluded from publisher signing so it can be rebuilt offline from `.ast` without touching machine code or invalidating signatures.
+
+### Executable Format Bindings
+- **ELF64 (Linux / BSD — native reference binding):** Non-loadable sections named `.idx`, `.ast`, `.prov`, and optionally `.proof` and `.sem`, with `SHF_ALLOC` (`0x2`) **unset** (`sh_addr = 0`, strictly outside all `PT_LOAD` segments). Attached via:
+  ```bash
+  objcopy --add-section <sec>=<file> --set-section-flags <sec>=contents,readonly <bin>
+  ```
+  Implementations may optionally apply a tool-specific namespace prefix (e.g., `.<ns>.idx`) if needed to avoid section-name collisions.
 - **PE/COFF (Windows — proposed binding):** Non-mapped `IMAGE_DIRECTORY_ENTRY_DEBUG` entries (`AddressOfRawData = 0`, non-zero `PointerToRawData`) or a structured non-mapped trailing overlay outside `SizeOfImage`.
-- **Mach-O (macOS/iOS — proposed binding):** Non-mapped `LC_NOTE` load commands (`data_owner[16]` set to `"karyon.idx"`, `"karyon.ast"`, `"karyon.prov"`, etc., with `(offset, size)`; ignored by `dyld`, covered by `codesign`).
-- **WebAssembly (Browser/WASI — browser simulation profile `2.0-wasm`):** Custom Sections (`section id = 0`) named `karyon.idx`, `karyon.ast`, `karyon.prov` (ignored by guest linear memory at instantiation per Wasm spec).
+- **Mach-O (macOS / iOS — proposed binding):** Non-mapped `LC_NOTE` load commands with `data_owner[16]` set to `"idx"`, `"ast"`, `"prov"`, `"proof"`, or `"sem"` and `(offset, size)` payload pointers (ignored by `dyld`, covered by `codesign`).
+- **WebAssembly (Browser / WASI — browser binding):** Standard Custom Sections (`section id = 0`) named `idx`, `ast`, `prov`, and optionally `proof` and `sem` (ignored by guest linear memory at instantiation per the WebAssembly specification).
 
-## 2. ELF64 Wire Specification (Formats `2.1`, `2.1-rust`, `2.1-rattle`)
+---
 
-### A. Unbuffered Lazy Access (`inspect` & `unfold`)
-Open the binary unbuffered (`open(path, "rb", buffering=0)`) and use `os.pread(fd, size, offset)` so `.text` and unread slices are never read into memory:
-1. Read the 64-byte ELF64 header: verify magic `\x7fELF`, class `2` (64-bit), little-endian `1`. Extract `e_machine` (`<H` at 18), `e_shoff` (`<Q` at 40), `e_shentsize` (`<H` at 58), `e_shnum` (`<H` at 60), `e_shstrndx` (`<H` at 62).
+## 2. ELF64 Wire Specification
+
+### A. Unbuffered Lazy Access (`inspect` and `unfold`)
+Tools MUST open the binary unbuffered (`open(path, "rb", buffering=0)`) and issue targeted `os.pread(fd, size, offset)` reads so `.text` and unread source slices are never read into memory during inspection or single-function unfolding:
+
+1. Read the 64-byte ELF64 header: verify magic `\x7fELF`, class `2` (64-bit), and little-endian encoding `1`. Extract `e_machine` (`<H` at offset `18`), `e_shoff` (`<Q` at `40`), `e_shentsize` (`<H` at `58`), `e_shnum` (`<H` at `60`), and `e_shstrndx` (`<H` at `62`).
 2. Read the section header table (`e_shnum * e_shentsize` bytes at `e_shoff`). Each 64-byte `Elf64_Shdr` unpacks as `<IIQQQQIIQQ`: `(sh_name, sh_type, sh_flags, sh_addr, sh_offset, sh_size, sh_link, sh_info, sh_addralign, sh_entsize)`.
 3. Read `.shstrtab` (header `e_shstrndx`) to resolve null-terminated section names.
-4. **Inspect:** `pread` only `.karyon.prov` and `.karyon.idx` (never `.text` or `.karyon.ast`).
-5. **Lazy Unfold:** Locate the target function entry in `.karyon.idx`, issue one `pread(fd, ast_zstd_len, ast_sh.sh_offset + ast_offset)`, and decompress that exact single `zstd` frame (`compression.zstd` in Python 3.14+ or `zstd -d`).
+4. **Inspect:** `pread` only `.prov` and `.idx` (or only the required shards when `.idx` is sharded). Never read `.text`, `.ast`, or `.proof`.
+5. **Lazy Unfold:** Locate the target function entry in `.idx` by symbol name or unique hash prefix, issue a single `pread(fd, ast_zstd_len, ast_sh.sh_offset + ast_offset)`, and decompress that exact single RFC 8878 `zstd` frame (using the `.ast` trained dictionary when present). Reject multi-frame concatenations (`not dec.eof or dec.unused_data`) and skippable frames.
 
-### B. Exact Runtime-Plane Digest (`alloc_sections_sha256`)
-Compute SHA-256 over every ELF64 section in **section-table order** (`idx_i = 0, 1, ...`) where `(sh_flags & 0x2) != 0` (`SHF_ALLOC`):
-```text
-for idx_i, sec in enumerate(section_table):
-  if (sec.sh_flags & 0x2) != 0:
-    sha256.update(pack("<I", idx_i))
-    sha256.update(sec.name.encode("utf-8") + b"\x00")
-    sha256.update(pack("<IQQ", sec.sh_type, sec.sh_addr, sec.sh_size))
-    sha256.update(b"" if sec.sh_type == 8 else pread(fd, sec.sh_size, sec.sh_offset))  # 8 = SHT_NOBITS (.bss)
+### B. Runtime-Plane Integrity Digests
+Two complementary SHA-256 digests bind the container to the executable's loadable runtime bytes:
+
+1. **Section-Level Loadable Digest (`alloc_sections_sha256`):** Compute SHA-256 over every ELF64 section in **section-table order** (`idx_i = 0, 1, ...`) where `(sh_flags & 0x2) != 0` (`SHF_ALLOC`):
+   ```text
+   for idx_i, sec in enumerate(section_table):
+     if (sec.sh_flags & 0x2) != 0:
+       sha256.update(pack("<I", idx_i))
+       sha256.update(sec.name.encode("utf-8") + b"\x00")
+       sha256.update(pack("<IQQ", sec.sh_type, sec.sh_addr, sec.sh_size))
+       sha256.update(b"" if sec.sh_type == 8 else pread(fd, sec.sh_size, sec.sh_offset))  # 8 = SHT_NOBITS (.bss)
+   ```
+2. **Complete Loader-Plane Digest (`elf_runtime_sha256`):** Compute SHA-256 over:
+   - the 64-byte ELF64 header with only the three section-header-table metadata fields (`e_shoff`, `e_shnum`, `e_shstrndx`) zero-masked;
+   - the complete, ordered Program Header Table (`PT_LOAD`, `PT_INTERP`, `PT_DYNAMIC`, `PT_GNU_STACK`, `PT_GNU_RELRO`, etc.); and
+   - every file-backed byte of every `PT_LOAD` segment (including inter-section gaps), while asserting that every chromatin container section lies strictly outside all `PT_LOAD` file ranges.
+
+### C. `.idx` Schema and Encodings
+`.idx` supports two representations sharing the same logical model—plain UTF-8 JSON for small modules, and a compact `zstd`-compressed binary encoding (flat or sharded) for larger codebases:
+
+1. **JSON Encoding (Small Modules):**
+   ```json
+   {
+     "format": "chromatin-1",
+     "language": "rust",
+     "module": "<name>",
+     "merkle_root": "<64-hex>",
+     "preamble_slice": {"ast_offset": 0, "ast_zstd_len": 12},
+     "order": ["fn1", "fn2"],
+     "functions": [{
+       "name": "fn1",
+       "hash": "<64-hex>",
+       "signature": "fn fn1(...) -> ...",
+       "params": "...",
+       "ret": "...",
+       "unsafe": false,
+       "inferred_effects": [],
+       "ast_offset": 12,
+       "ast_zstd_len": 51
+     }]
+   }
+   ```
+   - **Source-Language Function Hashing (e.g., Rust):** `sha256(norm(fn_src))`, where `norm(s)` strips `//...` line comments, trims each line, drops blank lines, collapses internal whitespace runs to a single space, and joins with `\n`.
+   - **Module Merkle Root:** `sha256(json_compact({"preamble_sha256": sha256(norm(preamble)), "functions": sorted([[name, hash], ...])}))` using `separators=(",", ":")`.
+   - **AST-Native Languages (e.g., Karyon):** May omit `preamble_slice`, compute scope-safe alpha-normalized 256-bit SHA-256 hashes (with Tarjan SCC canonicalization for mutually recursive cycles), and compute `merkle_root = sha256("\n".join(f"{name}:{hash}" for name, hash in sorted(...)))`.
+   - **Proof-Carrying Modules:** Add `"proof_merkle_root"` and `"proofs": [{"name": "Lib.antt", "hash": "<64-hex>", "proof_offset": 0, "proof_zstd_len": 310}]` referencing `.proof`.
+
+2. **Compact Binary Encoding (Medium & Large Modules):**
+   When JSON metadata would outgrow `.ast`, `.idx` stores a dense `zstd`-compressed binary table with 1-byte type tags, effect bitmasks, raw 32-byte binary SHA-256 hashes, `uleb128` varints, and integer-indexed static call-graph adjacency lists (`calls_fns`, `callers_fns`, `calls_externs`) for selective call-graph scoping (`--scope <fn_or_hash> --depth <N>` and `--effect <e>`).
+   - **Sharded Mode (Large Binaries):** For executables with hundreds to tens of thousands of functions, name-sorted function records are partitioned into independently compressed 64-function shards behind a compact 32-byte header and directory (`[min_name, max_name]` shard bounds, `hash_prefix_map`, and optional shared shard dictionary). Two immutable **12-bit 3-wise Binary Fuse Filters** sit ahead of the shards: `sym_fuse` rejects absent symbols in $O(1)$ without touching any shard, and `tag_fuse` skips non-matching shards on keyword queries over deterministic build-time `micro_tags`.
+
+### D. Dictionary-Folded `.ast`
+To improve compression across many small functions without sacrificing single-function random access, `.ast` may optionally begin with a 12-byte dictionary header (`<4sBBHI`: magic, version, flags with `0x01` = `zstd`-compressed dictionary, reserved, `dict_zstd_len`) followed by a single-frame `zstd`-compressed trained dictionary (2–16 KB) and the concatenated independent single-frame `zstd` function slices. Every slice remains independently seekable and lossless, with whole-section `ast_sha256` plus per-function canonical `raw_sha256` and `raw_len` committed in `.idx`.
+
+### E. `.prov` Schema and Optional Ed25519 Signing
+```json
+{
+  "format": "chromatin-1",
+  "language": "rust",
+  "module": "<name>",
+  "merkle_root": "<64-hex>",
+  "alloc_sections_sha256": "<64-hex>",
+  "elf_runtime_sha256": "<64-hex>",
+  "compiler": "<compiler --version>",
+  "target_arch": "x86_64",
+  "opt_flags": ["-C", "opt-level=3", "-C", "target-cpu=native"],
+  "ast_embedded": true,
+  "ast_raw_bytes": 420,
+  "ast_zstd_bytes": 327,
+  "snapshot_uri": "chromatin+rust://merkle/<merkle_root>"
+}
 ```
+`target_arch` maps ELF `e_machine`: `62 -> "x86_64"`, `183 -> "aarch64"`, `243 -> "riscv64"`.
 
-### C. `.karyon.idx` & `.karyon.prov` Schemas (`2.1-rust` / `2.1` / `2.1-rattle`)
-- **`.karyon.idx` (`2.1-rust`):**
-  ```json
-  {
-    "format": "2.1-rust", "language": "rust", "module": "<name>", "merkle_root": "<64-hex>",
-    "preamble_slice": {"ast_offset": 0, "ast_zstd_len": 12},
-    "order": ["fn1", "fn2"],
-    "functions": [{
-      "name": "fn1", "hash": "<64-hex>", "signature": "fn fn1(...) -> ...",
-      "params": "...", "ret": "...", "unsafe": false, "inferred_effects": [],
-      "ast_offset": 12, "ast_zstd_len": 51
-    }]
-  }
-  ```
-  - **Rust function hash:** `sha256(norm(fn_src))` where `norm(s)` strips `//...` line comments, trims each line, drops blank lines, collapses internal whitespace runs to a single space, and joins with `\n`.
-  - **Rust `merkle_root`:** `sha256(json_compact({"preamble_sha256": sha256(norm(preamble)), "functions": sorted([[name, hash], ...])}))` using `separators=(",", ":")`.
-  - **Karyon `2.1`** omits `preamble_slice` and uses scope-safe alpha-normalized 256-bit SHA-256 function hashes (with Tarjan SCC cycle hashing) and `merkle_root = sha256("\n".join(f"{name}:{hash}" for name, hash in sorted(...)))`.
-  - **Rattle `2.1-rattle`** adds `"proof_merkle_root"` and `"proofs": [{"name": "Lib.antt", "hash": "<64-hex>", "proof_offset": 0, "proof_zstd_len": 310}]` referencing `.karyon.proof`.
-  - **Compact Binary + Zstd `.karyon.idx` (`2.2-sys`, magic `KIDX`):** For larger modules where raw JSON indexes outgrow `.karyon.ast`, `.karyon.idx` may use the binary `KIDX` v2 encoding instead of JSON (auto-detected by `raw[:4] == b"KIDX"`): a 12-byte header (`<4sBBHI`: magic `b"KIDX"`, version `2`, flags `0x01` = single-frame `zstd -12` body, reserved `0`, `raw_body_len`) followed by a dense binary table using 1-byte type tags, 1-byte effect bitmasks, raw 32-byte binary SHA-256 hashes, `uleb128` varints, and integer-indexed static call-graph adjacency lists (`calls_fns`, `calls_externs`). This shrinks `.karyon.idx` by ~5.7× vs. equivalent JSON and enables call-graph-scoped inspection (`inspect --agent --scope <fn_or_hash> --depth <N>` and `--effect <pure|alloc|write|io|sys>`).
-- **`.karyon.prov` (`2.1-rust`):**
-  ```json
-  {
-    "format": "2.1-rust", "language": "rust", "module": "<name>", "merkle_root": "<64-hex>",
-    "alloc_sections_sha256": "<64-hex>", "rustc": "<rustc --version>",
-    "target_arch": "x86_64", "opt_flags": ["-C", "opt-level=3", "-C", "target-cpu=native"],
-    "ast_embedded": true, "ast_raw_bytes": 420, "ast_zstd_bytes": 327,
-    "snapshot_uri": "karyon+rust://merkle/<merkle_root>"
-  }
-  ```
-  `target_arch` maps ELF `e_machine`: `62 -> "x86_64"`, `183 -> "aarch64"`, `243 -> "riscv64"`.
+Publishers may attach an optional **RFC 8032 Ed25519 `"signature"`** object in `.prov` over a domain-separated canonical JSON subset of the core integrity fields (`alloc_sections_sha256`, `elf_runtime_sha256`, `idx_sha256`, `ast_sha256`, `ast_dict_sha256`, `preamble_sha256`, `merkle_root`, `language`, `module`, `target_arch`, `num_fns`, `ast_raw_bytes`, `format`). When a verifier receives a trusted `--pubkey`, it authenticates the Ed25519 signature and raw section digests **before** decompressing any `zstd` frames. Because `.sem` is excluded from the signed core, offline semantic re-indexing preserves publisher signatures.
+
+### F. Optional Semantic Routing Cache (`.sem`)
+`.sem` is an explicitly **non-authoritative** fifth section storing packed 1-bit binary semantic vectors (e.g., 32 B/fn at 256 dimensions) and optional 16 B/fn token-trigram AST MinHash sketches for near-duplicate discovery. Its header records `idx_sha256` and the embedder model identifier so tools detect staleness or model mismatch immediately, fall back cleanly to `tag_fuse` / `micro_tags`, and regenerate `.sem` offline directly from `.ast`.
+
+---
 
 ## 3. Agent Verification & Offline Binary-to-Binary Patch Protocol
-To verify and patch a self-carrying binary with **zero external helper scripts**:
-1. **Inspect & Lazy Unfold (zero `.text` read):** Read `.karyon.prov` and `.karyon.idx` via `os.pread` to locate the target function by name or unique hash prefix; `os.pread` + decompress **only** that function's slice to study and design the edit.
-2. **Verify (full-binary integrity pass):** Note that full digest verification reads `.text` (for `alloc_sections_sha256`) and all `.karyon.ast` slices (for `merkle_root`), so run it as a separate step from lazy `inspect`/`unfold`. Confirm all `.karyon.*` sections are unique and have `(sh_flags & 0x2) == 0`; verify `target_arch` matches `e_machine`; recompute `alloc_sections_sha256`; verify `.karyon.ast` slices form a contiguous non-overlapping partition `[0 .. len(.karyon.ast))` of valid single-frame `zstd` streams; recompute every slice hash and `merkle_root`; confirm `.karyon.idx` matches `.karyon.prov`.
-3. **Patch & Rebuild (in the binary's native language):** Unpack the remaining slices only at compile time, substitute the edited function (and updated proof if `2.1-rattle`), compile a clean binary with the native compiler declared in `.karyon.prov` (e.g., `rustc` with `opt_flags`), recompute `alloc_sections_sha256` on the new clean binary, compress each slice independently (`zstd` level 12), emit fresh `.karyon.idx`/`.karyon.ast`/`.karyon.prov` (and `.karyon.proof`), attach via `objcopy --add-section ... --set-section-flags ...=contents,readonly`, `chmod +x`, and re-verify.
 
-## 4. Scaling & Authentication Extensions (Format `2.3-chromatin`, `chromatin_scale/`)
-For larger executables (hundreds to tens of thousands of functions) and builder authentication, the same non-loadable container model supports four backward-compatible extensions:
+An agent can inspect, verify, patch, and rebuild a self-carrying binary with **zero external helper scripts**:
 
-1. **Dictionary-Folded Lossless `.karyon.ast` (`KAST` header):** Optional 12-byte header (`<4sBBHI`: `"KAST"`, version `1`, flags `0x01` = zstd-compressed dict, reserved `0`, `dict_zstd_len`) followed by a single-frame `zstd`-compressed trained dictionary (2–4 KB) and concatenated independent single-frame standard RFC 8878 `zstd` slices (skippable frames rejected). Commits whole-section `ast_sha256` plus per-function `raw_sha256` and `raw_len` in `.karyon.idx` separate from language semantic IDs.
-2. **Sharded Binary Index `.karyon.idx` (`KIDX` v3):** 32-byte header (`<4sBBHIIIIII`: `"KIDX"`, version `3`, flags, `shard_size` default 64, `num_fns`, `num_externs`, `num_shards`, `dir_offset=32`, `fuse_offset`, `shards_offset`), compact zstd directory (with sorted shard `[min_name, max_name]` bounds, `hash_prefix_map`, and optional shard dictionary), two 12-bit 3-wise Binary Fuse Filters (`sym_fuse` for O(1) negative symbol rejection; `tag_fuse` for shard skipping on keyword queries), and independently compressed 64-function shards carrying forward/reverse call-graph IDs and model-agnostic `micro_tags`.
-3. **Optional Regeneratable Semantic Cache (`.karyon.sem`, magic `KSEM`):** Non-loadable, explicitly **non-authoritative** fifth section storing packed 1-bit binary vectors (32 B/fn at 256-d) and optional 16 B/fn token-trigram AST MinHash signatures, bound to `idx_sha256` for staleness detection and excluded from publisher signing so `reindex-sem` can regenerate embeddings offline from `.karyon.ast` without touching `.text` or invalidating signatures.
-4. **Complete Loader-Plane Digest & Optional Ed25519 Provenance Signature (`karyon.prov.sig.v2`):** Computes `elf_runtime_sha256` over the normalized ELF64 header (masking only `e_shoff`, `e_shnum`, `e_shstrndx`), the full Program Header Table, and all file-backed `PT_LOAD` segment bytes (asserting strict outside-`PT_LOAD` placement of every `.karyon.*` section). Publishers may attach an RFC 8032 Ed25519 `"signature"` object in `.karyon.prov` over the canonical core digest subset (`alloc_sections_sha256`, `elf_runtime_sha256`, `idx_sha256`, `ast_sha256`, `ast_dict_sha256`, `preamble_sha256`, `merkle_root`, `profile`, `language`, `module`, `target_arch`, `num_fns`, `ast_raw_bytes`, `format`), verified before frame decompression when `--pubkey` is supplied.
+1. **Inspect & Lazy Unfold (zero `.text` read):** Read `.prov` and `.idx` via `os.pread` to locate the target function by name or unique hash prefix; `os.pread` and decompress **only** that function's slice to understand and design the change.
+2. **Verify (full-binary integrity pass):** Run full verification separately from lazy `inspect`/`unfold` (since full digest checks read `.text` and all `.ast` slices). Confirm all container sections are unique and have `(sh_flags & 0x2) == 0` outside `PT_LOAD`; verify `target_arch` matches `e_machine`; verify the Ed25519 signature (if `--pubkey` is provided) before frame decompression; recompute `alloc_sections_sha256` and `elf_runtime_sha256`; confirm `.ast` slices form a contiguous non-overlapping partition of valid single-frame `zstd` streams; recompute every slice hash and `merkle_root`; confirm `.idx` agrees with `.prov`; and optionally re-check `.proof`.
+3. **Patch & Rebuild (in the binary's native language):** Authenticate the input binary first, unpack the remaining slices into a confined temporary directory only at compile time, substitute the edited function (and updated proof if applicable), compile a clean binary with a local fixed toolchain invocation (never executing untrusted arbitrary commands from metadata), recompute runtime digests on the new binary, compress each slice independently (`zstd -12`), emit fresh `.idx`/`.ast`/`.prov` (and optional `.proof`/`.sem`), attach via `objcopy --add-section ... --set-section-flags ...=contents,readonly`, `chmod +x`, and re-verify.
+
+---
+
+> **Reference Prototype Note:** The experimental Python tools in this repository (`karyon.py`, `kterm/ksc.py`, `rust_demo/`, `rattle_demo/`, and `chromatin_scale/`) namespace ELF64 sections under `.karyon.{idx,ast,prov,proof,sem}` and use binary magic tags `KIDX`, `KAST`, and `KSEM` (alongside language-profile format tags) for compatibility with the repository's benchmark artifacts and recorded demos.
