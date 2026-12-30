@@ -54,6 +54,7 @@
 \date{January 2027}
 
 \begin{document}
+\raggedbottom
 
 \maketitle
 
@@ -79,15 +80,247 @@ The installed program still runs its original machine code. To put the change in
 The price of keeping source available this way is a larger file on disk. We measure that cost and how much code a reader needs to retrieve for a local change. We built Karyon, a small programming language, so we could control exactly what information its compiler records about each function and measure the cost of storing and indexing it. We then applied the same format to \texttt{ripgrep} without modifying the Rust compiler. There we compared the embedded source with a separate indexed archive and a conventional source checkout.
 
 % ==========================================================================
+\section{Related Work}
+\label{sec:related}
+
+Several systems already store source, intermediate representations, or proofs alongside executable code (Table~\ref{tab:prior_art}). The closest comparisons depend on what the reader wants to recover and how much of the file it must decode.
+
+\begin{table*}[t]
+\centering
+\caption{Comparison of self-carrying chromatin containers against related systems across content addressing, native execution, memory safety, static effects/contracts, embedded payloads, and lazy indexing.}
+\label{tab:prior_art}
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+\textbf{System} & \textbf{Content} & \textbf{Native} & \textbf{Memory} & \textbf{Effects /} & \textbf{Embedded} & \textbf{Lazy} \\
+ & \textbf{Hash} & \textbf{AOT} & \textbf{Safe} & \textbf{Contracts} & \textbf{Payload} & \textbf{Index} \\
+\midrule
+Slim Binaries~\cite{franz1997slim} & $\times$ & Load-time & $\checkmark$ & Types & Compressed AST & $\times$ \\
+SafeTSA~\cite{amme2001safetsa} & $\times$ & JIT/AOT & $\checkmark$ & Types & Typed SSA & $\times$ \\
+TAL~\cite{morrisett1998tal} & $\times$ & $\checkmark$ & $\checkmark$ & Typed asm & Type annotations & $\times$ \\
+PCC~\cite{necula1996safe,necula1997pcc} & $\times$ & $\checkmark$ & $\checkmark$ & Formal proof & Proof object & $\times$ \\
+WebAssembly~\cite{haas2017wasm} & $\times$ & JIT/AOT & Sandbox (*) & Types & Custom sections & $\times$ \\
+Unison~\cite{unison2024} & $\checkmark$ & Exp.\ (GC) & $\checkmark$ & Abilities & $\times$ (ext.\ DB) & UCM \\
+Koka~\cite{leijen2017koka} & $\times$ & $\checkmark$ & $\checkmark$ & Alg.\ effects & $\times$ & $\times$ \\
+MoonBit~\cite{fei2024moonbit} & $\times$ & $\checkmark$ & $\checkmark$ & Types/errors & $\times$ & \texttt{.mbti} \\
+Mog~\cite{moglang2026} & $\times$ & $\checkmark$ & $\checkmark$ & Capabilities & $\times$ & $\times$ \\
+LLVM \texttt{-gembed-source}~\cite{dwarf5,dwarf6embed} & $\times$ & $\checkmark$ & Lang-dep. & $\times$ & Raw text (DWARF) & $\times$ \\
+GCC Fat LTO~\cite{gcclto} & $\times$ & Obj.\ file & Lang-dep. & Summaries & Per-fn GIMPLE IR & $\checkmark$ (linker) \\
+LLVM Lifelong Bitcode~\cite{lattner2004llvm} & $\times$ & $\checkmark$ & Lang-dep. & Types (IR) & Linked LLVM IR & $\times$ \\
+Cosmopolitan APE~\cite{tunney2020ape} & $\times$ & $\checkmark$ & Lang-dep. & $\times$ & ZIP source files & File-level \\
+MakeCode / Portable PDB~\cite{makecode2024,portablepdb} & $\times$ & Firmware/IL & Lang-dep. & $\times$ & Compressed source & File-level \\
+ELLF~\cite{binarymetadata2026} & $\times$ & $\checkmark$ & Lang-dep. & $\times$ & 5 lifting oracles & $\times$ (asm lift) \\
+\midrule
+\textbf{Chromatin Container (Karyon/Rust)} & $\checkmark$ & $\checkmark$ & Lang-dep. & Eff./contracts & Per-fn \texttt{zstd} src & $\checkmark$ (sharded) \\
+\bottomrule
+\end{tabular}%
+}
+\vspace{2pt}
+{\footnotesize (*)~WebAssembly sandboxes linear-memory boundaries; intra-memory buffer bounds and lifetime safety depend on the source language.}
+\end{table*}
+
+\paragraph{Source and compiler representations.}
+Cosmopolitan APE~\cite{tunney2020ape}, MakeCode~\cite{makecode2024}, Portable PDBs~\cite{portablepdb}, and LLVM's \texttt{-gembed-source}~\cite{dwarf5,dwarf6embed} can carry source files. Erlang BEAM can retain abstract code~\cite{erlangbeam}. Our design adds a function index and separately decodable frames so a reader can follow a call across files before retrieving either body.
+
+GCC fat LTO objects already pair native code with per-function GIMPLE, compiler flags, and call summaries~\cite{gcclto}. LLVM bitcode supports later optimization~\cite{lattner2004llvm}, and ThinLTO uses compact summaries for cross-module analysis~\cite{johnson2017thinlto}. Scala TASTy and Clang serialized ASTs preserve compiler structures~\cite{scala3tasty,clangpch}. The chromatin reader instead returns source suitable for editing with the original language tools. Its storage layout draws on seekable Zstandard frames~\cite{zstdseekable} and partitioned indexes and filters~\cite{rocksdbpartitioned}.
+
+\paragraph{Binary rewriting.}
+ELLF~\cite{binarymetadata2026} records instruction regions, relocation and pointer operands, code boundaries, stack offsets, and global object sizes. These allow a tool to recover symbolized assembly without access to the original source. The authors report 26.6\% size overhead across 198 C/C++ binaries and successful lifting and reassembly for 197. This supports rewriting even when a publisher withholds source. Our approach requires source disclosure and a compatible compiler. The ELLF and chromatin measurements come from different workloads.
+
+\paragraph{Verification and navigation.}
+Proof-carrying code~\cite{necula1996safe,necula1997pcc} and typed assembly~\cite{morrisett1998tal} address properties of executable code. Our companion proofs have the narrower scope described in Section~\ref{sec:rattle}. Build provenance systems such as SLSA~\cite{slsa2023} could provide additional evidence about the builder.
+
+Unison~\cite{unison2024} and hashing modulo alpha-equivalence~\cite{maziarz2021hashing} inform Karyon's function identities. Its effect sets follow Lucassen and Gifford~\cite{lucassen1988effects}. Repository maps and graph tools such as Aider, RepoGraph, and CodexGraph~\cite{aiderrepomap,ouyang2024repograph,liu2024codexgraph} also select context for a coding agent. In our setting the packer constructs the graph before distribution, so a reader can query it without a checkout.
+
+% ==========================================================================
 \section{Self-Carrying Chromatin Containers}
 \label{sec:container}
 
-The executable serves two readers (Figure~\ref{fig:elf}). The loader follows the host format's normal rules for executing the program. An inspection tool locates additional byte ranges by file offset. The host format must let the packer place these ranges outside the program's loadable segments.
+A \emph{self-carrying chromatin container} is an executable that carries a recoverable representation of its own source. It has two readers. The program loader maps the code and data needed for execution. A separate reader locates the embedded source by file offset. The central constraint is that adding the source must leave the declared sizes of the program's loadable segments unchanged.
 
-\subsection{Executable formats}
+\subsection{Packing the program}
+
+We call the process of constructing the container \emph{packing}. A packer takes the compiled program, its source, and information about the build. It divides the source into \emph{slices}, each containing one function, and retains the remaining text needed to reconstruct the files. It assigns an identifier to each function and records which functions call one another. These references form the \emph{call graph}. A call from $f$ to $g$ makes $f$ a caller of $g$ and $g$ a callee of $f$.
+
+The packer groups the data into three required sections. The \emph{index} (\texttt{.idx}) describes the functions and tells a reader where to find them. The \emph{source section} (\texttt{.ast}) holds the compressed slices. The \emph{provenance record} (\texttt{.prov}) describes the build and binds its contents together through digests. Two optional sections hold search data (\texttt{.sem}) and proof modules (\texttt{.proof}). Figure~\ref{fig:sections} shows how they fit together.
+
+\begin{figure*}[t]
+\centering
+\resizebox{0.96\textwidth}{!}{%
+\begin{tikzpicture}[font=\sffamily\small,
+ cell/.style={draw=black!38,minimum height=0.78cm,inner sep=2pt,align=center},
+ tag/.style={anchor=east,font=\ttfamily\bfseries},
+ lab/.style={anchor=west,font=\sffamily\footnotesize}]
+\foreach \y/\name/\purpose in {0/.idx/Locate a function,-1.12/.ast/Recover its source,-2.24/.prov/Check the package,-3.64/.sem/Rank candidates,-4.76/.proof/Recheck a theorem}{
+ \node[tag] at (0,\y) {\name};
+ \node[lab] at (12.75,\y) {\purpose};
+}
+\foreach \y/\col/\one/\two/\three/\four in {
+0/blue/Header/Name ranges/Symbol and tag filters/Index shards,
+-1.12/orange/Header/Shared dictionary/File scaffolding/Function frames,
+-2.24/violet/Build data/Runtime digest/Source and index digests/Signature,
+-3.64/teal/Model/Index binding/Search vectors/MinHash sketches,
+-4.76/gray/Module 1/Module 2/Other proof modules/Module $n$}{
+ \node[cell,fill=\col!8,minimum width=2cm] at (1.1,\y) {\one};
+ \node[cell,fill=\col!12,minimum width=3.15cm] at (3.675,\y) {\two};
+ \node[cell,fill=\col!16,minimum width=4.25cm] at (7.375,\y) {\three};
+ \node[cell,fill=\col!22,minimum width=3.1cm] at (11.05,\y) {\four};
+}
+\draw[dashed,black!50] (-1.5,-2.94) -- (16.1,-2.94);
+\node[fill=white,anchor=west,font=\sffamily\scriptsize\bfseries] at (0,-2.94) {OPTIONAL SECTIONS};
+\end{tikzpicture}}
+\caption{Logical contents of a container. The rows group related fields, with widths independent of byte length. The shared dictionary and signature are optional even when their sections are present. Each source frame and proof module can be decoded separately.}
+\label{fig:sections}
+\end{figure*}
+
+\par\noindent\begin{minipage}{\columnwidth}
+\begin{lstlisting}[caption={Packing a source file. The scaffold retains the text between functions and marks where each slice belongs.}]
+for f in functions(file):
+    frame = compress(source(f), dictionary)
+    offset = append(source_section, frame)
+    index.add(id(f), name(f), calls(f),
+              offset, length(frame),
+              length(source(f)), digest(source(f)))
+save_scaffold(file, function_ids_in_source_order)
+\end{lstlisting}
+\end{minipage}\par
+
+The packer can stage the frames before writing the final section. Offsets refer to their final positions relative to the start of the section. A reader must be able to restore source order even if the packer sorts the index by name.
+
+\subsection{Inspection and the function index}
+\label{sec:layout}
+
+\emph{Inspection} answers questions about functions without decoding their bodies. For example, the version change in Section~\ref{sec:intro} starts by asking which functions the long report calls. A depth-one inspection returns the selected record and its immediate callers and callees. At greater depths the reader follows these links breadth first, visiting each function at most once.
+
+We call the binary index \texttt{KIDX}. Each record contains a qualified name, an identifier, a content hash, the location and length of a source frame, and lists of caller and callee identifiers. It can also describe a function's signature, effects, and contracts. An \emph{effect} describes an action such as writing to a buffer. A \emph{contract} states a condition expected before or after a call.
+
+A single compressed table works well when the reader can afford to decode every record. To bound the work for a single lookup, we sort records by name and divide them into independently compressed groups called \emph{shards}. A directory gives the first and last name and the byte range of each shard. A binary search over the name ranges identifies at most one shard for an exact name.
+
+\paragraph{Ruling out absent names.}
+Before opening a shard, a reader can often determine that the name is absent. We use a Binary Fuse Filter~\cite{graf2022binaryfuse}, a compact membership test built from the set of names at packing time. Hashing a name $x$ yields three positions $i,j,k$ and a short fingerprint $h(x)$. The packer assigns values to an array $F$ so that every stored name satisfies
+\[
+ F[i]\mathbin{\oplus} F[j]\mathbin{\oplus} F[k]=h(x),
+\]
+where $\oplus$ denotes bitwise exclusive OR. A mismatch rules out membership. A match only makes the name a candidate. With 12-bit fingerprints, an absent name passes the test with probability about $1/4096$. The reader therefore compares the full name before returning a record.
+
+\par\noindent\begin{minipage}{\columnwidth}
+\begin{lstlisting}[caption={Exact lookup. A filter can avoid a read. Only a matching record can satisfy the query.}]
+lookup(name):
+    if not possible(symbol_filter, name):
+        return absent
+    s = directory.range_containing(name)
+    if s is empty: return absent
+    for r in decode(shard[s]):
+        if r.name == name: return r
+    return absent
+\end{lstlisting}
+\end{minipage}\par
+
+A second filter supports keyword queries. A \emph{tag} is a normalized term associated with a function, such as a word in its name. For each tag in shard $s$, the packer inserts the pair $(\mathrm{tag},s)$ into the filter. Testing a term against each shard number yields a shortlist. The reader checks the actual tags and name tokens in those shards. A false positive costs an extra read.
+
+\subsection{Unfolding source}
+
+\emph{Unfolding} recovers the source of a selected function. It takes an index record and returns text in the original programming language. A reader may select a record by name or a unique prefix of its content hash. If several records match a prefix, the reader needs a longer prefix or a name.
+
+We call the source layout \texttt{KAST}. Despite the section name \texttt{.ast}, a slice can contain ordinary source text. A \emph{frame} is one independently compressed sequence of bytes. Frames can share a compression dictionary, a collection of frequently occurring byte sequences stored once for the section. A fresh reader needs that dictionary before it can decode a frame that uses it. It never needs the preceding functions.
+
+\par\noindent\begin{minipage}{\columnwidth}
+\begin{lstlisting}[caption={Unfolding one source slice. The address is a file offset, independent of the program's virtual addresses.}]
+unfold(record, section):
+    require in_bounds(record.offset, record.size,
+                      section.size)
+    start = section.file_offset + record.offset
+    frame = read_at(start, record.size)
+    text = decode_one(frame, section.dictionary)
+    require length(text) == record.raw_length
+    require digest(text) == record.raw_digest
+    return text
+\end{lstlisting}
+\end{minipage}\par
+
+The digest of the uncompressed bytes detects changes to the exact text. A language can separately define a content hash that ignores differences such as local variable names. These two values answer different questions when two spellings describe the same computation.
+
+\subsection{Finding a function by description}
+
+A user may know what a function does without knowing its name. The optional \emph{search cache} (\texttt{.sem}) ranks possible matches. We call its binary layout \texttt{KSEM}. It associates each function ID with a bit vector summarizing the function. A query encoded with the same model can be compared with these vectors by counting differing bits, the Hamming distance. A separate MinHash sketch summarizes groups of adjacent tokens for near-duplicate detection.
+
+\par\noindent\begin{minipage}{\columnwidth}
+\begin{lstlisting}[caption={Search by description. The tag path remains available when the cache is missing or incompatible.}]
+search(query):
+    terms = words(query)
+    candidates = empty_set()
+    for s in directory:
+        if any(possible(tag_filter, (t,s)) for t in terms):
+            candidates.add(matching_ids(shard[s], terms))
+    if cache_matches(model, index_digest, count):
+        candidates.add(nearest(encode(query), vectors))
+    return rank(index.records(candidates), query)
+\end{lstlisting}
+\end{minipage}\par
+
+The search cache can be regenerated from the source. Ranking influences which functions a reader sees first. It cannot determine which bytes belong to a function. That decision always comes from the index.
+
+\subsection{Provenance and verification}
+\label{sec:signing}
+
+\emph{Verification} checks that the program, index, and source agree with the package's recorded digests. The provenance record contains the language, module, target architecture, compiler options, and digests of the loadable program and embedded data. A module root summarizes the hashes of the functions and the surrounding file content. The root lets a reader detect a change to the set of functions even when every remaining slice is individually valid.
+
+An unsigned package can detect accidental corruption. Anyone able to replace the whole file can replace its digests as well. A publisher can sign the core digests and build identifiers. A reader that knows the publisher's public key independently can then authenticate those values before decompressing source. The replaceable search cache lies outside this signature.
+
+\par\noindent\begin{minipage}{\columnwidth}
+\begin{lstlisting}[caption={Checks for a signed package. Full verification reads the program and all slices. A local inspection need not repeat this work.}]
+verify(package, trusted_key):
+    require valid_section_ranges(package)
+    require verify_signature(trusted_key, signed_fields)
+    require digests_match(program, index, source)
+    require slices_partition_payload(index, source)
+    for r in index: check(unfold(r, source))
+    require recomputed_root == recorded_root
+\end{lstlisting}
+\end{minipage}\par
+
+A signature establishes which key endorsed the package. Showing that the executable was compiled from the supplied source requires additional evidence, such as a reproducible build.
+
+\subsection{Companion proofs}
+
+A \emph{companion proof} is a machine-checkable argument about a stated property of a program or a model. The optional \texttt{.proof} section stores one compressed frame per proof module. Its index entries identify the module, byte range, and digest. A reader can recover one module for inspection. Rechecking a theorem also requires the modules on which it depends and a compatible proof checker.
+
+\par\noindent\begin{minipage}{\columnwidth}
+\begin{lstlisting}[caption={Checking a theorem and its dependencies. The result applies to the statement supplied to the checker.}]
+recheck(theorem):
+    modules = dependencies_including(theorem.module)
+    for m in modules:
+        text[m] = decode_one(read_range(proof, m))
+        require digest(text[m]) == m.digest
+    return proof_checker(text, theorem)
+\end{lstlisting}
+\end{minipage}\par
+
+For example, a theorem may establish the result of summing ten scores in a mathematical model. Whether an implementation computes those same scores is a separate statement that requires its own evidence.
+
+\subsection{Patching and reconstruction}
+
+A \emph{patch} replaces part of the source and produces a new executable. The scope of the edit and the scope of the build differ. An agent may supply a single replacement function. The build system may need every source file. It reconstructs each file by inserting the selected function bodies into the surrounding text, or \emph{scaffold}, retained by the packer.
+
+\par\noindent\begin{minipage}{\columnwidth}
+\begin{lstlisting}[caption={Applying a patch. The toolchain and external dependencies are inputs to the build.}]
+patch(package, id, replacement, toolchain, dependencies):
+    require trusted_and_verified(package)
+    files = reconstruct(package, override={id: replacement})
+    check_applicable_contracts_and_proofs(files)
+    program = toolchain.build(files, dependencies)
+    return pack(program, files, build_metadata)
+\end{lstlisting}
+\end{minipage}\par
+
+The new executable has its own provenance record. Authenticating it requires a new signature. A patch cannot inherit the original publisher's endorsement.
+
+\section{Reference implementation}
 \label{sec:bindings}
 
-The index (\texttt{.idx}), source (\texttt{.ast}), and provenance (\texttt{.prov}) are mandatory. Proof modules (\texttt{.proof}) and a search cache (\texttt{.sem}) are optional. Our ELF64 implementation prefixes each name with \texttt{.karyon}, as in \texttt{.karyon.idx}. The prefix is independent of the data layout.
+The design requires a host format that can store identifiable byte ranges outside the program's loadable segments. We implemented this layout for Linux ELF64 and a browser demonstration in WebAssembly. Table~\ref{tab:format_bindings} also describes proposed bindings for PE and Mach-O. Figure~\ref{fig:elf} shows the ELF binding. Its section names have the prefix \texttt{.karyon}, as in \texttt{.karyon.idx}.
 
 \begin{table*}[t]
 \centering
@@ -177,65 +410,58 @@ Table~\ref{tab:format_bindings} also outlines two proposed bindings. On Windows,
 \label{fig:elf}
 \end{figure*}
 
-\subsection{Looking up a function}
-\label{sec:layout}
 
-A reader starts with the ELF header, section table, and section name table. The \texttt{inspect} command reads the provenance and index to find a symbol. It can follow calls in either direction up to a specified depth or filter functions by effect. These queries require no reads from the code, source, or proof sections.
+\subsection{Encoding and access}
 
-\paragraph{Index.}
-Each record in \texttt{.idx} gives the symbol, a 256-bit content hash, and the offset and compressed length of its source slice. Records can also carry types, effects, contracts, safety attributes, and proof references. The index preserves declaration order and identifies the module, language, and Merkle root.
+The small examples use JSON records. The binary packer sorts qualified names, groups up to 64 records per shard, and compresses each shard with Zstandard~\cite{rfc8878}. It stores counts and IDs as variable-length integers, effects as bitmasks and hashes as 32 bytes. The directory and the two filters precede the shards. A tag key consists of a lowercase term, a zero byte, and the decimal shard number.
 
-We call the binary index \texttt{KIDX}. It encodes types as one-byte tags, effects as bitmasks, hashes as 32 raw bytes, and call relationships as lists of function IDs. Variable-length integers use \texttt{uleb128} encoding.
+Source frames use Zstandard as well. When a shared dictionary saves space, a 12-byte header records its compressed length. An optional preamble holds file scaffolds, manifests, and other build inputs. The reader rejects out-of-range offsets, overlapping slices, gaps, and trailing bytes after a frame during verification.
 
-To measure the cost of the index, we first stored all records in a single table compressed with \texttt{zstd -12} and preceded by a 12-byte header. For \texttt{kterm}, a terminal emulator with 39 functions, this took 2,872\,B and decoded in 0.225\,ms. A JSON representation of the index took 16,260\,B, more than the 9,668\,B of compressed source.
+For search, the prototype uses term-frequency SimHash. Each function contributes 32 bytes for its vector and 16 for a MinHash sketch of token trigrams. The reader checks the model identifier before loading the vectors, then checks the index digest and function count. It combines the 50 nearest vector matches with exact keyword matches. Ranking adds vector similarity to a lexical score that weights matches in names, tags, and signatures by 2.5, 1.2, and 0.4, respectively, divided by the number of distinct query terms.
 
-With a single compressed table, looking up one function requires decoding the entire index. To limit the work per lookup, we sort the records by name and compress them in groups of 64. A directory locates each group, or \emph{shard}. Global function IDs link callers and callees across shards. The reader can then follow calls without decoding unrelated shards.
+\subsection{ELF integrity and tool support}
 
-Two 12-bit, three-way Binary Fuse Filters~\cite{graf2022binaryfuse} reduce unnecessary reads. The symbol filter can rule out a missing name before the reader opens a shard. The tag filter skips shards that lack a requested keyword among their build-time tags (\texttt{micro\_tags}). Neither filter has false negatives. A positive result requires checking the index because the expected false-positive rate is $2^{-12}$.
+The ELF reader checks the target architecture against \texttt{e\_machine} and rejects duplicate container sections. It computes one digest over allocated sections and another over the ELF header, ordered program headers, and all file-backed bytes of the loadable segments, including gaps. The latter masks only the section-table fields changed by \texttt{objcopy} (\texttt{e\_shoff}, \texttt{e\_shnum}, and \texttt{e\_shstrndx}). The signed Rust example uses Ed25519~\cite{rfc8032} over domain-separated canonical JSON covering the core digests, source dictionary, preamble, module root, build identifiers, function count, and raw source size.
 
-\paragraph{Source and proofs.}
-The \texttt{unfold} command accepts a symbol or a unique hash prefix. An ambiguous prefix returns \texttt{E\_AMBIGUOUS}. The reader adds the indexed offset to the start of \texttt{.ast} and reads exactly the recorded number of bytes. Each slice is a lossless Zstandard frame~\cite{rfc8878}. A separate preamble can hold imports, file scaffolding, and build manifests. The same lookup procedure retrieves individual proof modules from \texttt{.proof}.
+The command-line tools expose the operations above as \texttt{inspect}, \texttt{unfold}, \texttt{verify}, and \texttt{patch}. Available operations vary by language. The Rust workspace reader also supports queries by name, call depth, or keyword. The proof prototype uses a JSON index and a separate root for the proof modules.
 
-In the \texttt{KAST} layout, a 12-byte header and a shared dictionary (2--16\,KB) can precede the frames. A fresh reader must also obtain this dictionary. Subsequent reads can reuse it. The packer omits it for small modules and records both a digest of the section and the length and digest of each uncompressed slice.
+GNU \texttt{strip -{}-strip-all} preserved the embedded sections in our tests, while \texttt{llvm-strip -{}-strip-all} removed them. Placing sections outside \texttt{PT\_LOAD} leaves the declared loadable size unchanged. Adjacent bytes may still share an operating system page with the last segment.
 
-\paragraph{Search.}
-When the symbol name is unknown, \texttt{.sem} provides a replaceable search index (\texttt{KSEM}). Each function has a 256-bit vector and a 16-byte MinHash sketch of token trigrams for near-duplicate searches. The prototype uses term-frequency SimHash. The format also accommodates binary embeddings~\cite{kusupati2022matryoshka}. A digest ties the cache to its index. If the model version differs, the reader falls back to keyword tags after reading only the cache header.
-
-\paragraph{Provenance and rebuilds.}
-The \texttt{.prov} record identifies the language, module, target architecture, compiler flags, byte counts, and Merkle roots. It may include a dependency snapshot URI. After verifying the input, \texttt{patch} reconstructs the source in a confined temporary directory, replaces the selected function, runs the applicable checks, invokes the local compiler, and packs the result into a new executable.
-
-Under ELF stripping tools, GNU \texttt{strip -{}-strip-all} preserves non-\texttt{ALLOC} chromatin sections, whereas \texttt{llvm-strip -{}-strip-all} removes them. Keeping sections outside \texttt{PT\_LOAD} guarantees zero added \emph{declared} loadable segment bytes (\texttt{p\_memsz}), though adjacent file bytes on the same 4\,KiB page can share OS page-cache pages with the tail of the final loadable segment.
-
-\subsection{Integrity and trust}
-\label{sec:signing}
-
-A digest stored alongside the source can detect corruption. Anyone who can replace the entire file can also replace its digests. To authenticate a release, a reader needs a trusted public key obtained independently of the executable.
-
-The ELF verifier checks the architecture against \texttt{e\_machine}, requires unique container sections, and checks their flags and placement. The digest \texttt{alloc\_sections\_sha256} covers sections marked \texttt{SHF\_ALLOC}. The verifier also hashes the ELF header, the ordered program header table, and every file-backed byte of each \texttt{PT\_LOAD} segment, including gaps between sections. This second digest, \texttt{elf\_runtime\_sha256}, masks only the header fields that \texttt{objcopy} changes (\texttt{e\_shoff}, \texttt{e\_shnum}, and \texttt{e\_shstrndx}).
-
-With \texttt{verify -{}-pubkey}, the reader checks an Ed25519 signature~\cite{rfc8032} and the raw section digests before decompressing any source. The signed message uses domain-separated canonical JSON. It covers the runtime and allocated-section digests, digests of the index, source, dictionary and preamble, the Merkle root, format identifier, language, module, architecture, function count, and uncompressed source size. The verifier checks that slices partition the payload without gaps or overlaps, each contains exactly one frame, and the decoded symbols and Merkle roots agree with the index.
-
-A signature identifies the key that endorsed the package. Establishing that the compiler produced the executable from the supplied source requires additional evidence, such as a reproducible build. Editing the source requires a new signature to authenticate the result. The search cache is outside the signed data, so \texttt{reindex-sem} can regenerate it locally. Search results are hints that the reader must resolve against the authoritative index.
-
-% ==========================================================================
 \section{Experiments with Karyon}
 \label{sec:karyon}
 
-We built Karyon to control which information the compiler makes available to the packer. Its 2,266-line Python/LLVM compiler handles one module at a time. Every function has a typed interface and an explicit set of permitted effects, so we can measure the cost of including these in the index and test which edits the compiler rejects.
+What can an agent learn about a proposed edit before reading a function body? The answer depends on what the source language exposes and what its compiler checks. We developed Karyon (Greek for \emph{nucleus}) to study this question. Its compiler, written in Python, checks a single module, computes function identities, and emits LLVM intermediate representation. We can therefore follow the same function from the source that an agent writes to the index a reader sees after compilation.
 
-\subsection{Language and compiler}
+\subsection{Reading a Karyon function}
 \label{sec:karyon_design}
 
-Karyon uses an unambiguous prefix S-expression grammar whose core specification fits in 1,018 input BPE tokens (1,274 input BPE tokens in Appendix~\ref{app:spec} including the \texttt{ksc.py} systems extensions):
-\begin{align*}
-\text{module} &\;::=\; \texttt{(mod}\;\mathit{id}\;\text{fn}^+\texttt{)} \\
-\text{fn} &\;::=\; \texttt{(fn}\;\mathit{id}\;\texttt{(}(\mathit{id}\;\tau_{\text{val}})^*\texttt{)}\;\tau\;\texttt{(}\varepsilon^*\texttt{)}\;\text{contract}^*\;e^+\texttt{)} \\
-\tau_{\text{val}} &\;::=\; \texttt{i64}\mid\texttt{f64}\mid\texttt{u8}\mid\texttt{bool}\mid\texttt{buf\_u8}\mid\texttt{buf\_f64} \\
-\varepsilon &\;::=\; \texttt{alloc}\mid\texttt{write}\mid\texttt{io}\;(\text{plus }\texttt{sys}\text{ in }\texttt{ksc.py})
-\end{align*}
-Karyon infers local types but requires explicit numeric casts. A \texttt{let} binding is immutable. Only a variable introduced with \texttt{mut} can be updated with \texttt{set}. If $f$ calls $g$, their declared effects must satisfy $E_g\subseteq E_f$. Preconditions and postconditions must be pure ($E=\emptyset$). In Listing~\ref{lst:sieve}, for example, \texttt{count\_primes} declares \texttt{write} because it calls \texttt{mark\_composites}. Listing~\ref{lst:proj} shows the pseudocode that \texttt{karyon view} recovers from the executable.
+Karyon borrows \emph{S-expressions} from Lisp. Each pair of parentheses encloses an operator followed by its arguments. For example, \texttt{(+ (* 2 3) 4)} multiplies two by three and adds four. Nesting determines the order of operations, so the reader needs no precedence rules. The core grammar fits in about a thousand input tokens, short enough to include in an agent's prompt (Appendix~\ref{app:spec}).
 
-\begin{lstlisting}[float=t,caption={Complete Sieve module (\texttt{sieve.krn}, 254 input BPE tokens).},label={lst:sieve}]
+\par\noindent\begin{minipage}{\columnwidth}
+\begin{lstlisting}[caption={A function with one integer argument, an integer result, and no declared effects.}]
+(fn score_item ((x i64)) i64 ()
+  (pre  (>= x 0))
+  (post (>= res 0))
+  (* x 2))
+\end{lstlisting}
+\end{minipage}\par
+
+The first \texttt{i64} gives the type of \texttt{x}, a signed 64-bit integer. The second gives the result type. The empty parentheses declare that the function performs no tracked effects. The last expression supplies the return value, so an input of 3 yields 6.
+
+\paragraph{Types and bindings.}
+The compiler rejects \texttt{(* x 2.0)} because the two operands have different types. To compute a floating-point product, a programmer can write \texttt{(* (i2f x) 2.0)} and declare an \texttt{f64} result. Similarly, \texttt{(let n 3)} binds an immutable integer. A counter that changes must start with \texttt{(mut n 3)} before a later \texttt{(set n (+ n 1))} can update it.
+
+\paragraph{Contracts.}
+A precondition describes what the caller must supply. Here \texttt{pre} requires a nonnegative argument. A postcondition describes what the function promises on return. The name \texttt{res} denotes the result. Both conditions must be pure Boolean expressions. A caller can read them from the index. Their precision matters. For input 3, both doubling and squaring satisfy the stated postcondition, although they produce different answers.
+
+\subsection{Following effects through calls}
+
+An \emph{effect set} declares the operations a function may perform, including allocating or freeing memory (\texttt{alloc}), writing to a buffer (\texttt{write}), and performing input or output (\texttt{io}). For example, \texttt{(fn main () i64 (io) (print\_i64 42) 0)} prints 42 and returns zero. The declaration tells the reader that calling this function may produce output.
+
+If $f$ calls $g$, the checker requires $E_g\subseteq E_f$, where $E_f$ denotes the effects declared by $f$. This rule carries information across calls. Consider the Sieve of Eratosthenes in Listing~\ref{lst:sieve}. The program marks multiples of each prime in a byte buffer and counts the unmarked entries. It prints 348,513, the number of primes up to five million.
+
+\par\noindent\begin{minipage}{\columnwidth}
+\begin{lstlisting}[caption={Complete Sieve module (\texttt{sieve.krn}, 254 input BPE tokens).},label={lst:sieve}]
 (mod sieve
   (fn mark_composites ((flags buf_u8) (n i64)) void (write)
     (pre (> n 1))
@@ -262,8 +488,52 @@ Karyon infers local types but requires explicit numeric casts. A \texttt{let} bi
     (print_i64 (count_primes 5000000))
     0))
 \end{lstlisting}
+\end{minipage}\par
 
-\begin{lstlisting}[float=t,caption={Pseudocode projected from compiled \texttt{sieve} ELF via \texttt{karyon view}.},label={lst:proj}]
+\par\noindent\begin{minipage}{\columnwidth}
+\begin{lstlisting}[caption={Effects along the call chain. Each caller includes the effects of the function it calls.}]
+main                       alloc  io  write
+  -> count_primes          alloc      write
+       -> mark_composites             write
+\end{lstlisting}
+\end{minipage}\par
+
+The innermost function writes into a buffer supplied by its caller. The caller also allocates and frees that buffer. Only \texttt{main} prints. Suppose an agent inserts \texttt{(print\_i64 p)} immediately after the declaration of \texttt{p} in \texttt{mark\_composites}. The checker rejects the edit before compilation and identifies the offending expression.
+
+\par\noindent\begin{minipage}{\columnwidth}
+\begin{lstlisting}[caption={Selected fields of the diagnostic for the inserted print statement.}]
+{"code": "E_EFFECT", "fn": "mark_composites",
+ "node": "(print_i64 p)", "expected": "io",
+ "actual": "['write']"}
+\end{lstlisting}
+\end{minipage}\par
+
+Adding \texttt{io} only to the innermost declaration would move the error to \texttt{count\_primes}. This is why the effect set in a caller's index entry is useful even when the reader leaves its callees folded.
+
+\subsection{Function identity and readable source}
+
+Karyon uses two representations of the same syntax tree. For storage, it serializes the tree as a \emph{canonical S-expression} with fixed spacing and no comments. This preserves the program in Karyon's source language, but discards the author's formatting. For identification, it also replaces locally bound names with numbered slots in binding order, respecting lexical scope. This second step is called \emph{alpha-normalization}~\cite{debruijn1972lambda}.
+
+\par\noindent\begin{minipage}{\columnwidth}
+\begin{lstlisting}[caption={Three definitions considered separately. The comments show the first 12 hexadecimal digits of each computed content hash.}]
+(fn double ((x i64)) i64 () (* x 2))
+; a7a857556b6e
+(fn double ((value i64)) i64 () (* value 2))
+; a7a857556b6e
+(fn double ((x i64)) i64 () (* x 3))
+; eb17a39aed1c
+\end{lstlisting}
+\end{minipage}\par
+
+The first two bodies both normalize to \texttt{(* \$0 2)}. Renaming the argument leaves the hash unchanged. Changing the multiplier alters the normalized tree. This identifies a structural change without trying to decide whether two arbitrary programs have the same behavior.
+
+To include dependencies in the identity, the compiler substitutes the content hash of each callee before hashing its caller. A cycle needs special treatment. If $f$ calls $g$ and $g$ calls $f$, neither hash can be computed first. Tarjan's algorithm identifies each such group, called a strongly connected component. The compiler orders its members canonically, hashes the group, and derives each member's hash from the group digest. Editing one member changes the identities of all members. A final SHA-256 digest over the sorted function names and hashes identifies the module.
+
+\paragraph{A readable view.}
+A human reviewer may prefer a loop and an assignment to nested parentheses. A deterministic printer can unfold a slice, parse its canonical form, and display equivalent pseudocode. For example, \texttt{(set cnt (+ cnt 1))} becomes \texttt{cnt = (cnt + 1)}. Listing~\ref{lst:proj} shows the result of applying \texttt{karyon view} to the compiled sieve. The printer needs neither a language model nor a disassembler.
+
+\par\noindent\begin{minipage}{\columnwidth}
+\begin{lstlisting}[caption={Pseudocode recovered from the executable for the middle function in the sieve.},label={lst:proj}]
 fn count_primes(n: i64) -> i64  // #64625ead2e4c [alloc+write]
   requires (n > 1)
   ensures  (res >= 0)
@@ -272,19 +542,44 @@ fn count_primes(n: i64) -> i64  // #64625ead2e4c [alloc+write]
   mark_composites(flags, n)
   let mut cnt = 0
   for i in 2..(n + 1) {
-    if (flags[i] == i2u8(0)) { cnt = (cnt + 1) }
+    if (flags[i] == i2u8(0)) {
+      cnt = (cnt + 1)
+    }
   }
-  free(flags); cnt
+  free(flags)
+  cnt
 }
 \end{lstlisting}
+\end{minipage}\par
 
-\paragraph{Function identity.}
-Each function $f$ is normalized over a lexical scope stack into positional slots \texttt{\$0}, \texttt{\$1}, $\dots$ (binding-order alpha-normalization rather than classical de Bruijn indices~\cite{debruijn1972lambda}). Non-recursive callees are substituted with their 64-hex SHA-256 content hashes \texttt{\#$H(g)$}, while mutually recursive cycles are detected via Tarjan's SCC algorithm, ordered canonically, hashed together into a cycle digest, and re-hashed per member so changing any cycle member updates every member's hash. The module Merkle root is $\text{SHA256}(\text{sort}(\{(\text{name}_i, H(f_i))\}))$.
+\subsection{Compiling and packing the sieve}
 
-\paragraph{Compilation.}
-Karyon emits LLVM IR~\cite{lattner2004llvm} with internal linkage and optional fused multiply-add contraction. Counted loops use \texttt{@llvm.sadd.with.overflow.i64} to detect wraparound. Floating-point inequality uses \texttt{fcmp une}. The compiler parses the serialized source again and checks that the Merkle root is unchanged.
+\paragraph{From source to machine code.}
+The compiler translates the checked program into LLVM intermediate representation~\cite{lattner2004llvm}. It also parses the source it plans to embed and recomputes the module root. A mismatch means serialization changed the program and stops the build.
 
-Tier~0 (\texttt{clang -O0}) checks contracts at runtime and reports failures as JSON with exit code~101. Tier~1 (\texttt{clang -O3 -march=native}) omits the checks. It also omits \texttt{@llvm.assume}, so the optimizer cannot rely on unverified contracts~\cite{lee2017undef}. Karyon does not check buffer bounds or lifetimes. Integer division by zero and out-of-range conversions to integers retain LLVM's undefined or poison semantics.
+In a development build (\texttt{clang -O0}), a failed contract stops execution and reports the violation. In a release build (\texttt{clang -O3 -march=native}), the compiler omits the checks and makes no optimizer assumptions based on unproven contracts~\cite{lee2017undef}. Neither mode checks buffer bounds or lifetimes. In the sieve, for instance, the checker knows that \texttt{mark\_composites} can write to a buffer but cannot establish that the caller allocated enough space.
+
+The Linux loader uses program headers to determine which file ranges to map. Table~\ref{tab:sieveelf} shows selected section headers from the compiled sieve. The three added sections occupy file offsets but have zero virtual addresses and lack the allocation flag. We also checked their ranges against the loadable segments. A reader can seek to the source at offset \texttt{0x3043} even though the program has no address for it.
+
+\begin{table}[t]
+\centering
+\caption{Selected ELF sections of the sieve, with hexadecimal addresses and offsets. A denotes allocation, W write access, and X execution.}
+\label{tab:sieveelf}
+\footnotesize
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Section & Address & Offset & Bytes & Flags\\
+\midrule
+\texttt{.text} & 1060 & 1060 & 1,527 & AX\\
+\texttt{.rodata} & 2000 & 2000 & 10 & A\\
+\texttt{.data} & 4018 & 3018 & 16 & WA\\
+\midrule
+\texttt{.karyon.ast} & 0 & 3043 & 384 & ---\\
+\texttt{.karyon.idx} & 0 & 31c3 & 854 & ---\\
+\texttt{.karyon.prov} & 0 & 3519 & 541 & ---\\
+\bottomrule
+\end{tabular}
+\end{table}
 
 \subsection{Retrieval cost and file size}
 \label{sec:tokens}
@@ -325,30 +620,43 @@ In-process reads took 0.042--0.050\,ms to parse the index and 0.045--0.052\,ms t
 
 An alternative way to reduce token counts is to write shorter programs. Appendix~\ref{sec:apl} compares several concise languages. Here we hold the program fixed and vary how much of it the reader requests.
 
-To measure the effect of selection, we used \texttt{kterm}, a Wayland terminal emulator written in Karyon. Its 71.6\,KB ELF64 executable uses a 48\,KB C shim and 22 external declarations. Of its 39 functions, 13 are pure, 20 declare only \texttt{write}, and six declare \texttt{sys}.
+We built \texttt{kterm}, a terminal emulator for the Wayland display system, to study a change that affects only a small part of a working application. Karyon handles terminal behavior and calls a C library for platform services. Changing the default background color should require little knowledge of keyboard input or window management.
 
-Changing the background color requires very little code. The body of \texttt{default\_bg} occupied 42 of 9,668 compressed bytes and took 17 tokens to read. Its immediate call neighborhood took another 572 tokens. Together these account for 589 tokens, compared with 1,237 for the same query on \texttt{sgr\_apply}. The entire Karyon source took 12,906 tokens and the disassembled \texttt{.text} took 277,712 (281,559 including stubs).
+The function that supplies the color, \texttt{default\_bg}, occupied just 0.43\% of the compressed source. We retrieved its body and the interfaces of functions one call away. Together they used 589 tokens, or 4.6\% of the full source. The body itself accounted for only 17 of those tokens. The choice of which related functions to include mattered more than the length of the code being edited. The corresponding query for the routine that applies terminal text attributes (\texttt{sgr\_apply}) used 9.6\% of the source token count.
+
+The systems extension adds the \texttt{sys} effect for calls to operating system services. For example, the declaration of the external window-width routine and the definition of the default background color expose different capabilities.
+
+\par\noindent\begin{minipage}{\columnwidth}
+\begin{lstlisting}[caption={The terminal can ask the window system for its size. The color function has no such permission.}]
+(extern sys_win_w () i64 (sys) "kts_win_w")
+(fn default_bg () i64 () 0x14171F)
+\end{lstlisting}
+\end{minipage}\par
+
+Only six of the 39 functions declare \texttt{sys}. The parser, for example, can update the screen buffer without permission to call window-system routines.
+
+To give the terminal a forest-green background, we changed only the color returned by \texttt{default\_bg}. Its type and effects stayed the same, so none of its callers needed to change. Rebuilding still required the platform library. The container recorded how to link it.
 
 \subsection{Which edits do static checks catch?}
 \label{sec:mutation}
 
-We generated 132 distinct edits by applying the mutation rules in Table~\ref{tab:mutation} at each eligible site in the three kernels. Each mutant changes one site. We ran all 44 operator mutants under Tier~0 with a 1.5\,s timeout and reduced inputs (\texttt{sieve} $N=1{,}000$, \texttt{mandelbrot} $60\times60\times50$, and \texttt{matmul} $16\times16$).
+We generated 132 distinct edits by applying the mutation rules in Table~\ref{tab:mutation} at each eligible site in the three kernels. Each mutant changes one site. We ran all 44 operator mutants under the development build with a 1.5\,s timeout and reduced inputs (\texttt{sieve} $N=1{,}000$, \texttt{mandelbrot} $60\times60\times50$, and \texttt{matmul} $16\times16$).
 
 \begin{table*}[t]
 \centering
-\caption{Exhaustive 132-mutant static and Tier-0 fault-injection study (median static check time $0.237\,\text{ms}$, IQR $0.154\,\text{ms}$ across all 132 mutants).}
+\caption{Static and runtime checks for 132 mutations (median static check time $0.237\,\text{ms}$, IQR $0.154\,\text{ms}$ across all 132 mutants).}
 \label{tab:mutation}
 \footnotesize
 \resizebox{\textwidth}{!}{%
 \begin{tabular}{@{}lrrrrrr@{}}
 \toprule
-\textbf{Fault Class} & \textbf{Distinct} & \textbf{Caught Static} & \textbf{Pass (Not Exec)} & \textbf{Tier-0 Trap} & \textbf{Timeout/Crash} & \textbf{Wrong / Same} \\
+\textbf{Fault Class} & \textbf{Distinct} & \textbf{Caught Static} & \textbf{Pass (Not Exec)} & \textbf{Contract trap} & \textbf{Timeout/Crash} & \textbf{Wrong / Same} \\
 \midrule
 Type \& explicit cast faults (\texttt{1}$\leftrightarrow$\texttt{1.0}, dropped casts) & 52 & 52 (100\%) & 0 & --- & --- & 0 \\
 Immutability \& undefined identifier faults & 12 & 12 (100\%) & 0 & --- & --- & 0 \\
 Effect under-declaration faults (all verified \texttt{E\_EFFECT}) & 11 & 11 (100\%) & 0 & --- & --- & 0 \\
 Structural slips: \texttt{set}$\to$\texttt{let} (0/6), var swap (0/5), widen (2/2) & 13 & 2 (15.4\%) & 11 & --- & --- & --- \\
-Semantic operator faults (Tier-0 exec on reduced inputs) & 44 & 0 (0\%) & 0 & 2 (4.5\%) & 6 & 30 wrong, 6 same \\
+Semantic operator faults (reduced inputs) & 44 & 0 (0\%) & 0 & 2 (4.5\%) & 6 & 30 wrong, 6 same \\
 \midrule
 \textbf{Total across all 132 distinct mutants} & \textbf{132} & \textbf{77 (58.3\%)} & \textbf{11} & \textbf{2} & \textbf{6} & \textbf{36} \\
 \bottomrule
@@ -356,14 +664,16 @@ Semantic operator faults (Tier-0 exec on reduced inputs) & 44 & 0 (0\%) & 0 & 2 
 }
 \end{table*}
 
-The compiler rejected 77 of 132 edits. These included all 75 violations of type, cast, binding, and effect declaration rules. In two more cases, widening a function's effects invalidated its callers. All six edits that replaced assignment with a new binding passed, as did all five swaps of variables of the same type. We did not execute these 11 mutants.
+The compiler rejected 77 of 132 edits (58.3\%). These included all 75 violations of type, cast, binding, and effect declaration rules. In two more cases, widening a function's effects invalidated its callers. All six edits that replaced assignment with a new binding passed, as did all five swaps of variables of the same type. We did not execute these 11 mutants.
 
 All 44 operator mutants compiled. Postconditions caught two, six crashed or timed out, and 30 produced incorrect results. The other six matched the expected output on the reduced inputs. The detection rate depends on the chosen edits and cannot estimate how often a coding agent would make or detect such errors.
 
 \subsection{Compression and lookup at scale}
 \label{sec:scale_eval}
 
-We measured compression on \texttt{kterm} and on 1,000 distinct top-level functions from the Python~3.14 standard library (680,405 bytes). For larger indexes we generated 1,000, 10,000, and 50,000 records from \texttt{kterm} templates. The benchmark (\texttt{chromatin\_scale/bench\_scale.py}) attaches the \texttt{kterm} and synthetic records to a minimal ELF64 host. This isolates storage and retrieval costs from compilation. We used the same compression level for each pair of layouts and advanced the slice offsets in the monolithic baseline.
+On \texttt{kterm}, the JSON index was 68\% larger than the compressed source it described. Encoding the index as a single binary table reduced its size by 82\%, from 16,260 to 2,872 bytes. The index then occupied 30\% of the compressed source size (9,668 bytes). This baseline uses a 12-byte header and one table compressed at Zstandard level~12. Decoding it took 0.225\,ms.
+
+We measured compression on \texttt{kterm} and on 1,000 distinct top-level functions from the Python~3.14 standard library. For larger indexes we generated 1,000, 10,000, and 50,000 records from \texttt{kterm} templates. The benchmark (\texttt{chromatin\_scale/bench\_scale.py}) attaches the \texttt{kterm} and synthetic records to a minimal ELF64 host. This isolates storage and retrieval costs from compilation. We used the same compression level for each pair of layouts and advanced the slice offsets in the monolithic baseline.
 
 \begin{table*}[t]
 \centering
@@ -407,7 +717,7 @@ Synth.\ (50k rec.) & 14.85\,MB & 411.12\,ms & 0.54\,ms & 3.04\,ms & 129.98\,ms \
 
 Including the dictionary itself, compression reduced the size of the source slices by 24.0\% for \texttt{kterm} and 18.9--21.6\% for the Python functions (Table~\ref{tab:scale_eval}). Repeated templates help explain the larger reduction of 42.7\% at 50,000 synthetic records.
 
-Sharding trades space for access time. At 50,000 records the index grew from 2.43 to 3.85\,MB. Decoding the monolithic index took 411.12\,ms. Initializing the sharded reader took 10.30\,ms, after which it could locate a name in 0.54\,ms. Retrieving a function with a fresh reader took 11.10\,ms. A depth-one query visited five of 782 shards in 3.09\,ms.
+Sharding trades space for access time. At 50,000 records, sharding increased index size by 58\% (2.43 to 3.85\,MB). Decoding the monolithic index took 411.12\,ms. Initializing the sharded reader took 10.30\,ms, after which it could locate a name in 0.54\,ms. Retrieving a function with a fresh reader took 11.10\,ms. A depth-one query visited five of 782 shards in 3.09\,ms.
 
 The 92.2\,KB symbol filter rejected a missing name in 0.0016\,ms. We observed no false negatives and 242 false positives in one million negative probes, close to the expected 244. A broader search cost considerably more. Selecting the 50 nearest vectors by Hamming distance took 3.04\,ms, but the complete search took 129.98\,ms because it also decompressed and rescored 105 shards with matching tags.
 
@@ -424,7 +734,7 @@ The Rust packer works on source files and the linked executable. It requires no 
 \subsection{From a single file to \texttt{ripgrep}}
 \label{sec:rust}
 
-We compiled the three kernels and a small scoring program with \texttt{rustc -C opt-level=3 -C target-cpu=native} and packed them with \texttt{rust\_demo/karyon\_rs.py}. The kernel executables retained about 3.9\,MB of debug information each, so their relative size increases in Table~\ref{tab:rust_rattle} depend heavily on the choice of baseline. In the scoring program we retrieved \texttt{score\_item} from a 51-byte frame, edited it, and rebuilt the program offline. Its output changed from 110 to 385.
+We compiled the three kernels and a small scoring program with \texttt{rustc -C opt-level=3 -C target-cpu=native} and packed them with \texttt{rust\_demo/karyon\_rs.py}. The kernel executables retained about 3.9\,MB of debug information each, so their relative size increases in Table~\ref{tab:rust_rattle} depend heavily on the choice of baseline. The scoring program sums the scores assigned to integers one through ten. We changed the scoring function from doubling to squaring and rebuilt offline. The output changed from $\sum_{i=1}^{10}2i=110$ to $\sum_{i=1}^{10}i^2=385$.
 
 \paragraph{Workspace reconstruction.}
 We used \texttt{ripgrep} v16.0.0 (commit \texttt{496a9db8af}). Its 10 workspace crates contained 81 application source files totaling 50,372 lines (1.73\,MB), excluding benchmarks, examples, and integration tests. Our Rust 2024 slicer identified 2,854 functions and estimated 6,041 call edges by lexical analysis.
@@ -432,14 +742,59 @@ We used \texttt{ripgrep} v16.0.0 (commit \texttt{496a9db8af}). Its 10 workspace 
 The packer (\texttt{chromatin\_cargo.py}) stores the text between functions in a compressed preamble along with Cargo manifests, \texttt{Cargo.lock}, and templates referenced by \texttt{include\_str!}. We reconstructed all 81 files and compared them byte for byte with the originals. All matched.
 
 \paragraph{Space cost.}
-We stripped the release executable before packing it. The container added 955,016\,B to the 4,627,528-byte file (20.6\%) and left the declared size of its loadable segments unchanged. The 45-shard index occupied 278.7\,KB, the search cache 137.1\,KB, and signed provenance 2,094\,B. Omitting the cache reduced the increase to 17.7\%. A 16\,KB dictionary (6.7\,KB compressed) reduced source storage from 713.6 to 536.9\,KB.
+We stripped the release executable before packing it. The container added 955,016\,B to the 4,627,528-byte file (20.6\%) and left the declared size of its loadable segments unchanged. The compressed source accounted for 56.2\% of the added bytes, the 45-shard index for 29.2\%, and the search cache for 14.4\%. Signed provenance and ELF metadata accounted for the remaining 0.2\%. Omitting the cache reduced the increase to 17.7\%. A 16\,KB dictionary (6.7\,KB compressed) reduced source storage by 24.8\%, from 713.6 to 536.9\,KB.
 
 For comparison, stripping removed 25.38\,MB, including 23.67\,MB of DWARF debug sections and 1.71\,MB of symbol and string tables. The debug sections were 24.8 times the size of the container. DWARF serves additional debugging purposes, so this ratio measures the two artifacts' sizes. It does not isolate compression efficiency.
 
 \paragraph{Retrieving the version string.}
-With a warm file cache and an initialized reader, a lookup of \texttt{generate\_long} read one shard in 0.62\,ms. A negative lookup took 0.0037\,ms and read no shards (medians over 30 trials each). A fresh reader took 1.42\,ms (median of 20 trials) to unfold \texttt{generate\_short}, including the dictionary read and a 51-byte frame. All five top search results for the version query came from the eight functions in \texttt{version.rs}.
+The long report formatter, \texttt{generate\_long}, calls \texttt{generate\_short} to construct the first line. We used the index to follow this call and then unfolded just the shorter function. Figure~\ref{fig:trace} follows the lookup through the signed executable.
 
-For the version change in Section~\ref{sec:intro}, we requested the callers and callees of the long report formatter (\texttt{generate\_long}) and the source of the function that formats its first line (\texttt{generate\_short}). Together they took 419 tokens. A second query around \texttt{Searcher::search\_reader}, including the source decoded from its 135-byte frame, took 822 tokens. We tokenized each input without chunking, escaping, special-token parsing, or a beginning-of-sequence token. The entire application source took 417,517 tokens and the disassembly of the stripped code section took 21,980,282. These totals give a sense of scale. A developer with a checkout could also retrieve a small excerpt.
+\begin{figure*}[t]
+\centering
+\resizebox{0.97\textwidth}{!}{%
+\begin{tikzpicture}[font=\sffamily\small,>=Stealth,
+  box/.style={rounded corners=2pt,draw=blue!55!black,fill=blue!4,align=left,inner sep=7pt},
+  link/.style={->,thick,blue!60!black},
+  lab/.style={font=\sffamily\footnotesize,align=center}]
+\node[box] (key) at (0,0) {\textbf{1\quad Qualified name}\\[3pt]\texttt{generate\_short}\\in the version module};
+\node[box] (fuse) at (5,0) {\textbf{2\quad Symbol filter}\\[3pt]\texttt{109} $\oplus$ \texttt{000} $\oplus$ \texttt{826} $=$ \texttt{92F}\\Fingerprint matches};
+\node[box] (dir) at (10.7,0) {\textbf{3\quad Name range}\\[3pt]Decode shard 16 of 45\\Compare the complete name};
+\draw[link] (key) -- (fuse);
+\draw[link] (fuse) -- (dir);
+\node[box,draw=gray,fill=gray!6] (miss) at (0,-2.05) {\textbf{Absent name}\\[3pt]\texttt{generate\_shorter}\\No shard read};
+\draw[->,dashed,gray!85!black] (fuse.south) |- node[lab,above,pos=.70]{Mismatch} (miss.east);
+\node[box] (rec) at (10.7,-2.05) {\textbf{4\quad Index record 1053}\\[3pt]Caller 1051, callee 1050\\Offset 271,485, length 51\,B};
+\draw[link] (dir) -- (rec);
+\node[box,draw=orange!75!black,fill=orange!8] (read) at (10.7,-4.2) {\textbf{5\quad Read one frame}\\[3pt]Source starts at 5,042,162\\Read 51\,B at 5,313,647};
+\node[box,draw=orange!75!black,fill=orange!8] (dict) at (5,-4.2) {\textbf{6\quad Decode and check}\\[3pt]Use the shared dictionary\\Check 112\,B and digest};
+\node[box,draw=teal!70!black,fill=teal!6] (result) at (0,-4.2) {\textbf{7\quad Editable Rust}\\[3pt]One function body\\27 input tokens};
+\draw[link] (rec) -- (read);
+\draw[link] (read) -- (dict);
+\draw[link] (dict) -- (result);
+\end{tikzpicture}}
+\caption{A lookup in the measured \texttt{ripgrep} executable. The filter uses the full name \texttt{core::flags::doc::version::generate\_short}. Fingerprints are hexadecimal, byte offsets are decimal, and shard IDs start at zero. The dashed branch shows a separate query for a name absent from the same module.}
+\label{fig:trace}
+\end{figure*}
+
+For the short formatter the three filter values at positions 3,154, 3,403, and 3,663 gave the expected fingerprint. The reader still had to confirm the name in the shard. The record supplied the offset of the compressed function relative to the source section. Adding this offset to the section's position in the file located the following Rust code.
+
+\par\noindent\begin{minipage}{\columnwidth}
+\begin{lstlisting}[caption={The only function body needed for the version edit. Changing the literal preserves the computed version number.}]
+pub(crate) fn generate_short() -> String {
+    let digits = generate_digits();
+    format!("ripgrep {digits}")
+}
+\end{lstlisting}
+\end{minipage}\par
+
+With a warm file cache and an initialized reader, looking up the long formatter took 0.62\,ms. A negative lookup took 0.0037\,ms and read no shards (medians over 30 trials each). A fresh reader took 1.42\,ms to unfold the short formatter (median of 20 trials). The first read of the source section required 6,735 bytes, of which only 51 were the selected frame. The rest was the header and shared dictionary.
+
+A keyword query can be less precise. The tag filter for the word \texttt{version} admitted five of 45 shards (IDs 10, 13, 15, 16, and 18). The search also considered the nearest vector matches. Four of the five highest-ranked results concerned tests or command-line flags. Neither formatter appeared in the first five. The tag filter reduced the number of shards considered for lexical matching, but the user still needed to identify the right function.
+
+\paragraph{What enters the context window.}
+The version query used 392 tokens for the interfaces one call away from the long formatter, including the formatter itself, and 27 for the short formatter's body. In a second query we inspected a function that searches an input stream (\texttt{Searcher::search\_reader}). Its interfaces and body used 740 and 82 tokens, respectively. Together the two examples illustrate why the selected call depth matters. The interface summaries accounted for 94\% and 90\% of their respective totals.
+
+We tokenized each input without chunking, escaping, special-token parsing, or a beginning-of-sequence token. The two queries took 419 and 822 tokens, or 0.10\% and 0.20\% of the 417,517 tokens in the application source. Disassembling the entire stripped code section with \texttt{objdump -d -j .text} produced 21,980,282 tokens. These totals describe the size of the available text. A search tool can select excerpts from either representation without sending the entire listing to a model.
 
 \paragraph{Offline rebuild.}
 Starting in an empty directory, we verified the Ed25519 signature and extracted the workspace into a confined temporary directory (56.7\,ms for unpacking). We edited \texttt{generate\_short} in Rust and invoked \texttt{cargo build -{}-release -{}-offline -{}-locked -{}-bin rg}. Cargo used a separately provisioned snapshot of 54 crates checked against the lockfile. We repacked and signed the resulting executable. Verification detected a one-byte change to \texttt{.text} and accepted a rebuilt search cache.
@@ -471,7 +826,7 @@ Starting in an empty directory, we verified the Ed25519 signature and extracted 
 
 How much of the benefit comes from the function index alone? We built a separate archive from the same 81 Rust files and 19 supporting files used for reconstruction. We compressed each file independently with Zstandard at level~12. A compressed directory maps file names to frames and 2,854 qualified function names to files and character ranges. This lets the reader decompress just the containing file and return exactly the requested function. We checked all 100 files and all indexed ranges against the input.
 
-The archive occupied 446,414\,B, including 38,839\,B for its index and trailer. The signed container added 955,016\,B to the executable. The archive omits the call graph, search cache, signatures, and runtime digests. The size difference therefore includes both the choice of compression unit and differences in metadata.
+The archive occupied 47\% as much space as the embedded package (446\,KB versus 955\,KB). Its index and trailer accounted for 8.7\% of the archive. The archive omits the call graph, search cache, signatures, and runtime digests. The size difference therefore includes both the choice of compression unit and differences in metadata.
 
 We sampled 300 distinct names uniformly without replacement after ten warm-up queries. For each name we randomized the order of the two readers. Each measurement started with opening the file and ended with the decoded function. Both readers initialized their indexes on each call. The container also checked the slice digest. We verified the signed package once outside the timed loop.
 
@@ -518,77 +873,30 @@ In an earlier pilot we allowed up to three reads and an edit. In nine of 18 sess
 \subsection{Agent edits without a source checkout}
 \label{sec:agent}
 
-We gave two coding agents small editing tasks in directories without a source checkout or Git history. In the Rust task, the only inputs were the scoring executable and \texttt{CONTAINER\_SPEC.md}. Claude Code (\texttt{claude-opus-5-6}, medium effort) wrote an ELF64 reader, inspected \texttt{score\_item} (51 of 327 compressed bytes), and changed \texttt{x * 2} to \texttt{x * x}. It reconstructed the source, ran Rust~1.97.1 with the recorded optimization flags, recomputed the digests, and repacked the executable with \texttt{objcopy}.
+We gave two coding agents small editing tasks in directories without a source checkout or Git history. In the Rust task, the only inputs were the scoring executable and \texttt{CONTAINER\_SPEC.md}. Claude Code (\texttt{claude-opus-5-6}, medium effort) wrote an ELF64 reader, inspected \texttt{score\_item} (16\% of the compressed source), and changed \texttt{x * 2} to \texttt{x * x}. It reconstructed the source, ran Rust~1.97.1 with the recorded optimization flags, recomputed the digests, and repacked the executable with \texttt{objcopy}.
 
-The new program printed 385, the sum of the first ten squares, in place of 110, the sum of the first ten even numbers. It passed all six checks in the independent verifier (\texttt{karyon\_rs.py}). The session took five shell calls and 53.3\,s. Codex (\texttt{gpt-6.3-astra}, high effort) completed the same task in 57\,s.
+The new program printed 385, the sum of the first ten squares, in place of 110, the sum of the first ten even numbers. It passed all six checks in the independent verifier (\texttt{karyon\_rs.py}). Codex (\texttt{gpt-6.3-astra}, high effort) completed the same task with the same inputs.
 
-In the Karyon task we supplied the executable, \texttt{karyon.py}, and \texttt{SPEC.md}. Claude Code retrieved the function by hash prefix \texttt{360017ce} (74 of 321 bytes) and made the same edit. The hashes of \texttt{sum\_window} and \texttt{main} changed because both depend on the edited function. The hash of \texttt{clamp} stayed the same. In the same session the agent wrote a Karyon program that counted 24,463 ordered coprime pairs in $[1,200]^2$. Codex completed the Karyon rebuild in 26\,s. In a separate session Claude Code changed the default background of \texttt{kterm} from \texttt{\#14171F} to \texttt{\#228B22}.
+In the Karyon task we supplied the executable, the compiler, and the language specification. Claude Code unfolded \texttt{score\_item} by its hash prefix and changed \texttt{(* x 2)} to \texttt{(* x x)}. This required reading 23\% of the compressed source for inspection. The hashes of \texttt{sum\_window} and \texttt{main} changed because both depend on the edited function. The hash of the unrelated function \texttt{clamp} stayed the same. Codex also completed the Karyon rebuild.
 
-These sessions demonstrate that an agent can use the format with or without a supplied reader. These examples used different tools and tasks from the controlled experiment, so their timings cannot be compared directly.
+These demonstrations show that an agent can work from the format description alone or use a supplied reader. They do not measure how often it will succeed on unfamiliar tasks.
 
 \subsection{Rechecking a companion proof}
 \label{sec:rattle}
 
-The scoring example also illustrates what an embedded proof can establish. We used AnTT, the proof assistant paired with Anthropic's Rattle language~\cite{rattle2026}. Our prototype (\texttt{karyon\_rattle.py}) stores the model and theorem from \texttt{Lib.antt} in a 310-byte compressed proof section. The interface exposes the proof hash and the function's totality, preconditions, postconditions, and panic conditions. The reader retrieved \texttt{score\_item} from 123 of 636 source bytes.
+The scoring example also illustrates what an embedded proof can establish. We used AnTT, the proof assistant paired with Anthropic's Rattle language~\cite{rattle2026}. Our prototype (\texttt{karyon\_rattle.py}) stores the model and theorem from \texttt{Lib.antt} in a 310-byte compressed proof section. The interface exposes the proof hash and the function's totality, preconditions, postconditions, and panic conditions.
+\par\noindent\begin{minipage}{\columnwidth}
+\begin{lstlisting}[caption={How the companion theorem reacts to an edit. Each row describes a separate check of the model.}]
+Model          Claimed sum     Result
+score(x)=2*x       110         accepted
+score(x)=x*x       110         rejected
+score(x)=x*x       385         accepted
+\end{lstlisting}
+\end{minipage}\par
 
-With no local source files, \texttt{verify -{}-recheck-proofs} extracted the module and ran \texttt{antt check} in 264.57\,ms. We then changed the model to square its input but left the theorem predicting a sum of 110. AnTT rejected the theorem because the model now computed 385. After we updated the theorem, checking succeeded in 270.79\,ms and the rebuilt executable printed 385.
+With no local source files, \texttt{verify -{}-recheck-proofs} extracted the module and ran \texttt{antt check}. We then changed the model to square its input but left the theorem predicting a sum of 110. AnTT rejected the theorem because the model now computed 385. After we updated the theorem, checking succeeded and the rebuilt executable printed 385.
 
 Changing only the implementation would have left the theorem valid for the old model. The model uses natural numbers, while the implementation uses \texttt{u64}. We compiled the \texttt{.rt} bodies with contracts removed using \texttt{rustc -C opt-level=3}. The proof therefore applies to the companion model. Relating it to the executable would require further proofs connecting the model, implementation, and compiler output.
-
-% ==========================================================================
-\section{Related Work}
-\label{sec:related}
-
-Several systems already store source, intermediate representations, or proofs alongside executable code (Table~\ref{tab:prior_art}). The closest comparisons depend on what the reader wants to recover and how much of the file it must decode.
-
-\begin{table*}[t]
-\centering
-\caption{Comparison of self-carrying chromatin containers against related systems across content addressing, native execution, memory safety, static effects/contracts, embedded payloads, and lazy indexing.}
-\label{tab:prior_art}
-\footnotesize
-\setlength{\tabcolsep}{4pt}
-\resizebox{\textwidth}{!}{%
-\begin{tabular}{@{}lcccccc@{}}
-\toprule
-\textbf{System} & \textbf{Content} & \textbf{Native} & \textbf{Memory} & \textbf{Effects /} & \textbf{Embedded} & \textbf{Lazy} \\
- & \textbf{Hash} & \textbf{AOT} & \textbf{Safe} & \textbf{Contracts} & \textbf{Payload} & \textbf{Index} \\
-\midrule
-Slim Binaries~\cite{franz1997slim} & $\times$ & Load-time & $\checkmark$ & Types & Compressed AST & $\times$ \\
-SafeTSA~\cite{amme2001safetsa} & $\times$ & JIT/AOT & $\checkmark$ & Types & Typed SSA & $\times$ \\
-TAL~\cite{morrisett1998tal} & $\times$ & $\checkmark$ & $\checkmark$ & Typed asm & Type annotations & $\times$ \\
-PCC~\cite{necula1996safe,necula1997pcc} & $\times$ & $\checkmark$ & $\checkmark$ & Formal proof & Proof object & $\times$ \\
-WebAssembly~\cite{haas2017wasm} & $\times$ & JIT/AOT & Sandbox (*) & Types & Custom sections & $\times$ \\
-Unison~\cite{unison2024} & $\checkmark$ & Exp.\ (GC) & $\checkmark$ & Abilities & $\times$ (ext.\ DB) & UCM \\
-Koka~\cite{leijen2017koka} & $\times$ & $\checkmark$ & $\checkmark$ & Alg.\ effects & $\times$ & $\times$ \\
-MoonBit~\cite{fei2024moonbit} & $\times$ & $\checkmark$ & $\checkmark$ & Types/errors & $\times$ & \texttt{.mbti} \\
-Mog~\cite{moglang2026} & $\times$ & $\checkmark$ & $\checkmark$ & Capabilities & $\times$ & $\times$ \\
-LLVM \texttt{-gembed-source}~\cite{dwarf5,dwarf6embed} & $\times$ & $\checkmark$ & Lang-dep. & $\times$ & Raw text (DWARF) & $\times$ \\
-GCC Fat LTO~\cite{gcclto} & $\times$ & Obj.\ file & Lang-dep. & Summaries & Per-fn GIMPLE IR & $\checkmark$ (linker) \\
-LLVM Lifelong Bitcode~\cite{lattner2004llvm} & $\times$ & $\checkmark$ & Lang-dep. & Types (IR) & Linked LLVM IR & $\times$ \\
-Cosmopolitan APE~\cite{tunney2020ape} & $\times$ & $\checkmark$ & Lang-dep. & $\times$ & ZIP source files & File-level \\
-MakeCode / Portable PDB~\cite{makecode2024,portablepdb} & $\times$ & Firmware/IL & Lang-dep. & $\times$ & Compressed source & File-level \\
-ELLF~\cite{binarymetadata2026} & $\times$ & $\checkmark$ & Lang-dep. & $\times$ & 5 lifting oracles & $\times$ (asm lift) \\
-\midrule
-\textbf{Chromatin Container (Karyon/Rust)} & $\checkmark$ & $\checkmark$ & Lang-dep. & Eff./contracts & Per-fn \texttt{zstd} src & $\checkmark$ (sharded) \\
-\bottomrule
-\end{tabular}%
-}
-\vspace{2pt}
-{\footnotesize (*)~WebAssembly sandboxes linear-memory boundaries; intra-memory buffer bounds and lifetime safety depend on the source language.}
-\end{table*}
-
-\paragraph{Source and compiler representations.}
-Cosmopolitan APE~\cite{tunney2020ape}, MakeCode~\cite{makecode2024}, Portable PDBs~\cite{portablepdb}, and LLVM's \texttt{-gembed-source}~\cite{dwarf5,dwarf6embed} can carry source files. Erlang BEAM can retain abstract code~\cite{erlangbeam}. Our design adds a function index and separately decodable frames so a reader can follow a call across files before retrieving either body.
-
-GCC fat LTO objects already pair native code with per-function GIMPLE, compiler flags, and call summaries~\cite{gcclto}. LLVM bitcode supports later optimization~\cite{lattner2004llvm}, and ThinLTO uses compact summaries for cross-module analysis~\cite{johnson2017thinlto}. Scala TASTy and Clang serialized ASTs preserve compiler structures~\cite{scala3tasty,clangpch}. The chromatin reader instead returns source suitable for editing with the original language tools. Its storage layout draws on seekable Zstandard frames~\cite{zstdseekable} and partitioned indexes and filters~\cite{rocksdbpartitioned}.
-
-\paragraph{Binary rewriting.}
-ELLF~\cite{binarymetadata2026} records instruction regions, relocation and pointer operands, code boundaries, stack offsets, and global object sizes. These allow a tool to recover symbolized assembly without access to the original source. The authors report 26.6\% size overhead across 198 C/C++ binaries and successful lifting and reassembly for 197. This supports rewriting even when a publisher withholds source. Our approach requires source disclosure and a compatible compiler. The ELLF and chromatin measurements come from different workloads.
-
-\paragraph{Verification and navigation.}
-Proof-carrying code~\cite{necula1996safe,necula1997pcc} and typed assembly~\cite{morrisett1998tal} address properties of executable code. Our companion proofs have the narrower scope described in Section~\ref{sec:rattle}. Build provenance systems such as SLSA~\cite{slsa2023} could provide additional evidence about the builder.
-
-Unison~\cite{unison2024} and hashing modulo alpha-equivalence~\cite{maziarz2021hashing} inform Karyon's function identities. Its effect sets follow Lucassen and Gifford~\cite{lucassen1988effects}. Repository maps and graph tools such as Aider, RepoGraph, and CodexGraph~\cite{aiderrepomap,ouyang2024repograph,liu2024codexgraph} also select context for a coding agent. In our setting the packer constructs the graph before distribution, so a reader can query it without a checkout.
 
 % ==========================================================================
 \section{Discussion}
@@ -620,9 +928,9 @@ Finally, an offline rebuild still requires a trusted build environment. The Carg
 \section{Conclusion}
 \label{sec:conclusion}
 
-A deployed copy of \texttt{ripgrep} carried its application source and index for an additional 955\,KB. The version query returned 419 tokens of context. Rebuilding still required the full workspace and a local dependency snapshot.
+The two version commands in our opening example share one formatter. The container exposed that relationship and supplied the source for the edit. In the \texttt{ripgrep} build, carrying the application source and its index increased the size on disk by 20.6\% and added no bytes to the loadable segments. The build tool could recover the application files locally, leaving only the toolchain and third-party dependencies to be supplied separately.
 
-For deployments that can reliably distribute a matching archive, the archive took less space and retrieved individual functions faster. Embedding the index and source lets a reader inspect a copy of the executable even after the original workspace and distribution service become unavailable.
+An indexed archive was smaller and faster when available. Embedding serves a different practical goal of malleable computing. A user who keeps a copy of a program also keeps the source needed to understand and change it.
 
 \paragraph{Artifacts.}
 The comparison scripts and per-trial results accompany this paper in \texttt{rust\_demo/comparison/}. The compiler, packers, and earlier agent transcripts are available under the MIT license at \url{https://github.com/originsec/chromatin_karyon}. The repository includes citation metadata in \texttt{CITATION.cff}.
@@ -635,10 +943,10 @@ The comparison scripts and per-trial results accompany this paper in \texttt{rus
 \onecolumn
 \clearpage
 \appendix
-\section{Complete Karyon Language Specification (LLM Prompt Reference)}
+\section{Karyon language reference}
 \label{app:spec}
 
-Listing~\ref{lst:llmspec} presents the Karyon language specification, including the systems extensions in \texttt{ksc.py}. The repository file \texttt{SPEC.md} occupies 3,764 bytes and takes 1,274 input tokens under the Qwen2 tokenizer.
+Listing~\ref{lst:llmspec} presents the Karyon language specification, including the systems extensions used by \texttt{kterm}.
 
 \begin{lstlisting}[basicstyle=\ttfamily\scriptsize,caption={Karyon language specification adapted from \texttt{SPEC.md}.},label={lst:llmspec}]
 # Karyon Language Spec (Canonical S-Expression Systems Language)
@@ -679,7 +987,7 @@ Identifiers match [A-Za-z_][A-Za-z0-9_]* and must not be reserved keywords/types
   (while <bool> <expr>...)
   (for (<var> <start> <end> [<step>]) <expr>...) ; i64 [start, end), default step 1 (step 0 = 0 iters, neg/overflow-safe)
   (do <expr>...)                   ; lexical block, returns last expr
-  (ret [<expr>])                   ; early return (runs post contracts in Tier 0)
+  (ret [<expr>])                   ; early return (runs post contracts in development builds)
 
 ## Buffers, I/O & Unchecked Operations
   (new_u8 <len_i64>) -> buf_u8            ; zeroed calloc [requires: alloc] (null unchecked)
@@ -706,12 +1014,12 @@ Identifiers match [A-Za-z_][A-Za-z0-9_]* and must not be reserved keywords/types
 \end{lstlisting}
 
 \clearpage
-\section{Chromatin Container Specification (Agent Prompt Reference)}
+\section{Container reference}
 \label{app:containerspec}
 
-Listing~\ref{lst:containerspec} summarizes the prompt-ready container specification (full 13,471-byte \texttt{CONTAINER\_SPEC.md} in the repository) that allows a coding agent to inspect, lazily unfold, verify, and repack self-carrying chromatin binaries without external helper scripts.
+Listing~\ref{lst:containerspec} summarizes the ELF conventions used in the experiments. The repository includes the complete reader specification in \texttt{CONTAINER\_SPEC.md}.
 
-\begin{lstlisting}[basicstyle=\ttfamily\scriptsize,caption={Condensed reference of the format-agnostic Self-Carrying Chromatin Container specification (full 13,471-byte \texttt{CONTAINER\_SPEC.md} in repository).},label={lst:containerspec}]
+\begin{lstlisting}[basicstyle=\ttfamily\scriptsize,caption={Container layout and ELF reader conventions.},label={lst:containerspec}]
 # Self-Carrying Chromatin Container Specification
 Embeds 3 mandatory + 2 optional non-loadable (0 B PT_LOAD RAM) logical sections
 (implementations may optionally namespace sections, e.g. .karyon.* in prototype):
