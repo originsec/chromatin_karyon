@@ -51,7 +51,7 @@
   \small \texttt{\{david@originhq.com,davkaplan@gmail.com\}}
 }
 
-\date{December 2026}
+\date{January 2027}
 
 \begin{document}
 
@@ -607,6 +607,15 @@ No---at least not when hiding source code is a security or intellectual-property
 
 \paragraph*{\textit{Why keep \texttt{.ast} lossless instead of storing compact neural embeddings?}}
 Three engineering constraints rule out replacing \texttt{.ast} with continuous embeddings, discrete VQ codes, or lossy \texttt{.text}-conditioned reconstruction sketches: (1)~\emph{Size and exact constants:} median lossless \texttt{zstd} slices are 185\,B on \texttt{kterm} and 124\,B on Rust kernels---already $8.3\times$ smaller than a single \texttt{float16[768]} dense vector (1,536\,B)---and exact code carries arbitrary constants (such as \texttt{kterm}'s 16 unrestricted 24-bit RGB colors, $2^{384}$ palettes) that fixed lossy codes cannot recover. (2)~\emph{Optimization erases machine-code oracles:} compiling \texttt{kterm} at \texttt{-O3} leaves only 4 of 39 named symbols in \texttt{.text}. (3)~\emph{Multi-year decoder stability:} RFC~8878 Zstandard guarantees deterministic decoding forever without pinned model checkpoints. We therefore keep \texttt{.ast} 100\% lossless and confine probabilistic structures strictly to the navigation plane (Binary Fuse Filters in \texttt{.idx} and replaceable 1-bit/MinHash vectors in \texttt{.sem}).
+
+\paragraph*{\textit{Why embed the container inside the binary instead of hosting an external build-ID sidecar or package registry?}}
+External debuginfod servers and build-ID sidecar archives keep distributed executables minimal, and our exact sharded \texttt{.idx}/\texttt{.ast}/\texttt{.prov} layout can be hosted out-of-band whenever binary size is strictly constrained (such as bandwidth-sensitive embedded firmware). Embedding the container directly inside the executable, however, provides two properties sidecars lose: \emph{offline single-file portability} and \emph{atomic version binding}. On a malleable desktop, container image, or air-gapped workstation, copying or installing the binary automatically carries the exact source slices, compiler flags, and integrity digests that produced its \texttt{.text}---even after upstream repositories move, tags are force-pushed, or network servers go offline. Hybrid deployments are also natural: keep \texttt{.idx}, \texttt{.ast}, and \texttt{.prov} embedded while leaving optional \texttt{.sem} caches or large third-party dependency snapshots (\texttt{snapshot\_uri}) external until needed.
+
+\paragraph*{\textit{What happens when a locally patched binary drifts from upstream---how do updates and merges work?}}
+Local customization inevitably creates drift when upstream ships a security fix or feature release. Because every function in \texttt{.idx} carries a 256-bit canonical content hash and \texttt{.prov} records the module Merkle root (and can record a parent/base root upon \texttt{patch}), an agent can perform a deterministic \emph{function-level three-way merge} across the base binary, the locally patched binary, and the new upstream binary: functions whose hashes match the base adopt upstream directly; functions changed only locally replay cleanly onto the new upstream tree; and only functions touched on both sides require semantic conflict resolution by an agent before recompiling and verifying the merged binary.
+
+\paragraph*{\textit{How does container overhead scale to multi-million-LOC binaries?}}
+Storage scales linearly with source size, while selective query latency stays sub-millisecond. Across both 50K-LOC \texttt{ripgrep} ($+20.6\%$ over stripped \texttt{.text}, $24.8\times$ smaller than DWARF) and our 50,000-function stress fixture ($9.55\,\text{MB}$ without \texttt{.sem}; $13.37\,\text{MB}$ with \texttt{.sem}), shared \texttt{zstd} dictionaries consistently shrink per-function slices by ${\sim}20$--$25\%$ on real code while keeping random-access reads independent. Because \texttt{.idx} is partitioned into 64-function shards behind 12-bit Binary Fuse Filters, single-symbol lookups read at most one shard ($0.54\,\text{ms}$ at 50k functions) and absent symbols reject in microseconds without touching any shard. For multi-million-LOC monoliths such as Chromium or the Linux kernel, total disk growth remains far smaller than DWARF debug info, and omitting or externalizing \texttt{.sem} ($48\,\text{B}$/function) avoids unnecessary footprint while preserving exact symbol, call-graph, and \texttt{micro\_tag} routing.
 
 % ==========================================================================
 \section{Limitations and Future Work}

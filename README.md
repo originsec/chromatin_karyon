@@ -2,7 +2,7 @@
 
 **Format- and language-agnostic native executables that carry their own lazily readable source slices, semantic interface index, build provenance, and optional formal proofs—with zero runtime memory overhead.**
 
-- **Research Blog Post (with live WebAssembly `KaryonDbg` debugger & demo videos):** [Beyond human ergonomics: Self-carrying chromatin containers for malleable software](https://www.originhq.com/research/karyon-self-carrying-binaries)
+- **Research Blog Post (with live WebAssembly `KaryonDbg` debugger & demo videos):** [Beyond human ergonomics: Self-carrying chromatin containers for malleable software](https://www.originhq.com/research/self-carrying-chromatin-containers)
 - **Academic Preprint (PDF):** [`paper/karyon_arxiv.pdf`](paper/karyon_arxiv.pdf) — *Self-Carrying Chromatin Containers: Format-Agnostic, Lazily Unfoldable Executables*
 - **Open Wire Specification (prompt-ready for agents):** [`CONTAINER_SPEC.md`](CONTAINER_SPEC.md)
 
@@ -114,12 +114,12 @@ python3 chromatin_scale/bench_scale.py
 If you use this code or build upon the concept of **self-carrying chromatin containers** in your research, tools, or products, please cite this work (machine-readable metadata is also provided in [`CITATION.cff`](CITATION.cff)):
 
 ```bibtex
-@misc{kaplan2026chromatin,
+@misc{kaplan2027chromatin,
   author       = {David Kaplan},
   title        = {Self-Carrying Chromatin Containers: Format-Agnostic, Lazily Unfoldable Executables},
   howpublished = {Origin Technology Research Preprint, \url{https://github.com/originsec/chromatin_karyon}},
-  year         = {2026},
-  month        = dec
+  year         = {2027},
+  month        = jan
 }
 ```
 
