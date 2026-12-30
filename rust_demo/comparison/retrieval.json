@@ -1,0 +1,1516 @@
+{
+  "files": 100,
+  "archive_bytes": 446414,
+  "index_bytes": 38839,
+  "sha256": "517238ce8fbc58417af86c3c8ce034a99d3a5262bdd732d47aa268afd1534045",
+  "trials_ms": [
+    {
+      "symbol": "core::flags::defs::RegexSizeLimit<Flag>::doc_variable",
+      "container": 1.259394,
+      "archive": 1.067437
+    },
+    {
+      "symbol": "ignore::dir::IgnoreBuilder::git_exclude",
+      "container": 1.405771,
+      "archive": 1.003527
+    },
+    {
+      "symbol": "regex::literal::TSeq::infinite",
+      "container": 1.270534,
+      "archive": 1.027456
+    },
+    {
+      "symbol": "core::flags::defs::Quiet<Flag>::update",
+      "container": 1.262044,
+      "archive": 1.142315
+    },
+    {
+      "symbol": "core::flags::parse::Parser::find_short",
+      "container": 1.391322,
+      "archive": 0.975427
+    },
+    {
+      "symbol": "core::search::SearchResult::stats",
+      "container": 1.351232,
+      "archive": 0.966238
+    },
+    {
+      "symbol": "searcher::testutil::KitchenSink::new",
+      "archive": 0.954177,
+      "container": 1.353893
+    },
+    {
+      "symbol": "regex::matcher::RegexMatcher<Matcher>::try_find_iter",
+      "container": 1.340852,
+      "archive": 0.970888
+    },
+    {
+      "symbol": "core::flags::defs::FixedStrings<Flag>::doc_short",
+      "archive": 1.039286,
+      "container": 1.59748
+    },
+    {
+      "symbol": "searcher::lines::tests::preceding_lines_doc",
+      "container": 1.380652,
+      "archive": 0.967827
+    },
+    {
+      "symbol": "searcher::searcher::core::Core::sink_after_context",
+      "archive": 0.962017,
+      "container": 1.57032
+    },
+    {
+      "symbol": "ignore::PartialErrorBuilder::push_ignore_io",
+      "archive": 0.989747,
+      "container": 1.390352
+    },
+    {
+      "symbol": "globset::GlobSetBuilder::build",
+      "archive": 1.003827,
+      "container": 1.354322
+    },
+    {
+      "symbol": "core::flags::defs::FieldContextSeparator<Flag>::is_switch",
+      "container": 1.713298,
+      "archive": 1.070186
+    },
+    {
+      "symbol": "core::flags::doc::help::generate_short_flag",
+      "archive": 0.955417,
+      "container": 1.774607
+    },
+    {
+      "symbol": "searcher::searcher::core::Core::after_context_by_line",
+      "archive": 1.006977,
+      "container": 1.409692
+    },
+    {
+      "symbol": "core::flags::doc::help::remove_roff",
+      "archive": 0.970047,
+      "container": 1.459011
+    },
+    {
+      "symbol": "ignore::walk::WalkBuilder::sort_by_file_name",
+      "container": 1.483151,
+      "archive": 1.031676
+    },
+    {
+      "symbol": "printer::json::tests::missing_crlf",
+      "archive": 1.108286,
+      "container": 1.570829
+    },
+    {
+      "symbol": "core::flags::defs::test_context_separator",
+      "container": 1.294983,
+      "archive": 1.094316
+    },
+    {
+      "symbol": "core::flags::defs::NoRequireGit<Flag>::update",
+      "container": 1.284514,
+      "archive": 1.062746
+    },
+    {
+      "symbol": "ignore::Error::with_depth",
+      "container": 1.351842,
+      "archive": 1.096556
+    },
+    {
+      "symbol": "ignore::dir::Ignore::path",
+      "container": 1.567489,
+      "archive": 1.004947
+    },
+    {
+      "symbol": "core::flags::defs::WithFilename<Flag>::doc_short",
+      "container": 1.296953,
+      "archive": 1.124726
+    },
+    {
+      "symbol": "ignore::pathutil::tests::hidden_trailing_dot",
+      "container": 1.354472,
+      "archive": 0.966887
+    },
+    {
+      "symbol": "matcher::M<Matcher>::find_iter_at",
+      "container": 1.392912,
+      "archive": 1.206845
+    },
+    {
+      "symbol": "ignore::incremental::tests::compiled_multi_child_matchers_are_not_reused",
+      "archive": 1.005776,
+      "container": 1.521111
+    },
+    {
+      "symbol": "core::flags::defs::OnlyMatching<Flag>::doc_short",
+      "archive": 1.056006,
+      "container": 1.280863
+    },
+    {
+      "symbol": "pcre2::error::Error::kind",
+      "archive": 0.954058,
+      "container": 1.341102
+    },
+    {
+      "symbol": "ignore::gitignore::tests::trailing_unescaped_spaces",
+      "archive": 0.978998,
+      "container": 1.52072
+    },
+    {
+      "symbol": "globset::glob::Glob<Display>::fmt",
+      "archive": 1.031456,
+      "container": 1.439812
+    },
+    {
+      "symbol": "regex::matcher::RegexMatcherBuilder::octal",
+      "archive": 0.988458,
+      "container": 1.351132
+    },
+    {
+      "symbol": "core::flags::defs::MaxColumnsPreview<Flag>::is_switch",
+      "archive": 1.061596,
+      "container": 1.264434
+    },
+    {
+      "symbol": "core::flags::defs::SortFiles<Flag>::name_long",
+      "container": 1.236144,
+      "archive": 1.077316
+    },
+    {
+      "symbol": "core::flags::defs::Encoding<Flag>::doc_long",
+      "archive": 1.053036,
+      "container": 1.290893
+    },
+    {
+      "symbol": "globset::glob::tests::class_literal_separator",
+      "archive": 1.039497,
+      "container": 1.563749
+    },
+    {
+      "symbol": "pcre2::matcher::has_uppercase_literal",
+      "archive": 0.989167,
+      "container": 1.306093
+    },
+    {
+      "symbol": "core::flags::hiargs::BinaryDetection::is_none",
+      "container": 1.382192,
+      "archive": 1.083096
+    },
+    {
+      "symbol": "printer::standard::StandardImpl::path",
+      "container": 1.616539,
+      "archive": 1.061046
+    },
+    {
+      "symbol": "core::flags::defs::IGlob<Flag>::update",
+      "archive": 1.085906,
+      "container": 1.301533
+    },
+    {
+      "symbol": "core::flags::lowargs::FieldMatchSeparator<Default>::default",
+      "archive": 0.981417,
+      "container": 1.390182
+    },
+    {
+      "symbol": "ignore::walk::DirEntryRaw::metadata_internal",
+      "container": 1.471251,
+      "archive": 1.027767
+    },
+    {
+      "symbol": "ignore::incremental::tests::matchers",
+      "archive": 0.973137,
+      "container": 1.51728
+    },
+    {
+      "symbol": "printer::summary::SummarySink<Sink>::finish",
+      "container": 1.365133,
+      "archive": 0.977867
+    },
+    {
+      "symbol": "core::flags::defs::Help<Flag>::doc_short",
+      "archive": 1.116855,
+      "container": 1.327103
+    },
+    {
+      "symbol": "core::flags::defs::Pretty<Flag>::update",
+      "container": 1.268243,
+      "archive": 1.063517
+    },
+    {
+      "symbol": "core::flags::lowargs::FieldContextSeparator<Default>::default",
+      "archive": 0.980667,
+      "container": 1.766177
+    },
+    {
+      "symbol": "regex::config::ConfiguredHIR::new",
+      "container": 1.400452,
+      "archive": 0.981387
+    },
+    {
+      "symbol": "core::flags::defs::Files<Flag>::name_long",
+      "container": 1.634819,
+      "archive": 1.118795
+    },
+    {
+      "symbol": "core::flags::defs::Follow<Flag>::doc_short",
+      "archive": 1.085826,
+      "container": 1.285743
+    },
+    {
+      "symbol": "searcher::searcher::Searcher::search_file",
+      "archive": 0.988717,
+      "container": 1.373642
+    },
+    {
+      "symbol": "regex::matcher::RegexMatcherBuilder::fixed_strings",
+      "container": 1.52894,
+      "archive": 0.993228
+    },
+    {
+      "symbol": "printer::summary::SummaryBuilder::build",
+      "container": 1.337503,
+      "archive": 1.255994
+    },
+    {
+      "symbol": "printer::json::JSONSink<Sink>::begin",
+      "archive": 0.977917,
+      "container": 1.412422
+    },
+    {
+      "symbol": "ignore::walk::WalkBuilder::add_ignore",
+      "archive": 1.020646,
+      "container": 1.445261
+    },
+    {
+      "symbol": "core::flags::defs::FieldMatchSeparator<Flag>::doc_variable",
+      "container": 1.260294,
+      "archive": 1.062596
+    },
+    {
+      "symbol": "printer::hyperlink::HyperlinkPath::encode",
+      "container": 1.304773,
+      "archive": 1.250464
+    },
+    {
+      "symbol": "core::flags::defs::test_encoding",
+      "archive": 1.053086,
+      "container": 1.308293
+    },
+    {
+      "symbol": "core::flags::defs::Vimgrep<Flag>::doc_long",
+      "archive": 1.056306,
+      "container": 1.275994
+    },
+    {
+      "symbol": "core::flags::defs::BeforeContext<Flag>::doc_short",
+      "archive": 1.050656,
+      "container": 1.331223
+    },
+    {
+      "symbol": "core::flags::defs::LineNumber<Flag>::name_short",
+      "archive": 1.046776,
+      "container": 1.52463
+    },
+    {
+      "symbol": "globset::GlobSetMatchStrategy::matches_all",
+      "container": 1.361573,
+      "archive": 1.002357
+    },
+    {
+      "symbol": "regex::error::Error::generic",
+      "container": 1.359232,
+      "archive": 0.968617
+    },
+    {
+      "symbol": "searcher::line_buffer::tests::buffer_binary_none",
+      "archive": 0.987517,
+      "container": 1.759187
+    },
+    {
+      "symbol": "printer::jsont::Context<Serialize>::serialize",
+      "archive": 0.968968,
+      "container": 1.566939
+    },
+    {
+      "symbol": "searcher::searcher::glue::ReadByLine::fill",
+      "container": 1.446762,
+      "archive": 0.989617
+    },
+    {
+      "symbol": "core::flags::defs::Help<Flag>::name_long",
+      "container": 1.246903,
+      "archive": 1.060607
+    },
+    {
+      "symbol": "printer::standard::tests::invert_context_multi_line",
+      "archive": 1.000367,
+      "container": 1.424531
+    },
+    {
+      "symbol": "core::flags::FlagValue::unwrap_value",
+      "container": 1.313443,
+      "archive": 0.983137
+    },
+    {
+      "symbol": "regex::config::Config::build_many",
+      "container": 1.369652,
+      "archive": 0.971108
+    },
+    {
+      "symbol": "searcher::line_buffer::LineBufferReader::consume",
+      "container": 1.347723,
+      "archive": 0.970737
+    },
+    {
+      "symbol": "core::flags::defs::MaxBytes<Flag>::is_switch",
+      "archive": 1.040637,
+      "container": 1.315283
+    },
+    {
+      "symbol": "regex::matcher::RegexMatcherBuilder::ban_byte",
+      "archive": 1.029926,
+      "container": 1.413872
+    },
+    {
+      "symbol": "core::flags::defs::MaxFilesize<Flag>::doc_long",
+      "archive": 1.077316,
+      "container": 1.274023
+    },
+    {
+      "symbol": "ignore::Error::is_partial",
+      "archive": 1.015707,
+      "container": 1.342413
+    },
+    {
+      "symbol": "matcher::M<Matcher>::find_at",
+      "archive": 0.984017,
+      "container": 1.384622
+    },
+    {
+      "symbol": "cli::human::parse_human_readable_size",
+      "archive": 0.965187,
+      "container": 1.382752
+    },
+    {
+      "symbol": "core::flags::complete::bash::generate",
+      "archive": 1.144645,
+      "container": 1.379162
+    },
+    {
+      "symbol": "cli::decompress::DecompressionReaderBuilder::matcher",
+      "archive": 0.981937,
+      "container": 1.385352
+    },
+    {
+      "symbol": "searcher::line_buffer::tests::buffer_basics1",
+      "container": 1.378872,
+      "archive": 1.006827
+    },
+    {
+      "symbol": "globset::tests::matches_all_suffix",
+      "archive": 0.996367,
+      "container": 1.391412
+    },
+    {
+      "symbol": "searcher::lines::LineStep::new",
+      "container": 1.789057,
+      "archive": 0.984937
+    },
+    {
+      "symbol": "ignore::gitignore::tests::parse_excludes_file4",
+      "archive": 0.981147,
+      "container": 1.357433
+    },
+    {
+      "symbol": "printer::standard::PreludeWriter::start",
+      "archive": 1.023637,
+      "container": 1.364702
+    },
+    {
+      "symbol": "core::messages::errored",
+      "container": 1.610669,
+      "archive": 0.983718
+    },
+    {
+      "symbol": "printer::json::JSONSink::record_matches",
+      "archive": 0.984327,
+      "container": 1.500571
+    },
+    {
+      "symbol": "ignore::incremental::tests::glob_overrides_apply_to_ancestors",
+      "container": 1.504171,
+      "archive": 0.999797
+    },
+    {
+      "symbol": "printer::counter::CounterWriter::reset_count",
+      "container": 1.282023,
+      "archive": 0.966158
+    },
+    {
+      "symbol": "matcher::Matcher::line_terminator",
+      "container": 1.46539,
+      "archive": 1.039397
+    },
+    {
+      "symbol": "core::flags::defs::Type<Flag>::doc_variable",
+      "container": 1.297103,
+      "archive": 1.079736
+    },
+    {
+      "symbol": "ignore::incremental::tests::cached_allowed_parent_matches_children",
+      "container": 1.52407,
+      "archive": 1.016647
+    },
+    {
+      "symbol": "matcher::Matcher::find",
+      "container": 1.375312,
+      "archive": 1.040276
+    },
+    {
+      "symbol": "core::flags::defs::SearchZip<Flag>::is_switch",
+      "archive": 1.340553,
+      "container": 1.325593
+    },
+    {
+      "symbol": "printer::color::ColorError<Display>::fmt",
+      "container": 1.284363,
+      "archive": 1.018757
+    },
+    {
+      "symbol": "core::flags::hiargs::threads_from_env",
+      "container": 1.395892,
+      "archive": 1.024217
+    },
+    {
+      "symbol": "core::flags::defs::test_no_ignore_files",
+      "archive": 1.048876,
+      "container": 1.349743
+    },
+    {
+      "symbol": "regex::matcher::RegexMatcher::new",
+      "container": 1.299383,
+      "archive": 0.980377
+    },
+    {
+      "symbol": "cli::wtr::StandardStream<WriteColor>::supports_hyperlinks",
+      "archive": 0.957467,
+      "container": 1.326033
+    },
+    {
+      "symbol": "printer::counter::CounterWriter::count",
+      "archive": 1.350233,
+      "container": 1.295073
+    },
+    {
+      "symbol": "core::flags::hiargs::HiArgs::matcher_rust",
+      "container": 1.401222,
+      "archive": 1.007257
+    },
+    {
+      "symbol": "searcher::lines::tests::m",
+      "archive": 0.963907,
+      "container": 1.382202
+    },
+    {
+      "symbol": "searcher::searcher::glue::tests::basic4",
+      "archive": 0.972117,
+      "container": 1.462591
+    },
+    {
+      "symbol": "printer::stats::Stats<Add>::add@2",
+      "container": 1.345153,
+      "archive": 0.969527
+    },
+    {
+      "symbol": "core::flags::defs::NoMessages<Flag>::is_switch",
+      "container": 1.295793,
+      "archive": 1.069436
+    },
+    {
+      "symbol": "core::flags::defs::Unrestricted<Flag>::doc_long",
+      "archive": 1.041067,
+      "container": 1.298323
+    },
+    {
+      "symbol": "ignore::gitignore::Gitignore::len",
+      "archive": 0.987377,
+      "container": 1.366412
+    },
+    {
+      "symbol": "searcher::searcher::core::Core::sink_before_context",
+      "container": 1.58644,
+      "archive": 0.983568
+    },
+    {
+      "symbol": "searcher::searcher::glue::MultiLine::advance",
+      "archive": 1.003027,
+      "container": 1.47986
+    },
+    {
+      "symbol": "core::flags::defs::test_file",
+      "archive": 1.063576,
+      "container": 1.290554
+    },
+    {
+      "symbol": "core::flags::defs::HyperlinkFormat<Flag>::update",
+      "archive": 1.055796,
+      "container": 1.275183
+    },
+    {
+      "symbol": "core::flags::defs::Help<Flag>::update",
+      "container": 1.310343,
+      "archive": 5.228582
+    },
+    {
+      "symbol": "globset::glob::Glob::compile_matcher",
+      "archive": 1.033577,
+      "container": 1.408422
+    },
+    {
+      "symbol": "printer::hyperlink::tests::encode_c1",
+      "archive": 0.991647,
+      "container": 1.319122
+    },
+    {
+      "symbol": "ignore::walk::Work::add_parents",
+      "container": 1.408292,
+      "archive": 1.422992
+    },
+    {
+      "symbol": "core::flags::defs::NoIgnore<Flag>::update",
+      "archive": 1.048896,
+      "container": 1.292323
+    },
+    {
+      "symbol": "searcher::searcher::glue::tests::binary3",
+      "archive": 0.977877,
+      "container": 1.440192
+    },
+    {
+      "symbol": "core::flags::doc::man::generate",
+      "archive": 1.341392,
+      "container": 1.424842
+    },
+    {
+      "symbol": "ignore::walk::tests::tmpdir",
+      "container": 1.384292,
+      "archive": 1.040506
+    },
+    {
+      "symbol": "core::flags::defs::MultilineDotall<Flag>::doc_short",
+      "container": 1.457541,
+      "archive": 1.113815
+    },
+    {
+      "symbol": "core::flags::defs::tests::available_shorts",
+      "container": 1.452702,
+      "archive": 1.081846
+    },
+    {
+      "symbol": "regex::matcher::RegexCaptures<Captures>::len",
+      "container": 1.302823,
+      "archive": 0.978528
+    },
+    {
+      "symbol": "ignore::walk::Work::add_ignore",
+      "container": 1.407151,
+      "archive": 1.011257
+    },
+    {
+      "symbol": "core::flags::lowargs::ContextMode::set_both",
+      "container": 1.375772,
+      "archive": 0.983668
+    },
+    {
+      "symbol": "ignore::dir::tests::exclude_lowest",
+      "container": 1.47782,
+      "archive": 0.990978
+    },
+    {
+      "symbol": "core::flags::defs::test_no_messages",
+      "container": 1.244433,
+      "archive": 1.097456
+    },
+    {
+      "symbol": "printer::util::NiceDuration<Display>::fmt",
+      "container": 1.368142,
+      "archive": 1.031747
+    },
+    {
+      "symbol": "printer::standard::StandardImpl::trim_line_terminator",
+      "archive": 1.014756,
+      "container": 1.482591
+    },
+    {
+      "symbol": "ignore::walk::DirEntryRaw::file_name",
+      "archive": 1.008707,
+      "container": 1.426621
+    },
+    {
+      "symbol": "searcher::searcher::SearcherBuilder::stop_on_nonmatch",
+      "archive": 0.982068,
+      "container": 1.358922
+    },
+    {
+      "symbol": "printer::standard::StandardBuilder::separator_field_match",
+      "archive": 1.071206,
+      "container": 1.487621
+    },
+    {
+      "symbol": "core::flags::Flag::doc_variable",
+      "archive": 1.180054,
+      "container": 1.707098
+    },
+    {
+      "symbol": "core::flags::defs::Text<Flag>::doc_category",
+      "container": 1.353802,
+      "archive": 1.090496
+    },
+    {
+      "symbol": "matcher::Matcher::try_find_iter",
+      "container": 1.380872,
+      "archive": 1.005057
+    },
+    {
+      "symbol": "core::flags::defs::NoIgnore<Flag>::is_switch",
+      "container": 1.293083,
+      "archive": 1.056766
+    },
+    {
+      "symbol": "core::search::SearchWorker::search_reader",
+      "archive": 0.958488,
+      "container": 1.351372
+    },
+    {
+      "symbol": "core::flags::defs::PathSeparator<Flag>::name_long",
+      "archive": 1.058647,
+      "container": 1.271584
+    },
+    {
+      "symbol": "core::flags::defs::NoIgnoreVcs<Flag>::is_switch",
+      "container": 1.263564,
+      "archive": 1.063786
+    },
+    {
+      "symbol": "ignore::overrides::tests::absolute_path",
+      "archive": 0.998297,
+      "container": 1.341962
+    },
+    {
+      "symbol": "regex::literal::Extractor::cross",
+      "archive": 0.981848,
+      "container": 1.397921
+    },
+    {
+      "symbol": "globset::LiteralStrategy::add",
+      "archive": 0.993327,
+      "container": 1.358323
+    },
+    {
+      "symbol": "core::flags::defs::Type<Flag>::doc_short",
+      "container": 1.249753,
+      "archive": 1.062437
+    },
+    {
+      "symbol": "core::flags::doc::version::sign",
+      "archive": 0.954137,
+      "container": 1.399832
+    },
+    {
+      "symbol": "ignore::dir::tests::ignore",
+      "archive": 0.986677,
+      "container": 1.417332
+    },
+    {
+      "symbol": "regex::ast::AstAnalysis::from_ast_impl",
+      "container": 1.357982,
+      "archive": 0.964107
+    },
+    {
+      "symbol": "core::flags::defs::Sortr<Flag>::update",
+      "archive": 1.069576,
+      "container": 1.300203
+    },
+    {
+      "symbol": "regex::matcher::RegexMatcherBuilder::dfa_size_limit",
+      "archive": 1.177585,
+      "container": 1.371002
+    },
+    {
+      "symbol": "ignore::incremental::tests::symlink_path_stays_under_lexical_root",
+      "container": 1.51698,
+      "archive": 1.014787
+    },
+    {
+      "symbol": "searcher::sink::SinkMatch::bytes_range_in_buffer",
+      "archive": 0.971528,
+      "container": 1.380072
+    },
+    {
+      "symbol": "core::search::SearchWorkerBuilder::preprocessor_globs",
+      "container": 1.362192,
+      "archive": 0.973117
+    },
+    {
+      "symbol": "core::flags::lowargs::ContextMode::set_before",
+      "archive": 0.951018,
+      "container": 1.372512
+    },
+    {
+      "symbol": "core::flags::defs::Sortr<Flag>::doc_category",
+      "container": 1.262984,
+      "archive": 1.49792
+    },
+    {
+      "symbol": "core::flags::defs::IgnoreFileCaseInsensitive<Flag>::doc_long",
+      "container": 1.273934,
+      "archive": 1.049916
+    },
+    {
+      "symbol": "core::flags::defs::IgnoreFileCaseInsensitive<Flag>::doc_short",
+      "archive": 1.054046,
+      "container": 1.301603
+    },
+    {
+      "symbol": "core::flags::defs::convert::usize",
+      "container": 1.269404,
+      "archive": 1.052586
+    },
+    {
+      "symbol": "core::flags::defs::tests::longs_all_ascii_alphanumeric",
+      "container": 1.380862,
+      "archive": 1.050806
+    },
+    {
+      "symbol": "ignore::walk::DirEntryRaw::from_entry_os",
+      "archive": 1.001517,
+      "container": 1.433592
+    },
+    {
+      "symbol": "core::flags::defs::GlobNot<Flag>::doc_variable",
+      "container": 1.255533,
+      "archive": 1.067066
+    },
+    {
+      "symbol": "cli::human::tests::suffix_k",
+      "archive": 0.961248,
+      "container": 1.314023
+    },
+    {
+      "symbol": "matcher::NoError<Error>::description",
+      "archive": 0.990707,
+      "container": 1.343512
+    },
+    {
+      "symbol": "core::flags::defs::ByteOffset<Flag>::doc_category",
+      "archive": 1.069986,
+      "container": 1.428512
+    },
+    {
+      "symbol": "core::flags::defs::NoIgnore<Flag>::name_negated",
+      "archive": 1.069646,
+      "container": 1.302483
+    },
+    {
+      "symbol": "cli::human::Error<From>::from",
+      "container": 1.281283,
+      "archive": 0.961278
+    },
+    {
+      "symbol": "ignore::types::TypesBuilder::add",
+      "container": 1.343042,
+      "archive": 0.972798
+    },
+    {
+      "symbol": "searcher::searcher::glue::tests::binary1",
+      "container": 1.932724,
+      "archive": 0.975248
+    },
+    {
+      "symbol": "core::flags::defs::TypeNot<Flag>::is_switch",
+      "container": 1.271833,
+      "archive": 1.055896
+    },
+    {
+      "symbol": "globset::SuffixStrategy::matches_into",
+      "container": 1.733538,
+      "archive": 1.027296
+    },
+    {
+      "symbol": "printer::summary::tests::count_path_without_zero",
+      "archive": 0.988678,
+      "container": 1.347342
+    },
+    {
+      "symbol": "core::flags::lowargs::ContextSeparator::disabled",
+      "archive": 0.986137,
+      "container": 1.380642
+    },
+    {
+      "symbol": "printer::standard::StandardImpl::write_prelude",
+      "container": 1.409522,
+      "archive": 1.012587
+    },
+    {
+      "symbol": "ignore::tests::TempDir<Drop>::drop",
+      "container": 1.347092,
+      "archive": 0.973427
+    },
+    {
+      "symbol": "core::flags::defs::MaxColumnsPreview<Flag>::name_long",
+      "container": 1.273074,
+      "archive": 1.067546
+    },
+    {
+      "symbol": "searcher::searcher::core::Core::detect_binary",
+      "container": 1.370562,
+      "archive": 0.964677
+    },
+    {
+      "symbol": "core::flags::defs::GlobCaseInsensitive<Flag>::doc_category",
+      "archive": 1.035407,
+      "container": 1.270863
+    },
+    {
+      "symbol": "printer::standard::tests::per_match_multi_line1_only_first_line",
+      "archive": 1.039337,
+      "container": 1.442351
+    },
+    {
+      "symbol": "ignore::walk::Stack::steal",
+      "archive": 1.027627,
+      "container": 1.445621
+    },
+    {
+      "symbol": "core::flags::defs::test_with_filename_no",
+      "archive": 1.072726,
+      "container": 1.444891
+    },
+    {
+      "symbol": "core::flags::defs::Text<Flag>::name_long",
+      "archive": 1.055547,
+      "container": 1.264464
+    },
+    {
+      "symbol": "ignore::incremental::tests::max_filesize",
+      "archive": 0.982397,
+      "container": 1.483581
+    },
+    {
+      "symbol": "printer::standard::StandardImpl::write_path",
+      "container": 1.4938,
+      "archive": 1.021387
+    },
+    {
+      "symbol": "printer::summary::SummaryBuilder::separator_field",
+      "archive": 0.974647,
+      "container": 1.350783
+    },
+    {
+      "symbol": "globset::glob::Glob::glob",
+      "archive": 1.026106,
+      "container": 1.311303
+    },
+    {
+      "symbol": "searcher::searcher::SearcherBuilder::line_terminator",
+      "archive": 0.977968,
+      "container": 1.365882
+    },
+    {
+      "symbol": "core::flags::defs::Stats<Flag>::doc_long",
+      "archive": 1.068176,
+      "container": 1.640519
+    },
+    {
+      "symbol": "core::flags::defs::NoIgnoreGlobal<Flag>::name_long",
+      "container": 1.268503,
+      "archive": 1.057696
+    },
+    {
+      "symbol": "core::flags::defs::GlobCaseInsensitive<Flag>::update",
+      "container": 1.275114,
+      "archive": 1.051646
+    },
+    {
+      "symbol": "regex::matcher::tests::case_smart",
+      "archive": 1.337482,
+      "container": 1.364923
+    },
+    {
+      "symbol": "core::flags::defs::PathSeparator<Flag>::doc_category",
+      "archive": 1.061846,
+      "container": 1.291733
+    },
+    {
+      "symbol": "searcher::searcher::core::Core::find_by_line_fast",
+      "archive": 1.009467,
+      "container": 1.402902
+    },
+    {
+      "symbol": "globset::tests::debug",
+      "container": 1.372542,
+      "archive": 0.995087
+    },
+    {
+      "symbol": "ignore::walk::Walk::from_iter",
+      "archive": 0.993807,
+      "container": 1.447321
+    },
+    {
+      "symbol": "ignore::incremental::tests::builders",
+      "archive": 0.986367,
+      "container": 1.491621
+    },
+    {
+      "symbol": "core::flags::defs::Multiline<Flag>::name_negated",
+      "container": 1.276063,
+      "archive": 1.064926
+    },
+    {
+      "symbol": "core::flags::defs::Colors<Flag>::name_long",
+      "archive": 1.043977,
+      "container": 1.271573
+    },
+    {
+      "symbol": "core::flags::defs::Regexp<Flag>::doc_variable",
+      "container": 1.254154,
+      "archive": 1.063026
+    },
+    {
+      "symbol": "cli::human::ParseSizeError::int",
+      "archive": 0.970197,
+      "container": 1.281774
+    },
+    {
+      "symbol": "printer::summary::tests::printer_contents",
+      "container": 1.338912,
+      "archive": 0.981238
+    },
+    {
+      "symbol": "ignore::walk::tests::mkpaths",
+      "archive": 0.998967,
+      "container": 1.387252
+    },
+    {
+      "symbol": "printer::json::JSONSink<Sink>::context",
+      "archive": 0.973158,
+      "container": 1.388122
+    },
+    {
+      "symbol": "globset::serde_impl::tests::glob_deserialize_owned",
+      "container": 1.391952,
+      "archive": 0.987168
+    },
+    {
+      "symbol": "core::flags::defs::Threads<Flag>::doc_category",
+      "archive": 1.048986,
+      "container": 1.665668
+    },
+    {
+      "symbol": "core::flags::defs::Pre<Flag>::name_negated",
+      "container": 1.296003,
+      "archive": 1.068826
+    },
+    {
+      "symbol": "core::main::types",
+      "container": 1.456332,
+      "archive": 1.002357
+    },
+    {
+      "symbol": "core::flags::defs::HostnameBin<Flag>::doc_variable",
+      "container": 1.294583,
+      "archive": 1.062036
+    },
+    {
+      "symbol": "core::flags::defs::TypeClear<Flag>::is_switch",
+      "archive": 1.037936,
+      "container": 1.268724
+    },
+    {
+      "symbol": "matcher::NoError<Display>::fmt",
+      "container": 1.334563,
+      "archive": 0.984787
+    },
+    {
+      "symbol": "core::flags::defs::SortFiles<Flag>::is_switch",
+      "container": 1.264123,
+      "archive": 1.056236
+    },
+    {
+      "symbol": "core::flags::defs::test_multiline_dotall",
+      "archive": 1.052737,
+      "container": 1.242424
+    },
+    {
+      "symbol": "core::flags::defs::Files<Flag>::update",
+      "container": 1.265493,
+      "archive": 1.072266
+    },
+    {
+      "symbol": "globset::tests::matches_all_prefix",
+      "container": 1.375422,
+      "archive": 1.050246
+    },
+    {
+      "symbol": "core::flags::defs::Sortr<Flag>::doc_choices",
+      "container": 1.298434,
+      "archive": 1.057936
+    },
+    {
+      "symbol": "core::flags::defs::IgnoreFile<Flag>::doc_variable",
+      "container": 1.286143,
+      "archive": 1.082356
+    },
+    {
+      "symbol": "core::flags::defs::Replace<Flag>::name_short",
+      "container": 1.291353,
+      "archive": 1.052176
+    },
+    {
+      "symbol": "pcre2::matcher::RegexMatcherBuilder::max_jit_stack_size",
+      "archive": 0.986507,
+      "container": 1.313483
+    },
+    {
+      "symbol": "core::flags::defs::NoIgnoreGlobal<Flag>::is_switch",
+      "archive": 1.066516,
+      "container": 1.288604
+    },
+    {
+      "symbol": "printer::standard::StandardBuilder::per_match_one_line",
+      "archive": 1.024646,
+      "container": 1.57495
+    },
+    {
+      "symbol": "core::flags::defs::MaxDepth<Flag>::name_long",
+      "archive": 1.064266,
+      "container": 1.309293
+    },
+    {
+      "symbol": "printer::hyperlink::tests::encode_invalid_utf8",
+      "archive": 0.993597,
+      "container": 1.344043
+    },
+    {
+      "symbol": "core::flags::defs::FixedStrings<Flag>::update",
+      "archive": 1.433401,
+      "container": 1.297023
+    },
+    {
+      "symbol": "ignore::incremental::tests::parent_loading_can_be_disabled",
+      "archive": 0.992337,
+      "container": 1.5543
+    },
+    {
+      "symbol": "core::flags::defs::test_path_separator",
+      "container": 1.270843,
+      "archive": 1.418692
+    },
+    {
+      "symbol": "printer::json::JSONSink::write_match_messages",
+      "container": 1.418641,
+      "archive": 1.002807
+    },
+    {
+      "symbol": "printer::standard::StandardSink<Sink>::begin",
+      "archive": 1.093666,
+      "container": 1.484901
+    },
+    {
+      "symbol": "core::flags::defs::Debug<Flag>::name_long",
+      "container": 1.269773,
+      "archive": 1.082666
+    },
+    {
+      "symbol": "matcher::M<Matcher>::is_match",
+      "archive": 0.986437,
+      "container": 1.361762
+    },
+    {
+      "symbol": "core::flags::defs::NoIgnoreExclude<Flag>::is_switch",
+      "container": 1.275434,
+      "archive": 1.067326
+    },
+    {
+      "symbol": "core::flags::defs::PathSeparator<Flag>::doc_long",
+      "container": 1.275873,
+      "archive": 1.065986
+    },
+    {
+      "symbol": "matcher::Match::end",
+      "container": 1.354503,
+      "archive": 0.991747
+    },
+    {
+      "symbol": "printer::counter::CounterWriter<Write>::flush",
+      "archive": 0.955027,
+      "container": 1.306723
+    },
+    {
+      "symbol": "core::flags::defs::SmartCase<Flag>::update",
+      "archive": 1.070997,
+      "container": 1.298533
+    },
+    {
+      "symbol": "searcher::searcher::Searcher::search_reader",
+      "container": 1.385292,
+      "archive": 1.005396
+    },
+    {
+      "symbol": "core::flags::defs::HostnameBin<Flag>::doc_long",
+      "archive": 1.089456,
+      "container": 1.288813
+    },
+    {
+      "symbol": "core::flags::defs::TypeNot<Flag>::doc_category",
+      "archive": 1.052277,
+      "container": 1.275303
+    },
+    {
+      "symbol": "printer::summary::SummarySink::binary_byte_offset",
+      "container": 1.343193,
+      "archive": 0.989607
+    },
+    {
+      "symbol": "searcher::searcher::SearcherBuilder::build",
+      "container": 1.377682,
+      "archive": 0.973227
+    },
+    {
+      "symbol": "globset::Error::glob",
+      "archive": 0.969957,
+      "container": 1.56717
+    },
+    {
+      "symbol": "printer::standard::StandardBuilder::escape_path",
+      "container": 1.51766,
+      "archive": 1.013987
+    },
+    {
+      "symbol": "core::flags::defs::FieldMatchSeparator<Flag>::doc_category",
+      "archive": 1.043476,
+      "container": 1.310143
+    },
+    {
+      "symbol": "core::flags::defs::convert::str",
+      "container": 1.287494,
+      "archive": 1.054106
+    },
+    {
+      "symbol": "core::flags::defs::TypeClear<Flag>::doc_long",
+      "container": 1.284043,
+      "archive": 1.051616
+    },
+    {
+      "symbol": "printer::summary::SummarySink::write_spec",
+      "container": 1.405462,
+      "archive": 1.000387
+    },
+    {
+      "symbol": "searcher::sink::S<Sink>::finish",
+      "archive": 0.964847,
+      "container": 1.377953
+    },
+    {
+      "symbol": "cli::pattern::InvalidPatternError::valid_up_to",
+      "container": 1.322493,
+      "archive": 0.962638
+    },
+    {
+      "symbol": "core::flags::defs::Passthru<Flag>::aliases",
+      "archive": 1.086676,
+      "container": 1.340852
+    },
+    {
+      "symbol": "ignore::incremental::tests::max_filesize_respects_follow_links",
+      "archive": 5.563748,
+      "container": 1.54937
+    },
+    {
+      "symbol": "printer::util::tests::escape_path",
+      "container": 1.387392,
+      "archive": 1.027746
+    },
+    {
+      "symbol": "core::search::SearchWorkerBuilder::build",
+      "container": 1.401752,
+      "archive": 0.974997
+    },
+    {
+      "symbol": "matcher::ByteSet::full",
+      "container": 1.410452,
+      "archive": 0.981317
+    },
+    {
+      "symbol": "core::flags::defs::Context<Flag>::name_long",
+      "container": 1.318843,
+      "archive": 1.077966
+    },
+    {
+      "symbol": "core::flags::defs::Sortr<Flag>::name_long",
+      "container": 1.288373,
+      "archive": 1.056076
+    },
+    {
+      "symbol": "ignore::incremental::tests::parent_ignore_and_custom_ignore",
+      "container": 1.498381,
+      "archive": 1.332082
+    },
+    {
+      "symbol": "searcher::searcher::BinaryDetection::convert_byte",
+      "container": 1.489221,
+      "archive": 1.046676
+    },
+    {
+      "symbol": "core::flags::defs::NullData<Flag>::is_switch",
+      "container": 1.300363,
+      "archive": 1.072237
+    },
+    {
+      "symbol": "printer::summary::SummarySink::write_path_line",
+      "container": 1.735227,
+      "archive": 1.009677
+    },
+    {
+      "symbol": "regex::ast::AstAnalysis::from_ast",
+      "archive": 0.948548,
+      "container": 1.415961
+    },
+    {
+      "symbol": "core::flags::defs::SortFiles<Flag>::doc_short",
+      "archive": 1.081086,
+      "container": 1.301273
+    },
+    {
+      "symbol": "core::flags::hiargs::Paths::add_paths_from_input",
+      "archive": 1.002537,
+      "container": 1.453881
+    },
+    {
+      "symbol": "core::flags::defs::Glob<Flag>::doc_long",
+      "container": 1.300333,
+      "archive": 1.053446
+    },
+    {
+      "symbol": "core::flags::defs::ByteOffset<Flag>::is_switch",
+      "container": 1.368563,
+      "archive": 1.062706
+    },
+    {
+      "symbol": "ignore::walk::Worker::is_quit_now",
+      "archive": 1.011817,
+      "container": 1.417281
+    },
+    {
+      "symbol": "core::flags::defs::NoIgnoreExclude<Flag>::doc_short",
+      "container": 1.286273,
+      "archive": 1.048737
+    },
+    {
+      "symbol": "regex::literal::tests::repetition",
+      "archive": 0.966397,
+      "container": 1.345493
+    },
+    {
+      "symbol": "core::flags::hiargs::suggest_text",
+      "container": 1.400622,
+      "archive": 0.997837
+    },
+    {
+      "symbol": "core::flags::hiargs::stats",
+      "archive": 0.981387,
+      "container": 1.385722
+    },
+    {
+      "symbol": "ignore::walk::DirEntryInner::path",
+      "archive": 1.006767,
+      "container": 1.464671
+    },
+    {
+      "symbol": "searcher::searcher::SearcherBuilder::heap_limit",
+      "container": 1.389632,
+      "archive": 0.986887
+    },
+    {
+      "symbol": "pcre2::matcher::RegexMatcher<Matcher>::try_find_iter",
+      "container": 1.299654,
+      "archive": 0.964037
+    },
+    {
+      "symbol": "globset::Candidate::new",
+      "container": 1.370782,
+      "archive": 0.991247
+    },
+    {
+      "symbol": "core::flags::defs::MultilineDotall<Flag>::doc_long",
+      "container": 1.727728,
+      "archive": 1.056036
+    },
+    {
+      "symbol": "core::flags::defs::OneFileSystem<Flag>::update",
+      "archive": 1.060986,
+      "container": 1.310673
+    },
+    {
+      "symbol": "core::flags::defs::NoIgnoreMessages<Flag>::update",
+      "container": 1.301363,
+      "archive": 1.058686
+    },
+    {
+      "symbol": "searcher::searcher::core::Core::new",
+      "container": 1.485921,
+      "archive": 0.971767
+    },
+    {
+      "symbol": "searcher::line_buffer::tests::buffer_zero_capacity",
+      "archive": 0.973048,
+      "container": 1.394851
+    },
+    {
+      "symbol": "searcher::searcher::tests::config_error_line_terminator",
+      "archive": 0.980908,
+      "container": 1.365932
+    },
+    {
+      "symbol": "cli::pattern::tests::os",
+      "container": 1.328423,
+      "archive": 0.973547
+    },
+    {
+      "symbol": "core::flags::defs::Crlf<Flag>::name_negated",
+      "container": 1.285973,
+      "archive": 1.098956
+    },
+    {
+      "symbol": "core::flags::defs::Binary<Flag>::doc_category",
+      "container": 1.393932,
+      "archive": 1.065366
+    },
+    {
+      "symbol": "searcher::lines::tests::preceding_lines_short",
+      "container": 1.387402,
+      "archive": 0.958297
+    },
+    {
+      "symbol": "printer::summary::SummaryBuilder::escape_path",
+      "archive": 0.957808,
+      "container": 1.355572
+    },
+    {
+      "symbol": "printer::standard::PreludeWriter::write_path",
+      "archive": 1.111066,
+      "container": 1.409611
+    },
+    {
+      "symbol": "searcher::searcher::SearcherBuilder::multi_line",
+      "archive": 0.990828,
+      "container": 1.392381
+    },
+    {
+      "symbol": "core::flags::defs::HyperlinkFormat<Flag>::doc_long",
+      "container": 1.293604,
+      "archive": 1.058546
+    },
+    {
+      "symbol": "core::flags::defs::NoRequireGit<Flag>::name_long",
+      "container": 1.283143,
+      "archive": 1.085876
+    },
+    {
+      "symbol": "core::flags::doc::help::format_short_columns",
+      "archive": 0.966977,
+      "container": 1.446351
+    },
+    {
+      "symbol": "printer::hyperlink::tests::parse_valid",
+      "archive": 1.022127,
+      "container": 1.358912
+    },
+    {
+      "symbol": "core::flags::defs::Regexp<Flag>::doc_long",
+      "archive": 1.063737,
+      "container": 1.303593
+    },
+    {
+      "symbol": "searcher::searcher::BinaryDetection::quit",
+      "archive": 0.978787,
+      "container": 1.412051
+    },
+    {
+      "symbol": "printer::color::ColorSpecs::default_with_color",
+      "container": 1.291594,
+      "archive": 1.330292
+    },
+    {
+      "symbol": "ignore::gitignore::Glob::from",
+      "container": 1.390182,
+      "archive": 0.987797
+    },
+    {
+      "symbol": "regex::literal::TSeq::make_not_prefix",
+      "container": 1.326433,
+      "archive": 0.981947
+    },
+    {
+      "symbol": "core::flags::defs::Threads<Flag>::doc_long",
+      "container": 1.315523,
+      "archive": 1.058656
+    },
+    {
+      "symbol": "globset::glob::Parser::parse_comma",
+      "archive": 1.007617,
+      "container": 1.328433
+    },
+    {
+      "symbol": "searcher::searcher::Config<Default>::default",
+      "container": 1.366242,
+      "archive": 0.989917
+    },
+    {
+      "symbol": "globset::ExtensionStrategy::add",
+      "archive": 0.978018,
+      "container": 1.357772
+    },
+    {
+      "symbol": "searcher::searcher::glue::MultiLine::byte_count",
+      "archive": 0.979427,
+      "container": 1.437771
+    },
+    {
+      "symbol": "matcher::LineTerminator::is_suffix",
+      "archive": 0.987628,
+      "container": 1.383602
+    },
+    {
+      "symbol": "ignore::gitignore::gitconfig_excludes_path",
+      "container": 1.385721,
+      "archive": 1.004437
+    },
+    {
+      "symbol": "core::flags::defs::CountMatches<Flag>::doc_long",
+      "container": 1.283834,
+      "archive": 1.221944
+    },
+    {
+      "symbol": "core::flags::defs::File<Flag>::completion_type",
+      "container": 1.440201,
+      "archive": 1.083256
+    },
+    {
+      "symbol": "ignore::dir::IgnoreBuilder::current_dir",
+      "archive": 1.013767,
+      "container": 1.424311
+    },
+    {
+      "symbol": "core::flags::doc::help::generate_long_flag",
+      "container": 1.405302,
+      "archive": 0.972437
+    }
+  ],
+  "container": {
+    "median": 1.3650280000000001,
+    "p95": 1.59748
+  },
+  "archive": {
+    "median": 1.0161769999999999,
+    "p95": 1.206845
+  }
+}

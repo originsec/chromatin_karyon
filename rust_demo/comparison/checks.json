@@ -1,0 +1,46 @@
+[
+  {
+    "task": 0,
+    "changed": [
+      0,
+      1
+    ],
+    "passed": true
+  },
+  {
+    "task": 1,
+    "changed": [
+      1
+    ],
+    "passed": true
+  },
+  {
+    "task": 2,
+    "changed": [
+      1,
+      2
+    ],
+    "passed": true
+  },
+  {
+    "task": 3,
+    "changed": [
+      1
+    ],
+    "passed": true
+  },
+  {
+    "task": 4,
+    "changed": [
+      3
+    ],
+    "passed": true
+  },
+  {
+    "task": 5,
+    "changed": [
+      4
+    ],
+    "passed": true
+  }
+]
