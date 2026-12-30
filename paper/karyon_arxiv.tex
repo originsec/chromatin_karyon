@@ -6,6 +6,7 @@
 \usepackage{booktabs}
 \usepackage{graphicx}
 \usepackage{microtype}
+\emergencystretch=1.5em
 \usepackage{xcolor}
 \usepackage{listings}
 \usepackage{tikz}
@@ -50,7 +51,7 @@ Ahead-of-time compilation discards high-level types, side-effect boundaries, con
 
 We introduce \textbf{self-carrying chromatin containers}, a format- and language-agnostic architecture for embedding a compact semantic interface index, independently compressed per-function source slices, runtime-plane integrity digests, optional companion proof modules, and an optional regeneratable semantic routing cache inside non-loadable auxiliary storage of compiled executables. Modeled on eukaryotic chromatin folding---which separates durable high-fidelity DNA blueprints from regulatory access control---the container isolates three mandatory logical sections (\texttt{karyon.idx}, \texttt{karyon.ast}, \texttt{karyon.prov}) plus two optional sections (\texttt{karyon.proof}, \texttt{karyon.sem}) from loadable runtime segments so ELF loaders add zero declared \texttt{PT\_LOAD} bytes while agents lazily read only requested slices. Our native reference implementations target Linux ELF64, our interactive browser profile (\texttt{2.0-wasm}) targets WebAssembly custom sections, and we specify proposed bindings for PE/COFF and Mach-O.
 
-To prototype and benchmark the container end to end, we build \textbf{Karyon}, a minimal canonical S-expression toy language with static types, explicit effects, content hashing, and two-tier LLVM compilation. Across three compute benchmarks, Karyon achieves C-like runtime performance with small container overhead and reduces selected retrieval payload size by more than an order of magnitude relative to native disassembly. Finally, we apply the container directly to memory-safe \textbf{Rust}---both single-file kernels (adding $+1{,}328$--$+2{,}128\,\text{B}$ and enabling live spec-only zero-source patching with no helper scripts) and a full 10-crate, 50,372-LOC, 2,854-function open-source workspace (\textbf{\texttt{BurntSushi/ripgrep}}~v16.0.0, where the complete Format~\texttt{2.3} container + Ed25519 signature adds $+955\,\text{KB}$ / $+20.6\%$ to a $4.63\,\text{MB}$ stripped binary---$24.8\times$ smaller than its $23.67\,\text{MB}$ DWARF \texttt{.debug\_*} sections and $26.6\times$ smaller than its $25.38\,\text{MB}$ total strip delta---reduces selected retrieval payloads to $419$--$822$ BPE tokens versus $417{,}517$ for full application source and $21.98\,\text{M}$ for disassembly, and supports $7.1\,\text{s}$ offline rebuilds against a local vendor snapshot)---and to \textbf{Anthropic's Rattle/AnTT} stack, where embedded \texttt{.karyon.proof} sections support standalone offline re-verification of companion \texttt{.antt} proof modules directly from the binary.
+To prototype and benchmark the container end to end, we build \textbf{Karyon}, a minimal canonical S-expression toy language with static types, explicit effects, content hashing, and two-tier LLVM compilation. Across three compute benchmarks, Karyon achieves C-like runtime performance with small container overhead and reduces selected retrieval payload size by more than an order of magnitude relative to native disassembly. Finally, we apply the container directly to memory-safe \textbf{Rust}---both single-file kernels (adding $+1{,}328$--$+2{,}128\,\text{B}$ and enabling live spec-only zero-source patching with no helper scripts) and a full 10-crate, 50,372-LOC, 2,854-function open-source workspace (\textbf{\texttt{BurntSushi/ripgrep}}~v16.0.0, where the complete Format~\texttt{2.3} container + Ed25519 signature adds $+955\,\text{KB}$ / $+20.6\%$ to a $4.63\,\text{MB}$ stripped binary---$24.8\times$ smaller than its $23.67\,\text{MB}$ DWARF \texttt{.debug\_*} sections and $26.6\times$ smaller than its $25.38\,\text{MB}$ total strip delta---reduces selected retrieval payloads to $419$--$822$ input BPE tokens versus $417{,}517$ for full application source and $21.98\,\text{M}$ for disassembly, and supports $7.1\,\text{s}$ offline rebuilds against a local vendor snapshot)---and to \textbf{Anthropic's Rattle/AnTT} stack, where embedded \texttt{.karyon.proof} sections support standalone offline re-verification of companion \texttt{.antt} proof modules directly from the binary.
 \end{abstract}
 
 \noindent\textbf{Keywords:} self-carrying chromatin containers, AI-native software engineering, executable binary formats (ELF, PE/COFF, Mach-O, WebAssembly), content-addressed code, lazy unfolding, Rust, Rattle, AnTT, formal verification, coding agents.
@@ -69,7 +70,7 @@ Conventional software engineering separates human-authored source repositories f
 
 A natural question follows: \emph{can a deployed native executable carry a compact, seekable, lazily unfoldable, content-addressed representation of its own semantics---and even its formal proofs---so that an AI agent can inspect, verify, and rebuild it directly from the binary without sacrificing native execution speed?}
 
-Our primary contribution is the \textbf{self-carrying chromatin container}: a format- and language-agnostic binary container architecture modeled on eukaryotic chromatin packing. Rather than storing one monolithic compressed source tarball, a chromatin container separates a compact, seekable interface index (\texttt{karyon.idx}) from independently compressed per-function source slices (\texttt{karyon.ast}), an optional formal proof section (\texttt{karyon.proof}), and runtime-plane integrity provenance (\texttt{karyon.prov}) inside non-loadable auxiliary storage ignored by the OS or VM loader. While our native reference implementation targets Linux \textbf{ELF64} (via \texttt{SHF\_ALLOC}-free sections) and our interactive web implementation targets \textbf{WebAssembly} (via custom sections), the container model binds directly to \textbf{PE/COFF} on Windows and \textbf{Mach-O} on macOS/iOS as well.
+Our primary contribution is the \textbf{self-carrying chromatin container}: a format- and language-agnostic binary container architecture modeled on eukaryotic chromatin packing. Rather than storing one monolithic compressed source tarball, a chromatin container separates a compact, seekable interface index (\texttt{karyon.idx}) from independently compressed per-function source slices (\texttt{karyon.ast}), runtime-plane integrity provenance (\texttt{karyon.prov}), an optional formal proof section (\texttt{karyon.proof}), and an optional regeneratable semantic routing cache (\texttt{karyon.sem}) inside non-loadable auxiliary storage ignored by the OS or VM loader. While our native reference implementation targets Linux \textbf{ELF64} (via \texttt{SHF\_ALLOC}-free sections) and our interactive web implementation targets \textbf{WebAssembly} (via custom sections), the container model binds directly to \textbf{PE/COFF} on Windows and \textbf{Mach-O} on macOS/iOS as well.
 
 To explain, implement, and benchmark every mechanism of this container cleanly without first modifying a production compiler frontend, we built \textbf{Karyon} (Greek: \emph{nucleus}) as a minimal reference/toy systems language and $2{,}266$-line Python/LLVM prototype (MIT-licensed open source at \url{https://github.com/originsec/chromatin_karyon}). Crucially, the container design does not require adopting a toy language: we apply the same logical container model directly to memory-safe \textbf{Rust} (\texttt{rustc -C opt-level=3} and multi-crate \texttt{cargo} workspaces) and to companion proof modules from \textbf{Anthropic's Rattle/AnTT} stack~\cite{rattle2026}, showing that AI agents inspect and patch in the binary's \emph{native} language rather than Karyon. We deliberately separate \emph{verified properties} from \emph{limitations}: Karyon itself is \textbf{not memory-safe} (raw buffers lack bounds and lifetime checks), self-contained digests detect drift rather than proving compiler correspondence or authenticating untrusted artifacts without an externally trusted signature, our live agent evaluation is a small feasibility demonstration, and our Rattle/AnTT prototype checks companion \texttt{.antt} models and theorems with Anthropic's real \texttt{antt} binary while compiling contract-stripped \texttt{.rt} bodies via \texttt{rustc} (without proving source-to-model equivalence).
 
@@ -103,7 +104,7 @@ Slim Binaries~\cite{franz1997slim} & $\times$ & Load-time & $\checkmark$ & Types
 SafeTSA~\cite{amme2001safetsa} & $\times$ & JIT/AOT & $\checkmark$ & Types & Typed SSA & $\times$ \\
 TAL~\cite{morrisett1998tal} & $\times$ & $\checkmark$ & $\checkmark$ & Typed asm & Type annotations & $\times$ \\
 PCC~\cite{necula1996safe,necula1997pcc} & $\times$ & $\checkmark$ & $\checkmark$ & Formal proof & Proof object & $\times$ \\
-WebAssembly~\cite{haas2017wasm} & $\times$ & JIT/AOT & $\checkmark$ & Types & Custom sections & $\times$ \\
+WebAssembly~\cite{haas2017wasm} & $\times$ & JIT/AOT & Sandbox (*) & Types & Custom sections & $\times$ \\
 Unison~\cite{unison2024} & $\checkmark$ & Exp.\ (GC) & $\checkmark$ & Abilities & $\times$ (ext.\ DB) & UCM \\
 Koka~\cite{leijen2017koka} & $\times$ & $\checkmark$ & $\checkmark$ & Alg.\ effects & $\times$ & $\times$ \\
 MoonBit~\cite{fei2024moonbit} & $\times$ & $\checkmark$ & $\checkmark$ & Types/errors & $\times$ & \texttt{.mbti} \\
@@ -118,9 +119,11 @@ MakeCode / Portable PDB~\cite{makecode2024,portablepdb} & $\times$ & Firmware/IL
 \bottomrule
 \end{tabular}%
 }
+\vspace{2pt}
+{\footnotesize (*)~WebAssembly sandboxes linear-memory boundaries; intra-memory buffer bounds and lifetime safety depend on the source language.}
 \end{table}
 
-\paragraph{Mobile Code, Typed IRs, and Self-Carrying Binaries.} \emph{Slim Binaries}~\cite{franz1997slim} pioneered shipping compressed, portable ASTs compiled at load time; \emph{SafeTSA}~\cite{amme2001safetsa} refined this idea into type-safe SSA form. \emph{Proof-Carrying Code} (PCC)~\cite{necula1996safe,necula1997pcc} attaches explicit machine-checkable proof objects to native code (enforcing whichever safety policy the proof checker specifies), whereas \emph{Typed Assembly Language} (TAL)~\cite{morrisett1998tal} encodes type and memory safety directly inside a typed assembly type system---both providing load-time guarantees far stronger than Karyon's unchecked buffers. \emph{WebAssembly}~\cite{haas2017wasm} (Community Group formed~2015; foundational PLDI~2017 paper; W3C Recommendation~2019) provides portable binaries with linear-memory boundary sandboxing and arbitrary custom sections (while leaving intra-memory guest buffer bounds and lifetimes to the source language). On native ELF/Mach-O/PE targets, several close precedents already embed program representations or source directly inside compiled artifacts: Lattner and Adve~\cite{lattner2004llvm} (§3.4) proposed embedding full LLVM bitcode inside linked executables for lifelong analysis and re-optimization; \textbf{GCC fat LTO objects}~\cite{gcclto} pack native machine code, IR, compiler flags, call graphs, summaries, and individually retrievable function bodies into one object file (for linker/compiler consumption rather than editable source in distributed release binaries); \textbf{Scala~3 TASTy}~\cite{scala3tasty} and \textbf{Clang serialized ASTs}~\cite{clangpch} persist typed or lazily deserialized compiler ASTs; \textbf{Cosmopolitan APE}~\cite{tunney2020ape} fuses native executables with ZIP archives (explicitly noting embedded compressed source); \textbf{Microsoft MakeCode / micro:bit}~\cite{makecode2024} embed compressed source projects in compiled firmware for editor round-tripping; \textbf{.NET Portable PDBs}~\cite{portablepdb} embed compressed source documents, checksums, and build flags; LLVM's \texttt{-gembed-source} vendor extension to DWARF~5~\cite{dwarf5} (standardized for DWARF~6~\cite{dwarf6embed}) embeds raw source text inside \texttt{.debug\_line\_str}; Erlang's \texttt{BEAM} format~\cite{erlangbeam} carries \texttt{abstract\_code} chunks; and SLSA~\cite{slsa2023} standardizes build provenance. For scalable indexed access and compressed random reads, GDB symbol indexes, LLVM ThinLTO module summaries~\cite{johnson2017thinlto}, the Zstandard seekable frame format~\cite{zstdseekable}, and RocksDB partitioned indexes and filters~\cite{rocksdbpartitioned} each address related startup and selectivity problems. On the agent-navigation side, Aider repo maps~\cite{aiderrepomap}, RepoGraph~\cite{ouyang2024repograph}, and CodexGraph~\cite{liu2024codexgraph} provide token-budgeted graph views over checked-out source repositories, while recent work~\cite{binarymetadata2026} embeds compiler metadata into binaries to make disassembly decidable. None of the individual primitives are new; our contribution is an engineering synthesis combining a directly executable native release binary, independently addressable lossless per-function source slices in the original implementation language, a compact sharded call-graph and filter index for selective agent retrieval, a clean split between the signed exact representation and a replaceable approximate routing cache, and an offline inspect-patch-rebuild workflow.
+\paragraph{Mobile Code, Typed IRs, and Self-Carrying Binaries.} \emph{Slim Binaries}~\cite{franz1997slim} pioneered shipping compressed, portable ASTs compiled at load time; \emph{SafeTSA}~\cite{amme2001safetsa} refined this idea into type-safe SSA form. \emph{Proof-Carrying Code} (PCC)~\cite{necula1996safe,necula1997pcc} attaches explicit machine-checkable proof objects to native code (enforcing whichever safety policy the proof checker specifies), whereas \emph{Typed Assembly Language} (TAL)~\cite{morrisett1998tal} encodes type and memory safety directly inside a typed assembly type system---both providing load-time guarantees far stronger than Karyon's unchecked buffers. \emph{WebAssembly}~\cite{haas2017wasm} (Community Group formed~2015; foundational PLDI~2017 paper; W3C Recommendation~2019) provides portable binaries with linear-memory boundary sandboxing and arbitrary custom sections (while leaving intra-memory guest buffer bounds and lifetimes to the source language). On native ELF/Mach-O/PE targets, several close precedents already embed program representations or source directly inside compiled artifacts: Lattner and Adve~\cite{lattner2004llvm} (\S3.4) proposed embedding full LLVM bitcode inside linked executables for lifelong analysis and re-optimization; \textbf{GCC fat LTO objects}~\cite{gcclto} pack native machine code, IR, compiler flags, call graphs, summaries, and individually retrievable function bodies into one object file (for linker/compiler consumption rather than editable source in distributed release binaries); \textbf{Scala~3 TASTy}~\cite{scala3tasty} and \textbf{Clang serialized ASTs}~\cite{clangpch} persist typed or lazily deserialized compiler ASTs; \textbf{Cosmopolitan APE}~\cite{tunney2020ape} fuses native executables with ZIP archives (explicitly noting embedded compressed source); \textbf{Microsoft MakeCode / micro:bit}~\cite{makecode2024} embed compressed source projects in compiled firmware for editor round-tripping; \textbf{.NET Portable PDBs}~\cite{portablepdb} embed compressed source documents, checksums, and build flags; LLVM's \texttt{-gembed-source} vendor extension to DWARF~5~\cite{dwarf5} (standardized for DWARF~6~\cite{dwarf6embed}) embeds raw source text inside \texttt{.debug\_line\_str}; Erlang's \texttt{BEAM} format~\cite{erlangbeam} carries \texttt{abstract\_code} chunks; and SLSA~\cite{slsa2023} standardizes build provenance. For scalable indexed access and compressed random reads, GDB symbol indexes, LLVM ThinLTO module summaries~\cite{johnson2017thinlto}, the Zstandard seekable frame format~\cite{zstdseekable}, and RocksDB partitioned indexes and filters~\cite{rocksdbpartitioned} each address related startup and selectivity problems. On the agent-navigation side, Aider repo maps~\cite{aiderrepomap}, RepoGraph~\cite{ouyang2024repograph}, and CodexGraph~\cite{liu2024codexgraph} provide token-budgeted graph views over checked-out source repositories, while recent work~\cite{binarymetadata2026} embeds compiler metadata into binaries to make disassembly decidable. None of the individual primitives are new; our contribution is an engineering synthesis combining a directly executable native release binary, independently addressable lossless per-function source slices in the original implementation language, a compact sharded call-graph and filter index for selective agent retrieval, a clean split between the signed exact representation and a replaceable approximate routing cache, and an offline inspect-patch-rebuild workflow.
 
 \paragraph{Content-Addressed Code and Projectional Views.} Unison~\cite{unison2024} (a garbage-collected language with an experimental native backend) identifies immutable AST definitions by content hash in an external database; Maziarz et al.~\cite{maziarz2021hashing} formalized efficient hashing modulo alpha-equivalence. Karyon applies alpha-normalized 256-bit hashing (with Tarjan SCC cycle hashing) inside the compiled binary itself. Treating human-readable syntax as a deterministic view projected over canonical structure follows structure-editing systems such as Hazel~\cite{omar2019hazel}.
 
@@ -141,29 +144,28 @@ Our primary contribution is a \textbf{format- and language-agnostic} binary cont
 
 \subsection{Format-Agnostic Model and Cross-Format Bindings}
 
-Every self-carrying chromatin container stores three mandatory logical sections---\texttt{karyon.idx}, \texttt{karyon.ast}, and \texttt{karyon.prov}---plus an optional fourth section, \texttt{karyon.proof}, alongside the executable's standard loadable runtime plane. Table~\ref{tab:format_bindings} specifies how the exact same four logical payloads bind cleanly across the four dominant executable formats without modifying OS kernels or language runtimes.
+Every self-carrying chromatin container stores three mandatory logical sections---\texttt{karyon.idx}, \texttt{karyon.ast}, and \texttt{karyon.prov}---plus two optional sections, \texttt{karyon.proof} and \texttt{karyon.sem}, alongside the executable's standard loadable runtime plane. Table~\ref{tab:format_bindings} specifies how the exact same five logical payloads bind cleanly across the four dominant executable formats without modifying OS kernels or language runtimes.
 
 \begin{table}[t]
 \centering
-\caption{Format-agnostic chromatin container bindings across executable formats. Every binding guarantees zero runtime virtual-memory/RAM overhead for the embedded chromatin plane.}
+\caption{Format-agnostic chromatin container bindings across executable formats (three mandatory + two optional logical sections). Every binding guarantees zero runtime virtual-memory/RAM overhead for the embedded chromatin plane.}
 \label{tab:format_bindings}
 \footnotesize
-\setlength{\tabcolsep}{4pt}
-\resizebox{\textwidth}{!}{%
-\begin{tabular}{@{}llllll@{}}
+\setlength{\tabcolsep}{4.5pt}
+\renewcommand{\arraystretch}{1.15}
+\begin{tabular}{@{}lp{1.75cm}p{4.10cm}p{2.35cm}p{2.95cm}p{1.90cm}@{}}
 \toprule
-\textbf{Format} & \textbf{Platform} & \textbf{Non-Loadable Mechanism} & \textbf{Loader Behavior} & \textbf{Signing / Strip Notes} & \textbf{Status} \\
+\textbf{Format} & \raggedright\textbf{Platform} & \raggedright\textbf{Non-Loadable Mechanism} & \raggedright\textbf{Loader Behavior} & \raggedright\textbf{Signing / Strip Notes} & \raggedright\textbf{Status}\tabularnewline
 \midrule
-\textbf{ELF64} & Linux, BSD, Android & Sections with \texttt{SHF\_ALLOC=0} (\texttt{sh\_addr=0}) & Ignored (outside \texttt{PT\_LOAD}) & GNU \texttt{strip} keeps; \texttt{llvm-strip} drops & Native ref.\ impl. \\
-\textbf{PE/COFF} & Windows x64/ARM64 & \texttt{IMAGE\_DIRECTORY\_ENTRY\_DEBUG} (\texttt{AddressOfRawData=0}) or non-mapped overlay & Never mapped into \texttt{SizeOfImage} & Covered by PE Authenticode when packed pre-sign & Architectural binding \\
-\textbf{Mach-O} & macOS, iOS & \texttt{LC\_NOTE} load commands (\texttt{data\_owner[16]}, \texttt{offset}, \texttt{size}) & Never mapped by \texttt{dyld}/XNU & Covered by Apple \texttt{codesign} (\texttt{LC\_CODE\_SIGNATURE}) & Architectural binding \\
-\textbf{WebAssembly} & Browser, WASI, edge & Custom Sections (\texttt{section id = 0}) & Ignored at instantiation per spec & Preserved across Wasm toolchains unless stripped & Live web impl. \\
+\textbf{ELF64} & \raggedright Linux, BSD, Android & \raggedright Sections with \texttt{SHF\_ALLOC=0} (\texttt{sh\_addr=0}) & \raggedright Ignored (outside \texttt{PT\_LOAD}) & \raggedright GNU \texttt{strip} keeps; \texttt{llvm-strip} drops & \raggedright Native ref.\ impl.\tabularnewline
+\textbf{PE/COFF} & \raggedright Windows x64/ARM64 & \raggedright\texttt{IMAGE\_DIRECTORY\_\allowbreak ENTRY\_DEBUG} (\texttt{AddressOfRawData=0}) or non-mapped overlay & \raggedright Never mapped into \texttt{SizeOfImage} & \raggedright Covered by PE Authenticode when packed pre-sign & \raggedright Architectural binding\tabularnewline
+\textbf{Mach-O} & \raggedright macOS, iOS & \raggedright\texttt{LC\_NOTE} load commands (\texttt{data\_owner[16]}, \texttt{offset}, \texttt{size}) & \raggedright Never mapped by \texttt{dyld}/XNU & \raggedright Covered by Apple \texttt{codesign} (\texttt{LC\_CODE\_\allowbreak SIGNATURE}) & \raggedright Architectural binding\tabularnewline
+\textbf{Wasm} & \raggedright Browser, WASI, edge & \raggedright Custom Sections (\texttt{section id = 0}) & \raggedright Ignored at instantiation per spec & \raggedright Preserved across Wasm toolchains unless stripped & \raggedright Live web impl.\tabularnewline
 \bottomrule
-\end{tabular}%
-}
+\end{tabular}
 \end{table}
 
-In our native Linux reference implementation (Figure~\ref{fig:elf}), after compilation by any compiler (LLVM, \texttt{rustc}, or a verified backend such as Rattle), the toolchain attaches \texttt{.karyon.idx}, \texttt{.karyon.ast}, \texttt{.karyon.prov}, and optional \texttt{.karyon.proof} via \texttt{objcopy} with flags \texttt{contents,readonly} (omitting \texttt{SHF\_ALLOC} so every section sits at virtual address \texttt{0x0}). Our live interactive browser compiler implements the WebAssembly Custom Section binding (\texttt{id = 0}) directly in JavaScript. For Windows PE/COFF, note that ordinary PE sections---even those marked \texttt{IMAGE\_SCN\_MEM\_DISCARDABLE}---occupy virtual address space in \texttt{SizeOfImage}, so true zero-VA/zero-RAM storage uses non-mapped debug-directory raw pointers (\texttt{AddressOfRawData = 0}, non-zero \texttt{PointerToRawData}) or a structured trailing overlay. For macOS/iOS Mach-O, all four logical names (\texttt{"karyon.idx"}, \texttt{"karyon.ast"}, \texttt{"karyon.proof"}, \texttt{"karyon.prov"}) fit natively inside \texttt{LC\_NOTE}'s 16-byte \texttt{data\_owner} field with direct file \texttt{(offset, size)} pointers.
+In our native Linux reference implementation (Figure~\ref{fig:elf}), after compilation by any compiler (LLVM, \texttt{rustc}, or a verified backend such as Rattle), the toolchain attaches \texttt{.karyon.idx}, \texttt{.karyon.ast}, \texttt{.karyon.prov}, and optional \texttt{.karyon.proof} and \texttt{.karyon.sem} via \texttt{objcopy} with flags \texttt{contents,readonly} (omitting \texttt{SHF\_ALLOC} so every section sits at virtual address \texttt{0x0}). Our live interactive browser compiler implements the WebAssembly Custom Section binding (\texttt{id = 0}) directly in JavaScript. For Windows PE/COFF, note that ordinary PE sections---even those marked \texttt{IMAGE\_SCN\_MEM\_DISCARDABLE}---occupy virtual address space in \texttt{SizeOfImage}, so true zero-VA/zero-RAM storage uses non-mapped debug-directory raw pointers (\texttt{AddressOfRawData = 0}, non-zero \texttt{PointerToRawData}) or a structured trailing overlay. For macOS/iOS Mach-O, all five logical names (\texttt{"karyon.idx"}, \texttt{"karyon.ast"}, \texttt{"karyon.proof"}, \texttt{"karyon.sem"}, \texttt{"karyon.prov"}) fit natively inside \texttt{LC\_NOTE}'s 16-byte \texttt{data\_owner} field with direct file \texttt{(offset, size)} pointers.
 
 \begin{figure}[t]
 \centering
@@ -171,10 +173,11 @@ In our native Linux reference implementation (Figure~\ref{fig:elf}), after compi
 \begin{tikzpicture}[
   font=\sffamily\footnotesize,
   >=Stealth,
-  hdr/.style={draw=black!60, fill=gray!14, minimum width=6.1cm, minimum height=0.60cm, align=center, rounded corners=1.5pt},
-  loadcell/.style={draw=blue!55!black, fill=blue!10, minimum width=1.96cm, minimum height=0.80cm, align=center, rounded corners=1.5pt},
-  ksec/.style={draw=orange!75!black, fill=orange!11, minimum width=6.1cm, minimum height=0.58cm, align=center, rounded corners=1.5pt},
-  psec/.style={draw=violet!70!black, fill=violet!10, minimum width=6.1cm, minimum height=0.58cm, align=center, rounded corners=1.5pt},
+  hdr/.style={draw=black!60, fill=gray!14, minimum width=6.4cm, minimum height=0.60cm, align=center, rounded corners=1.5pt},
+  loadcell/.style={draw=blue!55!black, fill=blue!10, minimum width=2.06cm, minimum height=0.80cm, align=center, rounded corners=1.5pt},
+  ksec/.style={draw=orange!75!black, fill=orange!11, minimum width=6.4cm, minimum height=0.56cm, align=center, rounded corners=1.5pt},
+  psec/.style={draw=violet!70!black, fill=violet!10, minimum width=6.4cm, minimum height=0.56cm, align=center, rounded corners=1.5pt},
+  ssec/.style={draw=teal!70!black, fill=teal!10, minimum width=6.4cm, minimum height=0.56cm, align=center, rounded corners=1.5pt},
   actor/.style={draw=black!65, fill=white, rounded corners=3pt, minimum width=3.35cm, minimum height=1.15cm, align=center, thick},
   osbox/.style={actor, draw=blue!60!black, fill=blue!5},
   aibox/.style={actor, draw=orange!75!black, fill=orange!5}
@@ -187,24 +190,25 @@ In our native Linux reference implementation (Figure~\ref{fig:elf}), after compi
 
   \node[draw=blue!55!black, dashed, rounded corners=2.5pt, inner sep=4pt, fit=(text)(rodata)(data)] (ptload) {};
 
-  \node[ksec, below=30pt of ptload] (kidx) {\texttt{.karyon.idx} \quad {\scriptsize Chromatin index (JSON / \texttt{KIDX}~v2)}};
-  \node[ksec, below=3pt of kidx]  (kast) {\texttt{.karyon.ast} \quad {\scriptsize Per-fn \texttt{zstd} source slices}};
+  \node[ksec, below=36pt of ptload] (kidx) {\texttt{.karyon.idx} \quad {\scriptsize Index (JSON / \texttt{KIDX}~v2--v3 sharded)}};
+  \node[ksec, below=3pt of kidx]  (kast) {\texttt{.karyon.ast} \quad {\scriptsize Per-fn \texttt{zstd} slices (\texttt{KAST} dict)}};
   \node[psec, below=3pt of kast]  (kprf) {\texttt{.karyon.proof} \quad {\scriptsize Optional \texttt{zstd} proof slices (AnTT)}};
-  \node[ksec, below=3pt of kprf]  (kprov) {\texttt{.karyon.prov} \quad {\scriptsize \texttt{SHF\_ALLOC} SHA-256 + Merkle roots}};
+  \node[ssec, below=3pt of kprf]  (ksem) {\texttt{.karyon.sem} \quad {\scriptsize Optional replaceable cache (\texttt{KSEM})}};
+  \node[ksec, below=3pt of ksem]  (kprov) {\texttt{.karyon.prov} \quad {\scriptsize \texttt{elf\_runtime\_sha256}, Merkle, opt.\ Ed25519}};
 
-  \node[draw=orange!75!black, dashed, rounded corners=2.5pt, inner sep=4pt, fit=(kidx)(kast)(kprf)(kprov)] (nonalloc) {};
+  \node[draw=orange!75!black, dashed, rounded corners=2.5pt, inner sep=4pt, fit=(kidx)(kast)(kprf)(ksem)(kprov)] (nonalloc) {};
 
   \node[font=\sffamily\scriptsize\bfseries, text=blue!60!black, rotate=90, anchor=south] (lblpt) at ([xshift=-3pt]ptload.west) {\texttt{PT\_LOAD}};
   \node[font=\sffamily\scriptsize\bfseries, text=orange!75!black, rotate=90, anchor=south] (lblna) at ([xshift=-3pt]nonalloc.west) {Non-\texttt{ALLOC} (\texttt{0x0})};
 
   \node[draw=black!70, thick, rounded corners=4pt, inner sep=8pt, fit=(elfhdr)(ptload)(nonalloc)(lblpt)(lblna),
-        label={[font=\sffamily\small\bfseries, yshift=2pt]above:Self-Carrying Chromatin Container (shown with ELF64 binding)}] (elfbox) {};
+        label={[font=\sffamily\small\bfseries, yshift=2pt]above:Self-Carrying Chromatin Container (Format 2.3, ELF64 binding)}] (elfbox) {};
 
-  \node[osbox, right=1.55cm of ptload] (osload) {\textbf{OS Kernel Loader}\\{\scriptsize \texttt{mmap} \texttt{PT\_LOAD} only}};
+  \node[osbox, right=1.85cm of ptload] (osload) {\textbf{OS Kernel Loader}\\{\scriptsize \texttt{mmap} \texttt{PT\_LOAD} only}};
   \node[osbox, right=0.85cm of osload] (proc) {\textbf{Process Memory}\\{\scriptsize Native AOT speed}\\{\scriptsize \textbf{0\,B} Container \texttt{PT\_LOAD}}};
 
-  \node[aibox, right=1.55cm of nonalloc, minimum height=1.45cm] (agent) {\textbf{AI Agent / CLI}\\{\scriptsize \texttt{os.pread} \texttt{.idx} (0.04\,ms)}\\{\scriptsize \texttt{unfold} 1 slice / \texttt{verify}}};
-  \node[aibox, right=0.85cm of agent, minimum height=1.45cm] (patch) {\textbf{Native Compiler + Prover}\\{\scriptsize \texttt{patch} in native lang}\\{\scriptsize Rebuild, prove \& repack}};
+  \node[aibox, right=1.85cm of nonalloc, minimum height=1.55cm] (agent) {\textbf{AI Agent / CLI}\\{\scriptsize \texttt{os.pread} \texttt{.idx} / \texttt{.sem}}\\{\scriptsize \texttt{unfold} 1 slice / \texttt{verify}}};
+  \node[aibox, right=0.85cm of agent, minimum height=1.55cm] (patch) {\textbf{Native Compiler + Prover}\\{\scriptsize \texttt{patch} in native lang}\\{\scriptsize Rebuild, prove \& repack}};
 
   \draw[->, very thick, blue!60!black] (ptload.east) -- (osload.west);
   \draw[->, very thick, blue!60!black] (osload.east) -- (proc.west);
@@ -213,9 +217,9 @@ In our native Linux reference implementation (Figure~\ref{fig:elf}), after compi
   \draw[->, very thick, orange!75!black] (agent.east) -- (patch.west);
 
   \path (ptload.south) -- coordinate (ymid) (nonalloc.north);
-  \draw[dotted, thick, black!40] ([xshift=0.55cm]elfbox.east |- ymid) -- ([xshift=0.15cm]proc.east |- ymid)
+  \draw[dotted, thick, black!40] ([xshift=0.35cm]elfbox.east |- ymid) -- ([xshift=0.15cm]proc.east |- ymid)
     node[pos=0.99, above, anchor=south east, font=\sffamily\scriptsize\itshape, text=blue!60!black] {Runtime execution plane}
-    node[pos=0.99, below, anchor=north east, font=\sffamily\scriptsize\itshape, text=orange!75!black] {Chromatin inspection, proof \& rebuild plane};
+    node[pos=0.99, below, anchor=north east, font=\sffamily\scriptsize\itshape, text=orange!75!black] {Chromatin inspection, routing, proof \& rebuild plane};
 
   \coordinate (loop_bot) at ([yshift=-0.65cm]elfbox.south);
   \draw[->, thick, dashed, orange!75!black]
@@ -224,7 +228,7 @@ In our native Linux reference implementation (Figure~\ref{fig:elf}), after compi
     -- (elfbox.south);
 \end{tikzpicture}%
 }
-\caption{Format-agnostic dual-plane Self-Carrying Chromatin Container layout, shown with our Linux ELF64 reference binding (the same four logical sections bind to PE/COFF non-mapped debug-directory/overlay regions, Mach-O \texttt{LC\_NOTE} commands, and WebAssembly custom sections; Table~\ref{tab:format_bindings}). The OS/VM loader maps only the runtime plane, while agent tools issue unbuffered random-access reads against non-loadable storage on disk to inspect interfaces, lazily unfold single slices, verify digests/proofs, and perform offline binary-to-binary rebuilds.}
+\caption{Format-agnostic dual-plane Self-Carrying Chromatin Container layout (Format~\texttt{2.3}), shown with our Linux ELF64 reference binding (the same three mandatory and two optional logical sections bind to PE/COFF non-mapped debug-directory/overlay regions, Mach-O \texttt{LC\_NOTE} commands, and WebAssembly custom sections; Table~\ref{tab:format_bindings}). The OS/VM loader maps only the runtime plane, while agent tools issue unbuffered random-access reads against non-loadable storage on disk to search via optional \texttt{.karyon.sem}, inspect sharded \texttt{KIDX}~v3 indexes, lazily unfold dictionary-folded \texttt{KAST} slices, verify loader-plane digests/Ed25519 signatures/proofs, and perform offline binary-to-binary rebuilds.}
 \label{fig:elf}
 \end{figure}
 
@@ -233,8 +237,9 @@ In our native Linux reference implementation (Figure~\ref{fig:elf}), after compi
 \begin{itemize}
   \item \textbf{\texttt{.karyon.idx} (Chromatin Interface Index, JSON or Compressed Binary \texttt{KIDX}~v2):} Stores container format version, source language identifier, module name, Merkle roots, item ordering, and per-function interface descriptors: symbol name, 256-bit content hash, parameter/return types, effect annotations or safety attributes (e.g., \texttt{\#[total]}, \texttt{unsafe}), \texttt{pre}/\texttt{post} or \texttt{requires}/\texttt{ensures} contracts, and exact byte-range pointers \texttt{(ast\_offset, ast\_zstd\_len)} into \texttt{.karyon.ast} (plus optional \texttt{(proof\_\allowbreak offset, proof\_\allowbreak zstd\_len)} pointers into \texttt{.karyon.proof}). An agent reads this index without decompressing any function bodies. In practice, the index must remain substantially smaller than the source it points to---both on disk and in rendered context tokens---otherwise reading the index itself consumes the context budget that chromatin folding is meant to save. While uncompressed JSON is convenient for 3--5 function prototypes (854--1,325\,B in Karyon kernels; 1,027--1,598\,B in Rust; 1,530\,B in Rattle+AnTT), repeated keys and 64-character hex hashes outgrow \texttt{.karyon.ast} on larger modules: on our 39-function, 22-extern \texttt{kterm} Wayland terminal emulator (Section~\ref{sec:eval}), raw JSON with call-graph edges reaches 16,260\,B vs.\ 9,668\,B for the entire \texttt{.karyon.ast} section. Format~\texttt{2.2-sys} therefore introduces \textbf{\texttt{KIDX}~v2}, a compact compressed binary index consisting of a 12-byte header (\texttt{"KIDX"}, version~2, \texttt{zstd -12} compression flag, uncompressed byte length) over a dense binary table (1-byte type tags, 1-byte effect bitmasks, raw 32-byte SHA-256 hashes, \texttt{uleb128} varints, and integer-indexed static call-graph adjacency lists). On \texttt{kterm}, \texttt{KIDX}~v2 shrinks \texttt{.karyon.idx} to \textbf{2,872\,B} ($5.66\times$ smaller than JSON and $3.37\times$ smaller than \texttt{.karyon.ast}), decodes via unbuffered \texttt{os.pread} in $0.225\,\text{ms}$ median, and stores the static call graph so inspection can be scoped to only the relevant neighborhood of a larger program.
   \item \textbf{\texttt{.karyon.ast} (Folded Per-Function Source Slices, \texttt{zstd -12}):} Concatenation of independently compressed single-frame \texttt{zstd} slices---one per function (plus an optional module preamble slice for imports/structs in languages like Rust and Rattle). Independent framing is the key departure from a monolithic \texttt{.src.zst} archive: any function can be randomly sought and decompressed without decompressing sibling functions.
-  \item \textbf{\texttt{.karyon.proof} (Optional Formal Proof Slices, \texttt{zstd -12}):} Concatenation of independently compressed single-frame \texttt{zstd} proof modules (e.g., AnTT \texttt{.antt} specification and proof terms in Section~\ref{sec:generalization}), enabling standalone proof re-verification directly from a deployed executable and proof-gated binary patching.
-  \item \textbf{\texttt{.karyon.prov} (Provenance and Integrity Digest, JSON):} Records format version (\texttt{2.1}, \texttt{2.1-rust}, \texttt{2.1-rattle}, or \texttt{2.2-sys}), source language, module name, AST and proof Merkle roots, a list-preserving SHA-256 section digest (\texttt{alloc\_\allowbreak sections\_\allowbreak sha256}) computed over every \texttt{SHF\_ALLOC} ELF section in section-table order (index, name, type, address, size, bytes), \texttt{target\_arch} (checked against ELF \texttt{e\_machine}), compiler version and flags, embedded byte counts, and an optional \texttt{snapshot\_uri} pointer for stripped or external-dependency builds. Under \texttt{-{}-no-embed}, \texttt{.karyon.ast} and \texttt{.karyon.idx} are omitted (note that \texttt{-{}-no-embed} does not strip native symbol tables or Tier-0 \texttt{.rodata} contract trap strings; full symbol confidentiality requires release builds plus symbol stripping).
+  \item \textbf{\texttt{.karyon.proof} (Optional Formal Proof Slices, \texttt{zstd -12}):} Concatenation of independently compressed single-frame \texttt{zstd} proof modules (e.g., AnTT \texttt{.antt} specification and proof terms in Section~\ref{sec:generalization}), enabling standalone proof re-verification directly from a deployed executable.
+  \item \textbf{\texttt{.karyon.sem} (Optional Regeneratable Semantic Routing Cache, \texttt{KSEM}):} Non-authoritative binary semantic fingerprints and structural MinHash sketches used to accelerate natural-language and similarity lookup on large binaries (Section~\ref{sec:scaling}); intentionally excluded from core provenance signing so it can be regenerated offline from lossless \texttt{.karyon.ast} without invalidating publisher signatures.
+  \item \textbf{\texttt{.karyon.prov} (Provenance and Integrity Digest, JSON):} Records format version (\texttt{2.1}, \texttt{2.1-rust}, \texttt{2.1-rattle}, \texttt{2.2-sys}, or \texttt{2.3-chromatin}), source language, module name, AST and proof Merkle roots, a list-preserving SHA-256 section digest (\texttt{alloc\_\allowbreak sections\_\allowbreak sha256}) computed over every \texttt{SHF\_ALLOC} ELF section in section-table order (index, name, type, address, size, bytes)---plus complete loader-plane \texttt{elf\_runtime\_sha256} and optional Ed25519 signature in Format~\texttt{2.3-chromatin} (Section~\ref{sec:signing})---\texttt{target\_arch} (checked against ELF \texttt{e\_machine}), compiler version and flags, embedded byte counts, and an optional \texttt{snapshot\_uri} pointer for stripped or external-dependency builds. Under \texttt{-{}-no-embed}, \texttt{.karyon.ast} and \texttt{.karyon.idx} are omitted (note that \texttt{-{}-no-embed} does not strip native symbol tables or Tier-0 \texttt{.rodata} contract trap strings; full symbol confidentiality requires release builds plus symbol stripping).
 \end{itemize}
 
 \subsection{Unbuffered Lazy Access Protocol and Integrity Verification}
@@ -255,7 +260,7 @@ A chromatin container exposes four language-agnostic CLI operations:
 As executables grow from small kernels to thousands or tens of thousands of functions, two scaling questions arise naturally: (1)~whether lossless \texttt{.karyon.ast} slices could be replaced by compact probabilistic or neural embedding representations to shrink disk footprint further, and (2)~how an agent locates the relevant function neighborhood without decompressing a multi-megabyte index.
 
 \paragraph{Why Lossless Canonical Storage Should Not Be Replaced by Embeddings.}
-Three concrete engineering facts argue against replacing lossless \texttt{.karyon.ast} with continuous embeddings, discrete VQ/RVQ codes, or lossy \texttt{.text}-conditioned reconstruction sketches:
+Three engineering constraints argue against replacing lossless \texttt{.karyon.ast} with continuous embeddings, discrete VQ/RVQ codes, or lossy \texttt{.text}-conditioned reconstruction sketches:
 \begin{enumerate}
   \item \textbf{Size and Exact-Constant Fidelity:} Across \texttt{kterm}'s 39 functions, lossless per-function \texttt{zstd -12} slices have a median size of 185\,B (min 42\,B, p90 533\,B, max 779\,B; across 15 Rust benchmark functions, median 124\,B, max 195\,B). A single half-precision dense embedding (\texttt{float16[768]} = 1,536\,B) is $8.3\times$ larger than \texttt{kterm}'s median lossless slice and larger than 100\% of both \texttt{kterm} and Rust functions, while multi-token soft prompts (16--131\,KB/fn) are two orders of magnitude larger and introduce an opaque steering surface inside untrusted binaries. Meanwhile, exact code contains arbitrary constants: for example, \texttt{kterm}'s \texttt{ansi16\_rgb} stores 16 unrestricted 24-bit RGB palette values ($2^{384}$ possible palettes), so no fixed 320-bit discrete code with a fixed decoder and no side information can cover that family losslessly.
   \item \textbf{Compiler Optimization Erases Per-Function Machine-Code Oracles:} Using \texttt{.text} as an execution/disassembly oracle plus a small semantic sketch breaks down under release optimization: compiling \texttt{kterm.krn} with \texttt{clang -O3 -march=native} leaves only 4 of 39 named function symbols in \texttt{.text} (\texttt{krn\_scroll\_up\_region}, \texttt{krn\_render\_cell}, \texttt{krn\_render\_frame}, \texttt{main}), and all helpers in \texttt{sieve}, \texttt{mandelbrot}, and \texttt{matmul} disappear into \texttt{main}.
@@ -275,8 +280,8 @@ Rather than making the stored genome lossy, our scaled container profile (\textt
 
 Self-contained digests detect accidental corruption and partial tampering, but do not authenticate \emph{who} produced a binary: an adversary who replaces both \texttt{.text} and \texttt{.karyon.prov}/\texttt{.karyon.ast} passes unsigned consistency checks. Our scaled container implementation therefore provides two security extensions:
 \begin{enumerate}
-  \item \textbf{Complete Loader-Plane Digest (\texttt{elf\_runtime\_sha256}):} In addition to \texttt{alloc\_sections\_sha256}, \texttt{verify} computes \texttt{elf\_runtime\_sha256} over the 64-byte ELF64 header (masking \emph{only} the three section-header-table fields \texttt{e\_shoff}, \texttt{e\_shnum}, \texttt{e\_shstrndx} updated by \texttt{objcopy}), the complete ordered Program Header Table (all entries, including \texttt{PT\_LOAD}, \texttt{PT\_INTERP}, \texttt{PT\_DYNAMIC}, \texttt{PT\_GNU\_PROPERTY}, \texttt{PT\_GNU\_STACK}, and \texttt{PT\_GNU\_RELRO}), and every file-backed byte of every \texttt{PT\_LOAD} segment including inter-section gaps, while asserting strict outside-\texttt{PT\_LOAD} placement for every \texttt{.karyon.*} section.
-  \item \textbf{Optional Ed25519 Provenance Signing (\texttt{karyon.prov.sig.v2}):} Using RFC~8032 Ed25519~\cite{rfc8032}, a publisher or CI builder can attach an optional \texttt{"signature"} object in \texttt{.karyon.prov} over a domain-separated canonical JSON subset covering \texttt{elf\_runtime\_sha256}, \texttt{alloc\_sections\_sha256}, \texttt{idx\_sha256}, \texttt{ast\_sha256}, \texttt{ast\_dict\_sha256}, \texttt{preamble\_sha256}, \texttt{merkle\_root}, \texttt{profile}, \texttt{language}, \texttt{module}, \texttt{target\_arch}, \texttt{num\_fns}, and \texttt{ast\_raw\_bytes}. When a caller supplies a trusted public key (\texttt{verify -{}-pubkey}), the verifier authenticates the bounded manifest and raw section digests \emph{before} decompressing any untrusted \texttt{zstd} frames.
+  \item \textbf{Complete Loader-Plane Digest (\texttt{elf\_runtime\_\allowbreak sha256}):} In addition to \texttt{alloc\_sections\_\allowbreak sha256}, \texttt{verify} computes \texttt{elf\_runtime\_\allowbreak sha256} over the 64-byte ELF64 header (masking \emph{only} the three section-header-table fields \texttt{e\_shoff}, \texttt{e\_shnum}, \texttt{e\_shstrndx} updated by \texttt{objcopy}), the complete ordered Program Header Table (all entries, including \texttt{PT\_LOAD}, \texttt{PT\_INTERP}, \texttt{PT\_DYNAMIC}, \texttt{PT\_GNU\_PROPERTY}, \texttt{PT\_GNU\_STACK}, and \texttt{PT\_GNU\_RELRO}), and every file-backed byte of every \texttt{PT\_LOAD} segment including inter-section gaps, while asserting strict outside-\texttt{PT\_LOAD} placement for every \texttt{.karyon.*} section.
+  \item \textbf{Optional Ed25519 Provenance Signing (\texttt{karyon.prov.\allowbreak sig.v2}):} Using RFC~8032 Ed25519~\cite{rfc8032}, a publisher or CI builder can attach an optional \texttt{"signature"} object in \texttt{.karyon.prov} over a domain-separated canonical JSON subset covering \texttt{elf\_runtime\_\allowbreak sha256}, \texttt{alloc\_sections\_\allowbreak sha256}, \texttt{idx\_\allowbreak sha256}, \texttt{ast\_\allowbreak sha256}, \texttt{ast\_dict\_\allowbreak sha256}, \texttt{preamble\_\allowbreak sha256}, \texttt{merkle\_\allowbreak root}, \texttt{profile}, \texttt{language}, \texttt{module}, \texttt{target\_\allowbreak arch}, \texttt{num\_fns}, and \texttt{ast\_raw\_\allowbreak bytes}. When a caller supplies a trusted public key (\texttt{verify -{}-pubkey}), the verifier authenticates the bounded manifest and raw section digests \emph{before} decompressing any untrusted \texttt{zstd} frames.
 \end{enumerate}
 
 \paragraph{What Provenance Signing Gains---and What It Does Not Prove.}
@@ -290,7 +295,7 @@ To study and benchmark every mechanism of self-carrying chromatin containers in 
 
 \subsection{Grammar, Static Semantics, and Unchecked Behaviors}
 
-Karyon uses an unambiguous prefix S-expression grammar whose LLM-ready specification fits in 1,018 real BPE tokens (Appendix~\ref{app:spec}):
+Karyon uses an unambiguous prefix S-expression grammar whose core LLM-ready specification fits in 1,018 input BPE tokens (1,274 input BPE tokens in Appendix~\ref{app:spec} including the \texttt{ksc.py} systems extensions):
 \begin{align*}
 \text{module} &\;::=\; \texttt{(mod}\;\mathit{id}\;\text{fn}^+\texttt{)} \\
 \text{fn} &\;::=\; \texttt{(fn}\;\mathit{id}\;\texttt{(}(\mathit{id}\;\tau_{\text{val}})^*\texttt{)}\;\tau\;\texttt{(}\varepsilon^*\texttt{)}\;\text{contract}^*\;e^+\texttt{)} \\
@@ -400,7 +405,7 @@ During \texttt{build}, the compiler re-parses its own serialized canonical paylo
 \section{Controlled Evaluation via the Karyon Reference Vehicle}
 \label{sec:eval}
 
-We evaluate Karyon on an AMD Ryzen~9 7900X (\texttt{x86\_64}, Linux~7.3.6, glibc~2.44) with \texttt{clang 23.1.5}, \texttt{rustc 1.97.1}, \texttt{Node.js v26.13.1}, and \texttt{Python 3.14.10} across three compute kernels verified for exact matching printed outputs across all 11 targets per benchmark: \texttt{sieve} ($N=5\times 10^6$, output \texttt{348513}, 3 functions), \texttt{mandelbrot} ($800\times 800$, 200 iterations, output \texttt{108635}, 3 functions), and \texttt{matmul} ($240\times 240$ dense \texttt{f64} checksum, output \texttt{3382138.612070}, 5 functions). Runtime numbers report medians and interquartile ranges (IQR) over $N=30$ runs for Karyon Tier~1 packed/clean, $N=15$ for other native and V8 targets (separating Node's $19.47\,\text{ms}$ empty startup), and $N=3$ for Python; compile times report medians over $N=5$ warm-cache builds (Karyon in-process \texttt{build\_binary()} vs.\ external \texttt{clang}/\texttt{rustc} subprocesses). Real BPE token counts are measured using \texttt{llama-tokenize} (\texttt{llama.cpp} b12632) with a 151,936-vocabulary \texttt{qwen2}-pretokenizer BPE model (\texttt{humanizer-mini-14b-\allowbreak Q4\_K\_M.gguf}).
+We evaluate Karyon on an AMD Ryzen~9 7900X (\texttt{x86\_64}, Linux~7.3.6, glibc~2.44) with \texttt{clang 23.1.5}, \texttt{rustc 1.97.1}, \texttt{Node.js v26.13.1}, and \texttt{Python 3.14.10} across three compute kernels verified for exact matching printed outputs across all 11 targets per benchmark: \texttt{sieve} ($N=5\times 10^6$, output \texttt{348513}, 3 functions), \texttt{mandelbrot} ($800\times 800$, 200 iterations, output \texttt{108635}, 3 functions), and \texttt{matmul} ($240\times 240$ dense \texttt{f64} checksum, output \texttt{3382138.612070}, 5 functions). Runtime numbers report medians and interquartile ranges (IQR) over $N=30$ runs for Karyon Tier~1 packed/clean, $N=15$ for other native and V8 targets (separating Node's $19.47\,\text{ms}$ empty startup), and $N=3$ for Python; compile times report medians over $N=5$ warm-cache builds (Karyon in-process \texttt{build\_binary()} vs.\ external \texttt{clang}/\texttt{rustc} subprocesses). All reported token metrics are \textbf{input BPE tokens} (context-window tokens required to read each representation, excluding model output or reasoning tokens), measured using the standard Qwen2 151,936-vocabulary BPE tokenizer via \texttt{llama-tokenize} (\texttt{llama.cpp} b12632; exact harness recorded in the repository) and evaluating the deployed-binary setting where no external source checkout is present on disk.
 
 \subsection{Runtime Speed, Ablations, and Compile/Inspection Latency}
 
@@ -443,7 +448,7 @@ Table~\ref{tab:perf} highlights four findings:
 
 \begin{table}[t]
 \centering
-\caption{Real 151,936-vocab BPE token counts (\texttt{llama-tokenize}) and ELF64 disk footprint (bytes). Bold marks the smallest full-source token count and smallest agent index in each row. Minified C preserves preprocessor directives and passes \texttt{clang -fsyntax-only}.}
+\caption{Input BPE token counts (Qwen2 151,936-vocab tokenizer via \texttt{llama-tokenize}) and ELF64 disk footprint (bytes). Bold marks the smallest full-source token count and smallest agent index in each row.}
 \label{tab:tokens}
 \footnotesize
 \setlength{\tabcolsep}{3.5pt}
@@ -463,7 +468,7 @@ Table~\ref{tab:perf} highlights four findings:
 }
 \end{table}
 
-Measuring with a real 151,936-vocab BPE tokenizer yields three concrete findings (Table~\ref{tab:tokens}):
+Measuring with the Qwen2 151,936-vocab BPE tokenizer highlights three patterns (Table~\ref{tab:tokens}):
 \begin{itemize}
   \item \textbf{Token Cost of Karyon Source on This Tokenizer:} Under this single 151,936-entry BPE vocabulary, formatted Karyon source uses \emph{more} tokens than Rust, JS, and Python on all three benchmarks (and slightly more than C on \texttt{sieve} and \texttt{mandelbrot}); note also that our Karyon files include explicit effect sets and \texttt{pre}/\texttt{post} contracts absent from the baseline files.
   \item \textbf{Interface Folding vs.\ Non-Duplicated Disassembly:} With \texttt{internal} linkage on \texttt{krn\_main} eliminating duplicate functions in \texttt{.text}, Karyon's \texttt{inspect -{}-agent} view requires 117--202 BPE tokens---$2.2\times$--$2.5\times$ smaller than full Karyon source and $15.8\times$--$70.8\times$ smaller than Karyon \texttt{x86\_64} disassembly ($2{,}471$--$14{,}306$ tokens; C disassembly is $2{,}805$--$14{,}306$).
@@ -501,7 +506,7 @@ Karyon (\texttt{bench/sieve.krn}, formatted) & 628 & 628 & 254 & 0.40 \\
 
 Although APL and Jelly compress short array idioms dramatically in BPE tokens, four structural properties limit character-level syntax golfing for AI systems engineering:
 \begin{enumerate}
-  \item \textbf{Reduced Static Error Detection:} In dynamically typed, tacit APL/J or Jelly, many single-symbol edits (e.g., swapping operators or primitives) still parse and run, silently returning the wrong answer without static type or effect rejection. Even strongly typed languages still allow 1-token semantic slips (Section~\ref{sec:eval}), but stripping static declarations removes deterministic checks that reject structural hallucinations before execution.
+  \item \textbf{Reduced Static Error Detection:} In dynamically typed, tacit APL/J or Jelly, many single-symbol edits (e.g., swapping operators or primitives) still parse and run, silently returning the wrong answer without static type or effect rejection. Even strongly typed languages still allow 1-token semantic slips (Section~\ref{sec:mutation}), but stripping static declarations removes deterministic checks that reject structural hallucinations before execution.
   \item \textbf{BPE Tokenizer Friction:} Across the tokenized snippets above, Unicode-heavy array code averages $0.81$--$1.00$ BPE tokens per character (versus $0.32$--$0.40$ for ASCII-heavy Rust, C, and Karyon), while packing implicit argument routing, rank polymorphism, and array broadcasting into denser tokens.
   \item \textbf{Fixed Codebook vs.\ General Systems Compression:} Jelly's two-character \texttt{\AE R} primitive is short only because its codepage hardcodes ``primes up to $n$.'' That wins puzzle golf, but does not compress irregular systems software---such as a Wayland terminal emulator (\texttt{kterm}), a TLS state machine, or a Linux PTY/C-ABI driver.
   \item \textbf{Runtime and Systems Mismatch:} Classic APL and Jelly are dynamically typed, array-oriented, and predominantly interpreted (or rely on specialized array compilers that target pure array kernels rather than explicit memory layout, C-ABI FFI, or OS event loops).
@@ -518,6 +523,7 @@ This separates two orthogonal levers. APL and Jelly attack \textbf{horizontal (c
 One lesson from APL \emph{does} belong in AI-era systems languages---not cryptic glyphs or tacit golf, but the \textbf{high-level, statically typed bulk array primitives} pioneered by compiled APL descendants such as \textbf{Futhark}~\cite{henriksen2017futhark}, \textbf{Dex}~\cite{paszke2021dex}, \textbf{Halide}~\cite{ragankelley2013halide}, and \textbf{Triton}~\cite{tillet2019triton}. Writing a single typed bulk operation (\texttt{dot}, \texttt{map}, \texttt{reduce}, \texttt{scan}) instead of a 12-line manual \texttt{for}-loop saves tokens, eliminates off-by-one loop indexing bugs, and lowers cleanly to SIMD and LLVM---provided the primitives remain ASCII/BPE-friendly, statically typed, and effect-checked so the compiler preserves its error-detecting parity bits.
 
 \subsection{Exhaustive 132-Mutant Fault-Injection Study}
+\label{sec:mutation}
 
 We exhaustively enumerated all 132 distinct single-site mutants generated by our mutation operators across all three benchmarks (no sampling with replacement)---including three realistic structural slip sub-classes (\texttt{set}$\to$\texttt{let} shadowing, use-site variable swaps \texttt{zr}$\to$\texttt{zi} and \texttt{cr}$\to$\texttt{ci}, and effect widening)---and executed all 44 semantic operator mutants under Tier~0 on reduced inputs (\texttt{sieve} $N=1{,}000$, \texttt{mandelbrot} $60\times 60\times 50$, \texttt{matmul} $16\times 16$; $1.5\,\text{s}$ timeout; Table~\ref{tab:mutation}). Note that classes 1--3 violate static checker rules by construction, and some semantic mutants access out-of-bounds memory under Karyon's unchecked buffers.
 
@@ -551,37 +557,56 @@ The results delineate Karyon's static boundary honestly:
 \subsection{Dictionary Folding, Sharded Indexing, and Large-Scale Stress Evaluation}
 \label{sec:scale_eval}
 
-To evaluate the scaling architecture of Section~\ref{sec:scaling} honestly without conflating compiled programs and storage stress fixtures, we benchmarked three distinct workloads in \texttt{chromatin\_scale/bench\_scale.py} (Table~\ref{tab:scale_eval}): (1)~a real-source storage fixture attaching the real 39-function \texttt{kterm.krn} module to a minimal ELF64 host under strict \texttt{profile="karyon"} re-verification (measuring Format~\texttt{2.3} container sizing and verification over real source, distinct from the runnable compiled 71.6\,KB \texttt{kterm} binary); (2)~an independent real-code diversity control of 1,000 genuinely distinct Python~3.14 standard-library top-level functions (680,405 raw bytes, zero cloning); and (3)~synthetic ELF64 stress fixtures attaching 1,000, 10,000, and 50,000 source records derived from \texttt{kterm} templates to a minimal \texttt{x86\_64} ELF64 binary. Every monolithic \texttt{KIDX}~v2 baseline uses real advancing slice offsets and the same \texttt{zstd} level as the sharded row; \texttt{Full 2.3} reports the sum of the three payload sections (\texttt{Dict KAST + Sharded KIDX + KSEM}, excluding \texttt{.karyon.prov} and ELF section-header overhead).
+To evaluate the scaling architecture of Section~\ref{sec:scaling} honestly without conflating compiled programs and storage stress fixtures, we benchmarked three distinct workloads in \texttt{chromatin\_scale/\allowbreak bench\_scale.py} (Table~\ref{tab:scale_eval}): (1)~a real-source storage fixture attaching the real 39-function \texttt{kterm.krn} module to a minimal ELF64 host under strict \texttt{profile="karyon"} re-verification (measuring Format~\texttt{2.3} container sizing and verification over real source, distinct from the runnable compiled 71.6\,KB \texttt{kterm} binary); (2)~an independent real-code diversity control of 1,000 genuinely distinct Python~3.14 standard-library top-level functions (680,405 raw bytes, zero cloning); and (3)~synthetic ELF64 stress fixtures attaching 1,000, 10,000, and 50,000 source records derived from \texttt{kterm} templates to a minimal \texttt{x86\_64} ELF64 binary. Every monolithic \texttt{KIDX}~v2 baseline uses real advancing slice offsets and the same \texttt{zstd} level as the sharded row; \texttt{Full 2.3} reports the sum of the three payload sections (\texttt{Dict KAST + Sharded KIDX + KSEM}, excluding \texttt{.karyon.prov} and ELF section-header overhead).
 
 \begin{table}[t]
 \centering
 \caption{Level-matched evaluation of dictionary-folded \texttt{KAST}, sharded \texttt{KIDX}~v3, and optional \texttt{.karyon.sem} across the real-source \texttt{kterm} storage fixture, 1,000 distinct Python~3.14 stdlib functions (codec control), and synthetic ELF64 scale stress fixtures (warm local medians, AMD Ryzen~9 7900X). \emph{Note:} \texttt{Full 2.3} sums \texttt{KAST + KIDX + KSEM} payload sections; all rows attach source records to a minimal ELF64 host to isolate index/filter/scan scaling.}
 \label{tab:scale_eval}
 \footnotesize
+\setlength{\tabcolsep}{4pt}
 \resizebox{\textwidth}{!}{%
-\begin{tabular}{@{}lrrrrrrrrrr@{}}
+\begin{tabular}{@{}lrrrrrrr@{}}
 \toprule
-\textbf{Workload (zstd lvl)} & \textbf{Plain AST} & \textbf{Dict KAST} & \textbf{Mono KIDX} & \textbf{Sharded KIDX} & \textbf{KSEM} & \textbf{Mono+Plain} & \textbf{Mono+KAST} & \textbf{Full 2.3} & \textbf{Mono dec / 1-shd} & \textbf{Hamming / Search} \\
+\multicolumn{8}{@{}l}{\textbf{Panel A: Container Payload Footprint (Level-Matched \texttt{zstd})}} \\
 \midrule
-\texttt{kterm} src fixture (39 fns, L12) & 9,668\,B & 7,345\,B (-24.0\%) & 2,872\,B & 6,525\,B & 1,969\,B & 12,540\,B & 10,217\,B & 15,839\,B & --- / 0.58\,ms (a) & --- / 0.89\,ms \\
-Python stdlib (1k distinct, L12) & 301,949\,B & 236,629\,B (-21.6\%) (b) & --- & --- & --- & --- & --- & --- & --- & --- \\
+\textbf{Workload (zstd)} & \textbf{Plain AST} & \textbf{Dict KAST} & \textbf{Mono KIDX} & \textbf{Shard.\ KIDX} & \textbf{KSEM} & \textbf{Mono+KAST} & \textbf{Full 2.3} \\
 \midrule
-Synth.\ fixture (1k rec., L12) & 245,152\,B & 166,431\,B (-32.1\%) & 50,382\,B & 95,901\,B & 48,097\,B & 295,534\,B & 216,813\,B & 310,429\,B & 4.39 / 0.70\,ms & 0.05 / 5.86\,ms \\
-Synth.\ fixture (10k rec., L12) & 2.48\,MB & 1.42\,MB (-42.6\%) & 471.7\,KB & 776.7\,KB & 480.1\,KB & 2.95\,MB & 1.89\,MB & 2.68\,MB & 55.24 / 0.63\,ms & 0.57 / 27.15\,ms \\
-Synth.\ fixture (50k rec., L6) & 12.42\,MB & 7.12\,MB (-42.7\%) & 2.43\,MB & 3.85\,MB & 2.40\,MB & 14.85\,MB & 9.55\,MB & 13.37\,MB & 411.12 / 0.54\,ms & 3.04 / 129.98\,ms \\
+\texttt{kterm} (39 fns, L12) & 9,668\,B & 7,345\,B (-24.0\%) & 2,872\,B & 6,525\,B & 1,969\,B & 10,217\,B & 15,839\,B \\
+Py stdlib (1k, L12) & 301,949\,B & 236,629\,B (-21.6\%) (b) & --- & --- & --- & --- & --- \\
+Synth.\ (1k, L12) & 245,152\,B & 166,431\,B (-32.1\%) & 50,382\,B & 95,901\,B & 48,097\,B & 216,813\,B & 310,429\,B \\
+Synth.\ (10k, L12) & 2.48\,MB & 1.42\,MB (-42.6\%) & 471.7\,KB & 776.7\,KB & 480.1\,KB & 1.89\,MB & 2.68\,MB \\
+Synth.\ (50k, L6) & 12.42\,MB & 7.12\,MB (-42.7\%) & 2.43\,MB & 3.85\,MB & 2.40\,MB & 9.55\,MB & 13.37\,MB \\
 \bottomrule
 \end{tabular}%
 }
-\vspace{2pt}
+
+\vspace{6pt}
+\footnotesize
+\setlength{\tabcolsep}{4.5pt}
+\begin{tabular}{@{}lrrrrr@{}}
+\toprule
+\multicolumn{6}{@{}l}{\textbf{Panel B: Selective Index Access, Filter Rejection, and Semantic Search Latencies}} \\
+\midrule
+\textbf{Workload} & \textbf{Mono+Plain Size} & \textbf{Mono Decode} & \textbf{1-Shard Lookup} & \textbf{Hamming Scan} & \textbf{Full \texttt{search()}} \\
+\midrule
+\texttt{kterm} (39 fns) & 12,540\,B & --- & 0.58\,ms (a) & --- & 0.89\,ms \\
+Synth.\ (1k rec.) & 295,534\,B & 4.39\,ms & 0.70\,ms & 0.05\,ms & 5.86\,ms \\
+Synth.\ (10k rec.) & 2.95\,MB & 55.24\,ms & 0.63\,ms & 0.57\,ms & 27.15\,ms \\
+Synth.\ (50k rec.) & 14.85\,MB & 411.12\,ms & 0.54\,ms & 3.04\,ms & 129.98\,ms \\
+\bottomrule
+\end{tabular}
+\vspace{3pt}
+
 {\footnotesize (a)~Fresh end-to-end \texttt{unfold(default\_bg)} latency on \texttt{kterm} (1 shard). (b)~4\,KB trained dictionary (2\,KB dictionary yields 244,762\,B, $-18.9\%$). At 50k records, sharded reader initialization takes 10.30\,ms, in-range Binary Fuse negative lookup 0.0016\,ms, depth-1 \texttt{-{}-scope} 3.09\,ms (5 of 782 shards), fresh end-to-end \texttt{unfold} 11.10\,ms, and full cryptographic \texttt{verify} 2.05\,s.}
 \end{table}
 
-Four empirical takeaways stand out from Table~\ref{tab:scale_eval}:
+Key empirical takeaways from Table~\ref{tab:scale_eval}:
 \begin{enumerate}
   \item \textbf{Trained \texttt{zstd} dictionaries deliver consistent lossless savings across both real and diverse code:} Net of the embedded dictionary frame, \texttt{KAST} shrinks independent single-frame slices by \textbf{24.0\%} on real \texttt{kterm} (9,668\,B $\to$ 7,345\,B) and \textbf{18.9\%--21.6\%} on 1,000 genuinely distinct Python~3.14 standard-library functions (zero cloning), while auto-skipping the dictionary on tiny 3-function kernels. (The larger 42.7\% reduction on 10k--50k synthetic records partly reflects template repetition and should not be read as a universal real-code compression factor.)
   \item \textbf{Selective sharded access stays sub-millisecond at 50,000 records:} While full monolithic \texttt{KIDX}~v2 decoding reaches 411.12\,ms at 50,000 records, an initialized sharded \texttt{KIDX}~v3 reader resolves a named lookup with an empty shard cache in \textbf{0.54\,ms}, rejects in-range absent symbols via its 92.2\,KB 12-bit 3-wise Binary Fuse Filter in \textbf{0.0016\,ms} (independent empirical check: 0 false negatives, 242 false positives across $10^6$ negative probes, $\hat{\epsilon}=2.42\times 10^{-4}$ vs.\ $2^{-12}=2.44\times 10^{-4}$), and completes depth-1 \texttt{-{}-scope} traversal in \textbf{3.09\,ms} by decompressing only 5 of 782 shards. Fresh end-to-end \texttt{unfold} takes \textbf{11.10\,ms} (dominated by 10.30\,ms directory initialization).
   \item \textbf{Separating index overhead from dictionary savings:} Sharded \texttt{KIDX}~v3 costs more space than monolithic \texttt{KIDX}~v2 (3.85\,MB vs.\ 2.43\,MB at 50k records) because it carries per-function raw byte hashes, reverse call-graph edges, Binary Fuse Filters, hash-prefix maps, and micro-tags; optional \texttt{.karyon.sem} adds 48\,B/record (32\,B 1-bit vector + 16\,B MinHash = 2.40\,MB). On small modules like \texttt{kterm}, compact \texttt{KIDX}~v2 + optional \texttt{KAST} (10.2\,KB) is strictly preferable; on large modules, sharding buys selective access while dictionary compression offsets much or all of the routing overhead.
-  \item \textbf{Retrieval and End-to-End Search Costs:} On \texttt{kterm}'s validated 12-query domain suite, two-stage \texttt{search} achieved 11/12 (91.7\%) top-1 and 12/12 (100\%) top-3/top-5 any-hit success in 0.89\,ms---and matched the same 11/12 and 12/12 scores under simulated 2031 model-mismatch fallback (reading $\le 320$\,B of \texttt{.karyon.sem}'s header). At 50,000 synthetic records, vectorized NumPy Hamming top-50 scanning takes \textbf{3.04\,ms}, whereas full end-to-end \texttt{search()} (including shard decompression and lexical rescoring across 105 tag-hit shards) takes \textbf{129.98\,ms}, illustrating why scan-only timings must be distinguished from full-API search latency. Finally, Ed25519 signing tests confirm that forged simultaneous-replacement binaries and \texttt{e\_entry} hijacks are rejected under \texttt{-{}-pubkey}, while offline \texttt{reindex-sem} recovers even a corrupted \texttt{.karyon.sem} without breaking the publisher's Ed25519 signature.
+  \item \textbf{Retrieval and End-to-End Search Costs:} On \texttt{kterm}'s validated 12-query domain suite, two-stage \texttt{search} achieved 11/12 (91.7\%) top-1 and 12/12 (100\%) top-3/top-5 any-hit success in 0.89\,ms---and matched the same 11/12 and 12/12 scores under simulated future-model mismatch fallback (reading $\le 320$\,B of \texttt{.karyon.sem}'s header). At 50,000 synthetic records, vectorized NumPy Hamming top-50 scanning takes \textbf{3.04\,ms}, whereas full end-to-end \texttt{search()} (including shard decompression and lexical rescoring across 105 tag-hit shards) takes \textbf{129.98\,ms}, illustrating why scan-only timings must be distinguished from full-API search latency. Finally, Ed25519 signing tests confirm that forged simultaneous-replacement binaries and \texttt{e\_entry} hijacks are rejected under \texttt{-{}-pubkey}, while offline \texttt{reindex-sem} recovers even a corrupted \texttt{.karyon.sem} without breaking the publisher's Ed25519 signature.
 \end{enumerate}
 
 % ==========================================================================
@@ -598,7 +623,7 @@ In 5 Bash commands with zero retries and zero errors ($53.3\,\text{s}$ total wal
 \begin{enumerate}
   \item \textbf{Spec-Driven Unbuffered Inspection:} Reading only \texttt{CONTAINER\_SPEC.md}, Claude wrote a compact on-the-fly unbuffered \texttt{os.pread} ELF64 reader (with a read-audit log confirming \texttt{.text} and \texttt{.karyon.ast} were never read during inspection), parsed \texttt{.karyon.prov} (521\,B) and \texttt{.karyon.idx} (1,222\,B), and identified all four Rust functions (\texttt{clamp}, \texttt{score\_item}, \texttt{sum\_window}, \texttt{main}).
   \item \textbf{Single-Slice Lazy Unfolding:} Claude issued one \texttt{os.pread} into \texttt{.karyon.ast} to decompress \emph{only} \texttt{score\_item} (51 of 327 compressed bytes, $15.6\%$), confirming its body was \texttt{x * 2} without unfolding sibling functions first.
-  \item \textbf{Native Rust Patch, Rebuild, and Spec-Conformant Repacking:} Claude replaced \texttt{x * 2} with \texttt{x * x}, compiled with stock \texttt{rustc 1.97.1} using the \texttt{opt\_flags} recorded in \texttt{.karyon.prov} (\texttt{-C opt-level=3 -C target-cpu=native}), recomputed \texttt{alloc\_sections\_sha256} and \texttt{merkle\_root}, compressed each slice independently with \texttt{zstd -12}, attached all three non-\texttt{ALLOC} sections via \texttt{objcopy} into \texttt{metrics\_rs\_v2}, removed its temporary scratch directory, and confirmed output \texttt{385} ($\sum_{i=1}^{10} i^2$ vs.\ $110$).
+  \item \textbf{Native Rust Patch, Rebuild, and Spec-Conformant Repacking:} Claude replaced \texttt{x * 2} with \texttt{x * x}, compiled with stock \texttt{rustc 1.97.1} using the \texttt{opt\_flags} recorded in \texttt{.karyon.prov} (\texttt{-C opt-level=3 -C target-cpu=native}), recomputed \texttt{alloc\_sections\_\allowbreak sha256} and \texttt{merkle\_root}, compressed each slice independently with \texttt{zstd -12}, attached all three non-\texttt{ALLOC} sections via \texttt{objcopy} into \texttt{metrics\_rs\_v2}, removed its temporary scratch directory, and confirmed output \texttt{385} ($\sum_{i=1}^{10} i^2$ vs.\ $110$).
   \item \textbf{Independent Verification:} Running our own untouched \texttt{rust\_demo/karyon\_rs.py verify} on Claude's spec-built \texttt{metrics\_rs\_v2} passed all six integrity checks (\texttt{"ok": true}, \texttt{non\_\allowbreak alloc\_\allowbreak flags\_ok}, \texttt{alloc\_\allowbreak sections\_\allowbreak digest\_ok}, \texttt{target\_\allowbreak arch\_ok}, \texttt{slices\_\allowbreak single\_\allowbreak frame\_ok}, \texttt{ast\_\allowbreak merkle\_\allowbreak verified}, and \texttt{idx\_\allowbreak matches\_ast}).
 \end{enumerate}
 
@@ -627,11 +652,11 @@ Across our three compute kernels (\texttt{sieve.rs}, \texttt{mandelbrot.rs}, \te
 
 \subsection{Multi-Crate Production Rust: \texttt{BurntSushi/ripgrep} v16.0.0}
 
-To validate Format~\texttt{2.3} beyond single-file kernels on a real open-source Rust codebase, we built \texttt{rust\_demo/chromatin\_cargo.py} on top of \texttt{chromatin\_v3.py} and applied it end to end to \textbf{\texttt{BurntSushi/ripgrep}~v16.0.0} (commit \texttt{496a9db8af}; 10 workspace crates, 81 application \texttt{.rs} files excluding benches/examples/integration tests, 50,372~LOC, $1.73\,\text{MB}$ raw source, 2,854 extracted Rust functions, and 6,041 approximate lexical call-graph edges). A lexer-aware Rust~2024 slicer extracts item-level functions into independently dictionary-folded \texttt{zstd} slices in \texttt{.karyon.ast} while storing byte-exact file scaffolds, workspace \texttt{Cargo.toml} manifests, \texttt{Cargo.lock}, and compile-time \texttt{include\_str!} templates in the compressed preamble, verified by a bit-exact roundtrip assertion over all 81 application files.
+To validate Format~\texttt{2.3} beyond single-file kernels on a real open-source Rust codebase, we built \texttt{rust\_demo/\allowbreak chromatin\_cargo.py} on top of \texttt{chromatin\_v3.py} and applied it end to end to \textbf{\texttt{BurntSushi/\allowbreak ripgrep}} v16.0.0 (commit \texttt{496a9db8af}; 10 workspace crates, 81 application \texttt{.rs} files excluding benches/examples/integration tests, 50,372~LOC, $1.73\,\text{MB}$ raw source, 2,854 extracted Rust functions, and 6,041 approximate lexical call-graph edges). A lexer-aware Rust~2024 slicer extracts item-level functions into independently dictionary-folded \texttt{zstd} slices in \texttt{.karyon.ast} while storing byte-exact file scaffolds, workspace \texttt{Cargo.toml} manifests, \texttt{Cargo.lock}, and compile-time \texttt{include\_str!} templates in the compressed preamble, verified by a bit-exact roundtrip assertion over all 81 application files.
 
 On a stripped release \texttt{rg} binary ($4{,}627{,}528\,\text{B}$), packing the entire 50K-LOC application workspace plus the 45-shard \texttt{KIDX}~v3 index ($278.7\,\text{KB}$), optional \texttt{.karyon.sem} ($137.1\,\text{KB}$), signed \texttt{.karyon.prov} ($2{,}094\,\text{B}$), and Ed25519 signature added $+955{,}016\,\text{B}$ ($+20.6\%$, or $+17.7\%$ without \texttt{.karyon.sem}) with $0\,\text{B}$ added \texttt{PT\_LOAD} bytes---$24.8\times$ smaller than \texttt{ripgrep}'s default DWARF \texttt{.debug\_*} sections alone ($23.67\,\text{MB}$) and $26.6\times$ smaller than its full stripping delta ($25.38\,\text{MB}$, which also includes $1.71\,\text{MB}$ of \texttt{.symtab}/\texttt{.strtab}). Training a $16\,\text{KB}$ raw ($6.7\,\text{KB}$ compressed) shared Zstandard dictionary cut \texttt{.karyon.ast} by $24.8\%$ ($713.6\,\text{KB}\to 536.9\,\text{KB}$) while keeping every function randomly seekable.
 
-Measured latencies (warm page cache) and literal unchunked 151,936-vocab BPE token counts (\texttt{-{}-no-escape -{}-no-parse-special -{}-no-bos}) illustrate vertical payload reduction at real-application scale (Table~\ref{tab:rust_rattle}): negative lookups on an initialized reader are rejected by the 12-bit Binary Fuse Filter in $0.0037\,\text{ms}$ ($0/45$ shards decompressed); positive lookups resolve in $0.62\,\text{ms}$ ($1/45$ shards); fresh single-slice \texttt{os.pread} unfolds complete in $1.42\,\text{ms}$ ($51\,\text{B}$ compressed frame for \texttt{generate\_short} plus $6.7\,\text{KB}$ shared dict read; $135\,\text{B}$ frame for \texttt{Searcher::search\_reader}); and semantic search over \texttt{.karyon.sem} returned five of the eight functions in \texttt{version.rs} as its top-5 hits. Reading a depth-1 scoped neighborhood plus one unfolded function yields a selected retrieval payload of \textbf{419 BPE tokens} for \texttt{generate\_long}/\texttt{generate\_short} ($996\times$ smaller than full 81-file application source at $417{,}517$ literal tokens; $52{,}459\times$ smaller than stripped \texttt{.text} disassembly at $21{,}980{,}282$ tokens) and \textbf{822 BPE tokens} for core wrapper \texttt{Searcher::search\_reader} ($508\times$ smaller than full source; $26{,}740\times$ smaller than disassembly). From an empty directory with zero application \texttt{.rs} files on disk, \texttt{chromatin\_cargo.py patch -{}-verify-pubkey} first verified the input Ed25519 signature, reconstructed all 10 workspace crates safely inside a confined temporary directory ($56.7\,\text{ms}$), patched \texttt{generate\_short} in ordinary Rust, ran a fixed local \texttt{cargo build -{}-release -{}-offline -{}-locked -{}-bin rg} ($4.25\,\text{s}$) against a separately provisioned 54-crate vendor snapshot verified by \texttt{Cargo.lock}, and repacked + Ed25519 re-signed \texttt{rg\_patched} in $7.07\,\text{s}$ total. Flipping one byte in \texttt{.text} was immediately caught by \texttt{alloc\_sections\_sha256}, and offline \texttt{.karyon.sem} reindexing preserved the publisher's Ed25519 signature.
+Measured latencies (warm page cache) and literal unchunked Qwen2 151,936-vocab input BPE token counts (\texttt{-{}-no-escape -{}-no-parse-special -{}-no-bos}) illustrate vertical payload reduction on deployed binaries without a checked-out source tree (Table~\ref{tab:rust_rattle}): negative lookups on an initialized reader are rejected by the 12-bit Binary Fuse Filter in $0.0037\,\text{ms}$ ($0/45$ shards decompressed); positive lookups resolve in $0.62\,\text{ms}$ ($1/45$ shards); fresh single-slice \texttt{os.pread} unfolds complete in $1.42\,\text{ms}$ ($51\,\text{B}$ compressed frame for \texttt{generate\_short} plus $6.7\,\text{KB}$ shared dict read; $135\,\text{B}$ frame for \texttt{Searcher::search\_reader}); and semantic search over \texttt{.karyon.sem} returned five of the eight functions in \texttt{version.rs} as its top-5 hits. Reading a depth-1 scoped neighborhood plus one unfolded function yields a selected retrieval payload of \textbf{419 input BPE tokens} for \texttt{generate\_long}/\texttt{generate\_short} ($996\times$ smaller than full 81-file application source at $417{,}517$ literal input tokens; $52{,}459\times$ smaller than stripped \texttt{.text} disassembly at $21{,}980{,}282$ input tokens) and \textbf{822 input BPE tokens} for core wrapper \texttt{Searcher::search\_reader} ($508\times$ smaller than full source; $26{,}740\times$ smaller than disassembly). From an empty directory with zero application \texttt{.rs} files on disk, \texttt{chromatin\_cargo.py patch -{}-verify-pubkey} first verified the input Ed25519 signature, reconstructed all 10 workspace crates safely inside a confined temporary directory ($56.7\,\text{ms}$), patched \texttt{generate\_short} in ordinary Rust, ran a fixed local \texttt{cargo build -{}-release -{}-offline -{}-locked -{}-bin rg} ($4.25\,\text{s}$) against a separately provisioned 54-crate vendor snapshot verified by \texttt{Cargo.lock}, and repacked + Ed25519 re-signed \texttt{rg\_patched} in $7.07\,\text{s}$ total. Flipping one byte in \texttt{.text} was immediately caught by \texttt{alloc\_sections\_sha256}, and offline \texttt{.karyon.sem} reindexing preserved the publisher's Ed25519 signature.
 
 \subsection{Companion Proof-Carrying Binaries with Rattle and AnTT (\texttt{rattle\_demo/})}
 
@@ -667,9 +692,9 @@ On \texttt{rattle\_demo/metrics.rt} paired with companion \texttt{specs/Lib.antt
   \item \textbf{Companion theorem checking during rebuild:} Updating the companion model \texttt{score\_item} in \texttt{Lib.antt} from \texttt{x * 2} to \texttt{x * x} while leaving its theorem \texttt{sum\_window 10 $\equiv$ 110} stale caused \texttt{antt} to abort the rebuild (\texttt{TypeMismatch: expected Path $\mathbb{N}$ 385 110, found Path $\mathbb{N}$ 385 385}); supplying the updated theorem (\texttt{sum\_window 10 $\equiv$ 385}) passed \texttt{antt check} in $270.79\,\text{ms}$, rebuilt and re-verified \texttt{metrics\_rattle\_v2} ($273.38\,\text{ms}$), and printed \texttt{385}.
 \end{enumerate}
 
-\subsection{Scaling to Multi-Crate Languages and Patching Workflow}
+\subsection{Remaining Engineering Beyond the \texttt{ripgrep} Prototype}
 
-Extending self-carrying chromatin containers from single-file prototypes to full multi-crate Rust or Rattle applications requires three concrete additions: (1) \textbf{item-level indexing with call-graph filtering} inside \texttt{.karyon.idx} covering \texttt{struct}/\texttt{enum}/\texttt{trait}/\texttt{impl} definitions and proof modules so \texttt{inspect -{}-agent -{}-scope} reveals only a local dependency neighborhood rather than thousands of symbols; (2) \textbf{embedded build manifests} (\texttt{Cargo.toml}/\texttt{Cargo.lock} or Bazel build files) inside \texttt{.karyon.prov} to preserve exact compiler flags and crate versions; and (3) \textbf{content-addressed \texttt{snapshot\_uri} references} for large third-party dependency crates so each executable embeds only its own application items and proofs.
+Section~7.2 already demonstrates multi-crate Cargo workspace packing---embedding workspace \texttt{Cargo.toml}/\texttt{Cargo.lock} manifests, byte-exact file scaffolds, \texttt{include\_str!} templates, and sharded \texttt{KIDX}~v3 call-graph indexes---together with verified offline rebuilds against a local vendor snapshot. Two engineering capabilities remain to generalize this prototype across arbitrary production Rust, Rattle, or polyglot builds: (1) \textbf{compiler-native AST extraction} (\texttt{rustc}/\texttt{syn} or Bazel build-graph integration) indexing \texttt{struct}/\texttt{enum}/\texttt{trait}/\texttt{impl} definitions, macro expansions, and proof modules with compiler-exact call graphs rather than lexical slicing; and (2) \textbf{automated content-addressed \texttt{snapshot\_uri} dependency fetching} so external third-party crate bundles can be resolved and verified on demand without manually provisioning a local vendor tree.
 
 % ==========================================================================
 \section{Limitations, Threats to Validity, and Future Work}
@@ -677,7 +702,7 @@ Extending self-carrying chromatin containers from single-file prototypes to full
 
 \paragraph{Limitations.} (1) \textbf{Karyon toy language lacks memory safety:} Karyon's unchecked raw buffers offer weaker memory-safety guarantees than Rust (and lack WebAssembly's linear-memory boundary sandbox); our Rust prototypes resolve memory safety at the language level. (2) \textbf{Synthetic large-scale stress fixtures and external crate snapshots:} while our \texttt{ripgrep} experiment validates Format~\texttt{2.3} end to end on a real 10-crate, 2,854-function Cargo workspace (with third-party crates resolved via a \texttt{Cargo.lock}-verified vendor snapshot), our 10k--50k scaling tests attach synthetic records to a minimal ELF64 host rather than compiling a 50k-function program. (3) \textbf{Rattle companion-proof scope:} our \texttt{rattle\_demo} checks companion \texttt{.antt} models and theorems with Anthropic's real \texttt{antt} kernel while compiling contract-stripped \texttt{.rt} bodies via \texttt{rustc -C opt-level=3}, so it does not prove \texttt{.rt}-to-model or MIR-to-\texttt{x86\_64} equivalence without bootstrapping the full Rattle compiler. (4) \textbf{Tokenizer overhead on tested vocab:} on the single 151,936-vocab BPE tokenizer tested (\texttt{qwen2} pretokenizer), formatted Karyon source uses more tokens than Rust, JS, and Python. (5) \textbf{Security, rebuild trust, and retrieval scope:} while optional Ed25519 provenance signing authenticates the packager under an externally trusted key, it does not prove source-to-binary compilation equivalence without reproducible builds or formal refinement proofs; offline Cargo rebuilds execute build scripts and proc-macros and must only run on authenticated/trusted artifacts inside isolated environments (\texttt{chromatin\_cargo.py} enforces \texttt{-{}-verify-pubkey} or explicit \texttt{-{}-trust-unsigned-input}, jails extracted paths, and ignores untrusted embedded build commands); and our shipped \texttt{.karyon.sem} embedder uses deterministic lexical SimHash rather than a trained neural code embedder.
 
-\paragraph{Future Work.} Five concrete next steps stand out: (1) compiler-integrated Rust/Cargo and Bazel extraction (replacing lexical slicing with \texttt{syn}/\texttt{rustc} ASTs and partitioned hash-prefix tables); (2) adding ASCII/BPE-friendly, statically typed, effect-checked bulk array primitives (\texttt{dot}, \texttt{map}, \texttt{reduce}, \texttt{scan}) inspired by Futhark, Dex, Halide, and Triton; (3) integrating \texttt{.karyon.proof} directly into a bootstrapped Rattle/AnTT pipeline so deployed binaries carry end-to-end implementation-to-machine-code refinement proofs; (4) controlled multi-model agent task benchmarks comparing embedded chromatin containers against checked-out repos with \texttt{rg}, indexed source archives, and build-ID-addressed external sidecars; and (5) integrating Ed25519 provenance signatures with keyless CI transparency logs (e.g., Sigstore/SLSA attestations).
+\paragraph{Future Work.} We highlight five directions for future work: (1) compiler-integrated Rust/Cargo and Bazel extraction (replacing lexical slicing with \texttt{syn}/\texttt{rustc} ASTs and partitioned hash-prefix tables); (2) adding ASCII/BPE-friendly, statically typed, effect-checked bulk array primitives (\texttt{dot}, \texttt{map}, \texttt{reduce}, \texttt{scan}) inspired by Futhark, Dex, Halide, and Triton; (3) integrating \texttt{.karyon.proof} directly into a bootstrapped Rattle/AnTT pipeline so deployed binaries carry end-to-end implementation-to-machine-code refinement proofs; (4) controlled multi-model agent task benchmarks comparing embedded chromatin containers against checked-out repos with \texttt{rg}, indexed source archives, and build-ID-addressed external sidecars; and (5) integrating Ed25519 provenance signatures with keyless CI transparency logs (e.g., Sigstore/SLSA attestations).
 
 % ==========================================================================
 \section{Conclusion}
@@ -685,7 +710,7 @@ Extending self-carrying chromatin containers from single-file prototypes to full
 
 Self-carrying chromatin containers demonstrate that compiled ahead-of-time executables can carry their own seekable, lazily unfoldable, content-addressed source slices, compressed and shardable interface indexes, loader-plane integrity digests, optional Ed25519 provenance signatures, optional regeneratable semantic routing caches, and companion proof modules with C-like execution speed and zero added declared \texttt{PT\_LOAD} segment bytes. Using Karyon as a minimal reference vehicle allowed us to isolate and empirically bound static fault detection, token density, dictionary-folded scaling, and zero-source agent rebuilds, while our Rust kernels ($+1{,}328$--$+2{,}128\,\text{B}$), full 10-crate \texttt{ripgrep} workspace ($+955\,\text{KB}$ vs.\ $+23.67\,\text{MB}$ DWARF, $419$--$822$ BPE selected retrieval payloads vs.\ $417{,}517$ source and $21.98\,\text{M}$ disassembly, $7.1\,\text{s}$ verified offline rebuild), and Rattle/AnTT companion-proof ($+2{,}728\,\text{B}$, standalone offline \texttt{antt} re-verification) experiments show that the container architecture transfers directly to memory-safe languages where agents inspect and patch in the binary's native language. Equipping deployed binaries with lossless, chromatin-folded semantic payloads offers a practical foundation for AI-era maintenance of deployed software when the original checkout is unavailable.
 
-\paragraph{Open-Source Code and Attribution.} All compiler prototypes, container tools, benchmarks, and transcripts are released under the MIT License (\texttt{Copyright (c) 2026 David Kaplan, Origin Technology}) at \url{https://github.com/originsec/chromatin_karyon} with machine-readable citation metadata in \texttt{CITATION.cff}. If you use this implementation or build upon the concept of self-carrying chromatin containers in research or engineering, please cite this paper and credit David Kaplan (Origin Technology).
+\paragraph{Open-Source Code and Citation Metadata.} All compiler prototypes, container tools, benchmarks, and transcripts are released under the MIT License (\texttt{Copyright (c) 2026 David Kaplan, Origin Technology}) at \url{https://github.com/originsec/chromatin_karyon}. Machine-readable citation metadata is provided in \texttt{CITATION.cff} in the repository for researchers and engineers building on this work.
 
 {\small
 \bibliographystyle{plain}
@@ -697,9 +722,9 @@ Self-carrying chromatin containers demonstrate that compiled ahead-of-time execu
 \section{Complete Karyon Language Specification (LLM Prompt Reference)}
 \label{app:spec}
 
-Listing~\ref{lst:llmspec} reproduces \texttt{SPEC.md} verbatim (3,762 characters; 1,274 real BPE tokens under \texttt{llama-\allowbreak tokenize}), including the systems extensions (\texttt{ksc.py}, Format~\texttt{2.2-sys}).
+Listing~\ref{lst:llmspec} reproduces \texttt{SPEC.md} verbatim (3,764 bytes; 1,274 literal input BPE tokens under the Qwen2 151,936-vocab tokenizer via \texttt{llama-\allowbreak tokenize}), including the systems extensions (\texttt{ksc.py}, Format~\texttt{2.2-sys}).
 
-\begin{lstlisting}[basicstyle=\ttfamily\footnotesize,caption={Complete Karyon language specification (\texttt{SPEC.md}, 1,274 real BPE tokens).},label={lst:llmspec}]
+\begin{lstlisting}[basicstyle=\ttfamily\scriptsize,caption={Complete Karyon language specification (\texttt{SPEC.md}, 3,764 bytes / 1,274 input BPE tokens).},label={lst:llmspec}]
 # Karyon Language Spec (Canonical S-Expression Systems Language)
 Write exactly one top-level module: (mod <name> <fn>...)
 Comments start with ';' to end of line. No infix operators, no implicit casts.
@@ -755,27 +780,29 @@ Identifiers match [A-Za-z_][A-Za-z0-9_]* and must not be reserved keywords/types
   Call any function with (<fn_name> <arg1> <arg2> ...)
 
 ## Systems Extensions (ksc.py -- Format 2.2-sys)
-  Extra types:   buf_i64 (64-bit int buffer) | cstr (NUL-terminated UTF-8 string "...")
+  Extra types:   buf_i64 (typed 64-bit int buffer) | cstr (NUL-terminated UTF-8 string literal "...")
   Hex i64 lits:  0x14171F, -0x10 (signed 64-bit i64)
-  Extra effects: (sys) for OS/Wayland/PTY/FFI calls (isolated from pure () and (write) fns)
+  Extra effects: (sys) for OS/Wayland/PTY/FFI calls (statically isolated from pure () and (write) fns)
   Bitwise i64:   (band a b) (bor a b) (bxor a b) (shl a b) (shr a b) (ashr a b) (bnot a)
-  buf_i64 ops:   (new_i64 <len>) -> buf_i64 [alloc] | (get/put/free) work on buf_i64
+  buf_i64 ops:   (new_i64 <len>) -> buf_i64 [alloc] | (get/put/free) work uniformly on buf_i64
   C-ABI FFI:     (extern <name> ((<p> <type>)...) <ret_type> (<effects>...) "<c_symbol>")
-                 Link flags are stored in .karyon.prov so offline binary patch replays them.
+                 Link flags are persisted in .karyon.prov so offline binary `patch` replays them.
 \end{lstlisting}
 
-\section{Self-Carrying Chromatin Container Specification (Agent Prompt Reference)}
+\clearpage
+\section{Chromatin Container Specification (Agent Prompt Reference)}
 \label{app:containerspec}
 
-Listing~\ref{lst:containerspec} summarizes the prompt-ready container specification (full 8,471-byte / 2,631-token \texttt{CONTAINER\_SPEC.md} in the repository) that allows a coding agent to inspect, lazily unfold, verify, and repack self-carrying chromatin binaries without external helper scripts.
+Listing~\ref{lst:containerspec} summarizes the prompt-ready container specification covering Formats~\texttt{2.1}--\texttt{2.3} (full 11,466-byte / 3,458-token \texttt{CONTAINER\_SPEC.md} in the repository and companion blog post) that allows a coding agent to inspect, lazily unfold, verify, and repack self-carrying chromatin binaries without external helper scripts.
 
-\begin{lstlisting}[basicstyle=\ttfamily\scriptsize,caption={Condensed reference of the format-agnostic Self-Carrying Chromatin Container specification (full 2,631-token \texttt{CONTAINER\_SPEC.md} in repository).},label={lst:containerspec}]
-# Self-Carrying Chromatin Container Specification (Format 2.1)
-Embeds four non-loadable (0 B runtime RAM) logical sections inside any executable:
-  karyon.idx   (JSON/KIDX v2) -- Seekable index + (ast_offset, ast_zstd_len) pointers
-  karyon.ast   (bytes) -- Concatenated single-frame zstd-12 UTF-8 source slices
-  karyon.proof (bytes) -- Optional concatenated single-frame zstd-12 proof modules
-  karyon.prov  (JSON)  -- Provenance, Merkle root(s), runtime-plane SHA-256 digest
+\begin{lstlisting}[basicstyle=\ttfamily\scriptsize,caption={Condensed reference of the format-agnostic Self-Carrying Chromatin Container specification, Formats~\texttt{2.1}--\texttt{2.3} (full 11,466-byte / 3,458-token \texttt{CONTAINER\_SPEC.md} in repository).},label={lst:containerspec}]
+# Self-Carrying Chromatin Container Specification (Formats 2.1 - 2.3)
+Embeds 3 mandatory + 2 optional non-loadable (0 B PT_LOAD RAM) logical sections:
+  karyon.idx   (JSON / KIDX v2 / sharded KIDX v3) -- Seekable index + slice ptrs
+  karyon.ast   (zstd / KAST dict) -- Independent single-frame zstd source slices
+  karyon.prov  (JSON)  -- Provenance, Merkle root(s), runtime SHA-256, opt. Ed25519
+  karyon.proof (bytes) -- Optional independent single-frame zstd proof modules
+  karyon.sem   (KSEM)  -- Optional replaceable 1-bit semantic + MinHash cache
 
 Format Bindings:
   ELF64 (Linux/BSD, ref impl):  .karyon.* sections with SHF_ALLOC=0 (sh_addr=0)
@@ -784,35 +811,42 @@ Format Bindings:
   Mach-O (macOS/iOS):           LC_NOTE commands (data_owner[16], offset, size)
   WebAssembly (Browser/WASI):   Custom Sections (section id = 0)
 
-ELF64 Wire Protocol (Formats 2.1 / 2.1-rust / 2.1-rattle):
+ELF64 Wire Protocol (Formats 2.1 / 2.2-sys / 2.3-chromatin):
 1. Unbuffered I/O: open(path, "rb", buffering=0) + os.pread(fd, size, offset).
    Read 64-byte ELF64 header (\x7fELF, class=2, LE=1; e_machine @18, e_shoff @40,
    e_shentsize @58, e_shnum @60, e_shstrndx @62), section headers (<IIQQQQIIQQ),
    and .shstrtab.
 2. Inspect & Lazy Unfold (zero .text read): pread ONLY .karyon.prov + .karyon.idx;
    to unfold one function, issue one pread at ast_sh.sh_offset + ast_offset of
-   length ast_zstd_len and decompress that exact single zstd frame.
-3. Runtime-Plane Digest (alloc_sections_sha256): in section-table order idx_i,
-   for every section with (sh_flags & 0x2) != 0:
-     sha256.update(pack("<I", idx_i) + name.encode() + b"\x00"
-                   + pack("<IQQ", sh_type, sh_addr, sh_size)
-                   + (b"" if sh_type == 8 else pread(sh_size, sh_offset)))
+   length ast_zstd_len and decompress that exact single zstd frame (using the
+   shared KAST dictionary when present).
+3. Runtime-Plane Digests:
+   - alloc_sections_sha256: in section-table order idx_i, for every SHF_ALLOC
+     section ((sh_flags & 0x2) != 0), hash (idx_i, name\0, sh_type, sh_addr,
+     sh_size, bytes unless SHT_NOBITS).
+   - elf_runtime_sha256 (Format 2.3): hashes 64-B ELF header (masking only
+     e_shoff/e_shnum/e_shstrndx), full ordered Program Header Table, and all
+     file-backed PT_LOAD bytes while asserting .karyon.* sits outside PT_LOAD.
 4. Rust 2.1-rust Hashing:
    norm(s): strip // comments, trim lines, drop blanks, collapse whitespace to " ".
    fn_hash = sha256(norm(fn_src)); merkle_root = sha256(compact_json(
      {"preamble_sha256": sha256(norm(preamble)), "functions": sorted([name, hash])}))
    target_arch: 62->"x86_64", 183->"aarch64", 243->"riscv64".
-5. Verify (separate from lazy inspect): assert unique SHF_ALLOC==0 .karyon.*
-   sections, target_arch == e_machine, alloc_sections_sha256 match, contiguous
-   non-overlapping single-frame zstd partition, and merkle_root agreement.
-6. Offline Patch & Repack: unpack remaining slices only at compile time, edit
-   target in the binary's native language, compile with native compiler + opt_flags,
-   recompute alloc_sections_sha256 & merkle_root, zstd-12 compress each slice,
-   attach via objcopy --add-section ... --set-section-flags ...=contents,readonly.
-7. Binary Index & Call-Graph Scoping (Format 2.2-sys, magic KIDX):
-   12-byte header (<4sBBHI: "KIDX", v2, flags=1 zstd-12, resv=0, raw_len) + dense
-   binary table (1-byte type tags, effect bitmasks, raw 32-byte SHA-256, uleb128,
-   integer call-graph edges) enabling --scope <fn> --depth <N> & --effect queries.
+5. Verify & Optional Ed25519 Signing (karyon.prov.sig.v2): assert unique
+   SHF_ALLOC==0 .karyon.* sections, target_arch == e_machine, runtime digests,
+   single-frame zstd partition, and merkle_root. Under --pubkey, verify Ed25519
+   signature over core digests BEFORE decompressing untrusted zstd frames.
+6. Offline Patch & Repack: authenticate input first (trusted --pubkey or explicit
+   opt-in), reconstruct source inside a confined temp dir, patch in native lang,
+   compile with local fixed toolchain invocation (never untrusted build_cmd),
+   recompute digests & merkle_root, zstd-compress slices, attach via objcopy.
+7. Binary Index, Sharding & Epigenetic Routing (Formats 2.2-sys / 2.3-chromatin):
+   - KIDX v2 (2.2-sys): 12-B header + zstd dense table + call graph (--scope).
+   - KIDX v3 (2.3): 64-fn compressed shards + directory + 12-bit 3-wise Binary
+     Fuse Filters (sym_fuse, tag_fuse) + model-agnostic micro_tags.
+   - KAST (2.3): optional 12-B header + zstd trained dict + per-fn frames.
+   - KSEM (2.3): optional non-authoritative 32-B 1-bit vectors + 16-B MinHash,
+     excluded from signing so offline reindex-sem preserves publisher signatures.
 \end{lstlisting}
 
 \end{document}
