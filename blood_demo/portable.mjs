@@ -1,13 +1,9 @@
-// Turn the static site into a single offline HTML file, including the runtime,
-// codec and their licenses. The only copy of the program source is in Wasm.
+// Derive the complete offline demo from the single trusted release module.
 import { readFile, writeFile } from 'node:fs/promises';
 
-const embed = async name => 'data:application/wasm;base64,' + (await readFile('dist/'+name)).toString('base64');
-const bundled = {moon:await embed('blood-moon.wasm'), codec:await embed('zstd.wasm')};
-const script = await readFile('dist/app.mjs','utf8');
-const notice = await readFile('NOTICE.txt','utf8');
-const html = await readFile('dist/index.html','utf8');
-const standalone = html.replace('<script type="module" src="./app.mjs"></script>', () =>
-  '<!--\n'+notice+'\n-->\n<script type="application/json" id="bundled">'+JSON.stringify(bundled)+'</script>\n' +
-  '<script type="module">\n'+script.replace(/<\/script/gi,'<\\/script')+'\n</script>');
-await writeFile(process.argv[2] || 'dist/blood-moon.html',standalone);
+const bytes = await readFile('dist/blood-moon.wasm');
+const module = await WebAssembly.compile(bytes);
+const [viewer] = WebAssembly.Module.customSections(module,'viewer');
+if (!viewer) throw Error('Missing embedded viewer');
+const html = new TextDecoder().decode(viewer).replace('__BLOOD_MOON_WASM__', bytes.toString('base64'));
+await writeFile(process.argv[2] || 'dist/blood-moon.html', html);

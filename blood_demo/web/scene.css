@@ -26,11 +26,12 @@ button svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-linejoin:
 header,.actions,.tools,h1{display:flex;align-items:center}
 header{
   padding:10px var(--pad);justify-content:space-between;
-  color:var(--dim);font-size:clamp(13px,1.65vw,15px);
+  color:var(--dim);font-size:clamp(12px,1.65vw,13px);
 }
 header{padding-bottom:3px}
-h1{font-weight:500;color:var(--paper);gap:9px;font-size:clamp(16px,2.4vw,21px);letter-spacing:-.05em}
+h1{font-weight:500;color:var(--paper);gap:9px;font-size:clamp(14px,2vw,16px);letter-spacing:-.05em}
 h1 svg{color:var(--red)}
+header button svg{width:14px;height:14px}
 .actions{gap:clamp(14px,3vw,28px)}
 #play svg{stroke-width:2.6}
 .viewport{position:relative}
@@ -66,13 +67,11 @@ code em{font-style:normal;color:#aeaaa4}
   min-height:2.35em;max-height:9em;
 }
 #expr:focus{border-left-color:var(--red);background:#25191c}
+#expr[aria-invalid=true]{border-color:var(--red)}
 #expr::selection{background:#803444}
 .tools{margin-top:7px;gap:clamp(15px,2.4vw,24px);font-size:clamp(13px,1.8vw,16px)}
 #sample:enabled:hover{color:#ff8d98}
 #sample:before{content:"▸"}
-#apply{min-height:34px;padding:0 16px;background:var(--red);color:#11090b;font-weight:700}
-#apply:disabled{background:#403a3b;color:#a9a19d;opacity:1}
-#apply:enabled:hover{background:#ff7180}
 #view{font-size:14px}
 .readonly{color:var(--dim);margin-bottom:5px}
 pre{max-height:194px;overflow:auto;background:#171415;padding:10px 12px;color:#ffdfba}
@@ -113,13 +112,11 @@ dd strong{color:var(--paper);font-weight:400}
   h1{gap:6px}
   #play{width:32px}
   button{gap:4px}
-  #apply{padding:0 10px}
   #signature{font-size:clamp(11px,3.81vw,14px)}
   #toolchain{font-size:11px}
   dl{gap:5px 10px}
 }
 @media(max-width:335px){
-  #apply{padding:0 8px}
   .actions,.tools{gap:10px}
   .node{font-size:13px}
 }

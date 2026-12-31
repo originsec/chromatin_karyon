@@ -5,7 +5,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { init } from '@bokuweb/zstd-wasm';
-import { read, patch, reopen, bodyOf } from '../src/container.mjs';
+import { read, patch, reopen, bodyOf, expressionOf } from '../src/container.mjs';
 import { compileExpression, parseExpression } from '../src/expression.mjs';
 import { instantiate, Orbit } from '../src/orbit.mjs';
 import { concat, custom, sections } from '../src/wasm.mjs';
@@ -140,4 +140,43 @@ test('the displayed tree follows compiler precedence and preserves expression sp
   const branch=parseExpression('if r < 2.0 { 3.0 } else { std.f64.sqrt(r) }','r');
   assert.deepEqual(branch.children.map(n=>n.label),['<','3.0','std.f64.sqrt']);
   assert.equal(parseExpression('r / 2.0 / 3.0','r').children[0].label,'/');
+});
+
+test('one module carries the viewer, codec, notices and only copy of the Blood source',async()=>{
+  const core=await read(new Uint8Array(await readFile('dist/physics.wasm')));
+  const module=await WebAssembly.compile(original.bytes);
+  const edited=await patch(original,'gravity','-12.0 / (r * r + 0.2)');
+  const changed=await WebAssembly.compile(edited.bytes);
+  const payload={};
+  for(const name of ['viewer','zstd','notice']){
+    const sections=WebAssembly.Module.customSections(module,name);
+    assert.equal(sections.length,1);
+    assert.deepEqual(WebAssembly.Module.customSections(changed,name),sections);
+    payload[name]=sections[0];
+  }
+  const viewer=new TextDecoder().decode(payload.viewer);
+  assert.equal(viewer.split('__BLOOD_MOON_WASM__').length,2);
+  assert.doesNotMatch(viewer,/<script[^>]* src=|<link[^>]* href=/i);
+  assert.ok(WebAssembly.validate(payload.zstd));
+  assert.equal(new TextDecoder().decode(payload.notice),await readFile('NOTICE.txt','utf8'));
+  assert.deepEqual(core.index,original.index);
+  for(const name of original.index.order){
+    const text=await original.unfold(name);
+    assert.equal(viewer.includes(bodyOf(text)),false);
+    assert.equal(await core.unfold(name),text);
+  }
+  const ast=sections(original.bytes).find(s=>s.name==='ast');
+  const stripped=concat(original.bytes.subarray(0,ast.start),original.bytes.subarray(ast.end));
+  assert.ok(WebAssembly.validate(stripped));
+  await assert.rejects(read(stripped));
+});
+
+test('live edits preserve whitespace and prefixes through repacking and replay', async()=>{
+  const typed='   -2.0 * (r + 0.05)  ' + '\n  ';
+  const edited=await patch(original,'spin',typed);
+  const reopened=await reopen(original,edited.bytes);
+  assert.equal(expressionOf(await reopened.unfold('spin')),typed);
+  assert.equal((await instantiate(reopened)).api.spin(2),-4.1);
+  const wrapped=await patch(edited,'spin','50.0 * (' + typed + ')');
+  assert.equal((await instantiate(wrapped)).api.spin(2),50 * -4.1);
 });

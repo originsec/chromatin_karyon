@@ -47,7 +47,7 @@ export async function pack(wasm, pieces, build) {
   return concat(wasm, custom('idx', idx), custom('ast', ast), custom('prov', prov));
 }
 
-export const maxFileSize = 128 * 1024;
+export const maxFileSize = 512 * 1024;
 const invalid = () => Error('Expected an intact Blood Moon .wasm file from this build.');
 const entries = index => [index.preamble_slice, ...index.functions];
 
@@ -103,6 +103,12 @@ export async function read(bytes) {
 
 export const bodyOf = source => source.slice(source.indexOf('{') + 1, source.lastIndexOf('}')).trim();
 
+// Undo the package's single indentation level without trimming user whitespace.
+export function expressionOf(source) {
+  return source.slice(source.indexOf('{')+1, source.lastIndexOf('}'))
+    .replace(/^\n    /,'').replace(/\n$/,'').replace(/\n    /g,'\n');
+}
+
 // A live patch keeps all sibling Zstandard frames and all unrelated Wasm bodies.
 export async function patch(container, name, expression, trace) {
   const { index, info, frame } = container;
@@ -113,7 +119,7 @@ export async function patch(container, name, expression, trace) {
   trace?.('compile', 'Browser Blood subset → replace Wasm function #' + f.wasm_body + ' (' + name + ')');
   const old = await container.unfold(name);
   const source = old.slice(0, old.indexOf('{') + 1) + '\n    ' +
-    expression.trim().replace(/\n/g, '\n    ') + '\n' + old.slice(old.lastIndexOf('}'));
+    expression.replace(/\n/g, '\n    ') + '\n' + old.slice(old.lastIndexOf('}'));
   const updated = await slice(source, f);
   trace?.('ast', 'Recompress ' + name + ' · reuse the other ' + (index.functions.length - 1) + ' functions');
   const pieces = entries(index).map(entry => entry === f ? updated : { entry, frame: frame(entry) });
@@ -138,7 +144,7 @@ export async function reopen(original, bytes) {
   if (!Array.isArray(names) || names.length > allowed.length) throw invalid();
   for (const name of names) {
     if (!allowed.includes(name)) throw invalid();
-    const expression = bodyOf(await uploaded.unfold(name)).replace(/\n    /g, '\n');
+    const expression = expressionOf(await uploaded.unfold(name));
     rebuilt = await patch(rebuilt, name, expression);
   }
   if (!same(rebuilt.bytes, bytes)) throw invalid();

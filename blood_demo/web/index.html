@@ -10,7 +10,7 @@
 <body>
 <main data-embed-content>
   <header>
-    <h1><svg viewBox="0 0 22 26" width="20" height="24" aria-hidden="true"><path d="M11 1C9 6 2 11 2 16a9 9 0 0 0 18 0C20 11 13 6 11 1Z" fill="currentColor"/><path d="M6 18Q4 15 9 10" fill="none" stroke="#ffced0" stroke-width="1.9" stroke-linecap="round"/></svg>Blood Moon</h1>
+    <h1><svg viewBox="0 0 22 26" width="14" height="17" aria-hidden="true"><path d="M11 1C9 6 2 11 2 16a9 9 0 0 0 18 0C20 11 13 6 11 1Z" fill="currentColor"/><path d="M6 18Q4 15 9 10" fill="none" stroke="#ffced0" stroke-width="1.9" stroke-linecap="round"/></svg>Blood Moon</h1>
     <div class="actions">
       <button id="play" aria-label="Pause simulation" disabled><svg viewBox="0 0 16 16"><path id="playIcon" d="M5 3v10M11 3v10"/></svg><span>Pause</span></button>
       <button id="reset" aria-label="Reset code and particles" title="Reset the original code and orbits" disabled><svg viewBox="0 0 16 16"><path d="M2 2v5h5M2 7a6 6 0 1 1 1 4"/></svg>Reset</button>
@@ -33,10 +33,9 @@
     <div class="editor">
       <div id="editable">
         <code id="signature"></code>
-        <textarea id="expr" rows="1" maxlength="1024" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Edit function body"></textarea>
+        <textarea id="expr" rows="1" maxlength="1024" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Edit function body" aria-describedby="status"></textarea>
         <code>}</code>
         <div class="tools">
-          <button id="apply" title="Compile and run (Ctrl / ⌘ + Enter)" disabled>Apply</button>
           <button id="sample"></button>
           <button id="undo" hidden>Undo</button>
         </div>
@@ -51,6 +50,7 @@
     <dl id="events" aria-live="polite" aria-atomic="true"></dl>
   </section>
 </main>
-<script type="module" src="./app.mjs"></script>
+<script id="container" type="application/octet-stream">__BLOOD_MOON_WASM__</script>
+<script type="module">/* SCRIPT */</script>
 </body>
 </html>

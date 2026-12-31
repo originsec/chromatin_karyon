@@ -1,5 +1,8 @@
-import { init } from '@bokuweb/zstd-wasm';
-import { bodyOf, patch, read } from '../src/container.mjs';
+// The pinned codec's in-memory initializer accepts embedded bytes directly.
+// Its public URL-based init() would start a second fetch.
+import { initialize } from '../node_modules/@bokuweb/zstd-wasm/dist/web/module.js';
+import { sections } from '../src/wasm.mjs';
+import { expressionOf, patch, read } from '../src/container.mjs';
 import { count, dt, instantiate, Orbit } from '../src/orbit.mjs';
 import { diagram } from './unfold.mjs';
 import { Sky } from './sky.mjs';
@@ -9,11 +12,13 @@ const canvas = $('scene'), expr = $('expr');
 const visualize = diagram($('unfold'),expr);
 const orbit = new Orbit();
 const sky = new Sky(canvas, (w,h) => Object.assign(document.createElement('canvas'), {width:w, height:h}), orbit);
-const samples = {
-  gravity: ['Reverse gravity'],
-  spin: ['Spin faster', '2.0 / (1.0 + r)'],
-  drag: ['Slow the dust', '0.8 * v']
+// Shortcuts transform the unfolded body. No function sources live in the UI.
+const shortcuts = {
+  gravity: ['Reverse gravity', -1],
+  spin: ['Spin faster', 50],
+  drag: ['Slow the dust', 100]
 };
+const samples = new Map();
 const help = {
   gravity:'r is the distance to the moon in lunar radii. Positive values pull inward.',
   spin:'r is the distance to the moon. Spin accelerates particles along their orbit.',
@@ -24,6 +29,7 @@ const history = [];
 const drafts = new Map();
 
 function status(message='', error=false) {
+  expr.setAttribute('aria-invalid',String(error));
   $('status').dataset.error = error;
   $('status').textContent = message;
 }
@@ -63,24 +69,57 @@ function showSignature(source) {
   }
 }
 
-function changes() {
-  const changed = expr.value.trim() !== applied;
-  $('apply').disabled = !changed;
+// Each asynchronous operation belongs to one revision. A new keystroke,
+// switch, reset or undo invalidates earlier work before it can swap engines.
+let revision=0, timer, composing=false, lastTyped=0;
+function invalidate() {
+  clearTimeout(timer);
+  return ++revision;
+}
+
+function controls() {
+  const changed = expr.value !== applied;
   if (changed) drafts.set(selected, expr.value);
   else drafts.delete(selected);
   document.querySelectorAll('.node').forEach(b => b.classList.toggle('dirty', drafts.has(b.dataset.name)));
+  const restore = samples.get(selected)?.after === applied;
+  $('sample').textContent = restore ? 'Restore ' + selected : shortcuts[selected][0];
+  $('sample').disabled = changed;
+  $('undo').hidden = !changed && history.length===0;
   fit();
+  return changed;
 }
 
-async function select(name, append=false) {
+function preview(direction='typing') {
+  const token=invalidate();
+  const changed=controls();
+  if (!changed && expr.getAttribute('aria-invalid')==='true') {
+    beginTrace();
+    record('run','Continue with the last valid ' + selected + ' expression');
+  }
+  status();
+  visualize(current,current.get(selected),changed,direction);
+  if (composing || !changed) return;
+  const code=expr.value;
+  timer=setTimeout(()=>commit(code,token,'typing'),200);
+}
+
+async function select(name) {
+  const token = invalidate();
+  lastTyped=0;
   const file = current;
-  selected = name;
-  if (!append) beginTrace();
-  const log = (key, text) => {
-    if (file === current && name === selected) record(key,text);
-  };
-  const src = await file.unfold(name, append ? undefined : log);
-  if (file !== current || name !== selected) return;
+  const logs=[];
+  const src = await file.unfold(name,(...row)=>logs.push(row));
+  if (token!==revision) return;
+  selected=name;
+  beginTrace();
+  logs.forEach(row=>record(...row));
+  showSource(file, name, src);
+}
+
+function showSource(file,name,src) {
+  composing=false;
+  status();
   const fn = file.get(name);
   const editable = Number.isInteger(fn.wasm_body);
   $('view').hidden = editable;
@@ -90,62 +129,98 @@ async function select(name, append=false) {
   document.querySelectorAll('[data-link]').forEach((link,i) => link.classList.toggle('active', active < 0 || i===active));
   if (editable) {
     showSignature(src);
-    applied = bodyOf(src).replace(/\n    /g,'\n');
-    if (name === 'gravity') samples.gravity[1] ??= '-' + applied;
+    applied = expressionOf(src);
     expr.value = drafts.get(name) ?? applied;
     expr.setAttribute('aria-label', 'Edit ' + name + ' in Blood');
     expr.title = help[name];
-    $('sample').textContent = applied === samples[name][1] ? 'Restore ' + name : samples[name][0];
-    $('undo').hidden = history.length===0;
-    changes();
+    preview('out');
   } else {
     $('source').textContent = src.trimEnd();
+    visualize(file,fn);
   }
-  visualize(file,fn,drafts.has(name),append?'in':'out');
 }
 
-let busy = false;
-async function edit(build, mode='edit') {
-  if (busy) return;
-  busy = true;
-  const what = selected;
-  $('workbench').inert = true;
-  try {
-    beginTrace();
-    status();
-    const next = await build();
-    if (mode !== 'edit') record(mode, 'Restore module ' + next.index.merkle_root.slice(0,12));
-    const engine = await instantiate(next);
-    // Keep a broken expression from replacing the running simulation.
-    for (const name of next.get('tick').calls_fns) {
-      const inputs = [0.01,0.5,1,1.5,2,3,4,8];
-      if (name === 'drag') inputs.push(0,...inputs.map(v=>-v));
-      for (const x of inputs) {
-        if (!Number.isFinite(engine.api[name](x))) throw Error(name + ' is undefined at ' + x + '. Try a nonzero denominator.');
-      }
+function checkForces(engine,file) {
+  for (const name of file.get('tick').calls_fns) {
+    const inputs = [0.01,0.5,1,1.5,2,3,4,8];
+    if (name === 'drag') inputs.push(0,...inputs.map(v=>-v));
+    for (const x of inputs) {
+      if (!Number.isFinite(engine.api[name](x))) throw Error(name + ' is undefined at ' + x + '. Try a nonzero denominator.');
     }
-    if (mode === 'undo') history.pop();
-    else if (mode === 'reset') history.length=0;
-    else {
-      history.push(current);
-      if (history.length > 12) history.shift();
-    }
-    if (mode === 'edit') drafts.delete(what);
-    else drafts.clear();
-    current = next;
-    orbit.swap(engine);
-    if (mode==='reset') orbit.reset();
-    record('run', mode==='reset' ? 'Restart original orbit' : 'Swap Wasm instance · keep positions and velocities of ' + count.toLocaleString('en-US') + ' particles');
-    await select(what, mode!=='reset');
-    sky.draw();
-
-  } catch (error) {
-    record('stop','Keep the running module unchanged');
-    status(error.message, true);
-  } finally {
-    busy=false;
-    $('workbench').inert = false;
   }
+}
+
+async function commit(code,token,mode) {
+  const name=selected;
+  const logs=[];
+  try {
+    const next=await patch(current,name,code,(...row)=>logs.push(row));
+    if (token!==revision) return;
+    const engine=await instantiate(next);
+    if (token!==revision) return;
+    checkForces(engine,next);
+
+    // A typing burst is a single undo step. Shortcuts always get their own.
+    const now=performance.now();
+    if (mode!=='typing' || !lastTyped || now-lastTyped>850) {
+      history.push({file:current,name});
+      if (history.length>12) history.shift();
+    }
+    lastTyped=mode==='typing'?now:0;
+    current=next;
+    orbit.swap(engine);
+    if (mode==='sample') {
+      if (samples.get(name)?.after!==applied) samples.set(name,{before:applied,after:code});
+      expr.value=code;
+    }
+    // Never assign to the textarea on a live compile. This preserves the
+    // selection, native undo stack, caret position and in-progress whitespace.
+    applied=code;
+    controls();
+    status();
+    beginTrace();
+    logs.forEach(row=>record(...row));
+    record('run','Swap Wasm instance · keep positions and velocities of ' + count.toLocaleString('en-US') + ' particles');
+    visualize(current,current.get(name),false,'in');
+    sky.draw();
+  } catch (error) {
+    if (token!==revision) return;
+    beginTrace();
+    record('stop','Keep the running module unchanged');
+    status(error.message,true);
+  }
+}
+
+async function restore(reset) {
+  const token=invalidate();
+  lastTyped=0;
+  if (!reset && drafts.has(selected)) {
+    expr.value=applied;
+    preview();
+    return;
+  }
+  const entry=reset?{file:original,name:selected}:history.at(-1);
+  if (!entry) return;
+  const {file,name}=entry;
+  const [engine,src]=await Promise.all([instantiate(file),file.unfold(name)]);
+  if (token!==revision) return;
+  if (reset) {
+    drafts.clear();
+    samples.clear();
+    history.length=0;
+  } else {
+    history.pop();
+    drafts.delete(name);
+  }
+  current=file;
+  selected=name;
+  orbit.swap(engine);
+  if (reset) orbit.reset();
+  beginTrace();
+  record(reset?'reset':'undo','Restore module ' + file.index.merkle_root.slice(0,12));
+  record('run',reset?'Restart original orbit':'Restore previous forces · keep particle state');
+  showSource(file,name,src);
+  sky.draw();
 }
 
 let playing = !matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -220,10 +295,15 @@ function interaction() {
 
 async function boot() {
   if (!globalThis.crypto?.subtle) throw Error('Open on localhost or HTTPS to check the file.');
-  const bundled = JSON.parse($('bundled')?.textContent ?? '{}');
-  const [response] = await Promise.all([fetch(bundled.moon ?? './blood-moon.wasm'), init(bundled.codec ?? './zstd.wasm')]);
-  if (!response.ok) throw Error('Could not load blood-moon.wasm');
-  current=original=await read(new Uint8Array(await response.arrayBuffer()));
+  const encoded = $('container').textContent;
+  $('container').remove();
+  const bytes = Uint8Array.fromBase64
+    ? Uint8Array.fromBase64(encoded)
+    : Uint8Array.from(atob(encoded), char => char.charCodeAt(0));
+  current=original=await read(bytes);
+  const codec = sections(current.wasm).find(part=>part.name==='zstd');
+  if (!codec) throw Error('Missing embedded Zstandard codec.');
+  await initialize(async()=>codec.data);
   orbit.swap(await instantiate(current));
   orbit.reset();
 
@@ -241,23 +321,21 @@ async function boot() {
   for (const id of ['reset','play']) $(id).disabled=false;
   interaction();
   playback();
-  expr.oninput=()=>{
-    changes();
-    status();
-    visualize(current,current.get(selected),drafts.has(selected),'typing');
+  expr.addEventListener('compositionstart',()=>{ composing=true; invalidate(); });
+  expr.addEventListener('compositionend',()=>{ composing=false; preview(); });
+  expr.oninput=e=>{
+    if (e.isComposing) composing=true;
+    preview();
   };
-  expr.onkeydown=e=>{
-    if ((e.ctrlKey || e.metaKey) && e.key==='Enter') { e.preventDefault(); $('apply').click(); }
+  $('sample').onclick=()=>{
+    const [,scale]=shortcuts[selected];
+    const previous=samples.get(selected);
+    const code=previous?.after===applied ? previous.before
+      : (scale===-1 ? '-' : scale.toFixed(1)+' * ') + '('+applied+')';
+    commit(code,invalidate(),'sample');
   };
-  $('apply').onclick=()=>edit(()=>patch(current,selected,expr.value,record));
-  $('sample').onclick=async()=>{
-    const name = selected;
-    const sample = samples[name][1];
-    const code = applied === sample ? bodyOf(await original.unfold(name)) : sample;
-    if (selected === name) await edit(()=>patch(current,name,code,record));
-  };
-  $('undo').onclick=()=>edit(()=>history.at(-1),'undo');
-  $('reset').onclick=()=>edit(()=>original,'reset');
+  $('undo').onclick=()=>restore(false);
+  $('reset').onclick=()=>restore(true);
 }
 
 boot().catch(error=>{ $('loading').textContent=error.message; });

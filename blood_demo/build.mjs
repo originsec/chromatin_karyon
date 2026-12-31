@@ -1,12 +1,12 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, readFile, writeFile, mkdir, copyFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile, mkdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { init } from '@bokuweb/zstd-wasm';
 import { build } from 'esbuild';
 import { pack, slice } from './src/container.mjs';
-import { targets } from './src/wasm.mjs';
+import { concat, custom, targets, utf8 } from './src/wasm.mjs';
 
 process.chdir(fileURLToPath(new URL('.', import.meta.url)));
 const flags = ['--target', 'wasm32-unknown-unknown', '--release', '--emit', 'cdylib'];
@@ -47,25 +47,41 @@ async function assemble(wasm, source, manifest) {
       .map(f => f.metadata.name);
     pieces.push(await slice(text, metadata));
   }
-  return pack(wasm, pieces, {
+  const metadata = {
     module: /^namespace (\w+)/m.exec(source)[1],
     compiler: execFileSync('blood', ['--version'], {encoding: 'utf8'}).trim(),
     opt_flags: flags, manifest, patched: []
+  };
+  return {pieces,metadata};
+}
+
+// The visual host and its codec travel with the executable. No separate JS,
+// CSS, Blood files or codec are needed by the page that loads the module.
+async function webSections() {
+  const bundle = await build({
+    entryPoints:['web/app.mjs'], bundle:true, minify:true, write:false,
+    platform:'browser', format:'esm', target:'es2022'
   });
+  const script = bundle.outputFiles[0].text.replace(/<\/script/gi,'<\\/script');
+  const style = await readFile('web/scene.css','utf8');
+  const viewer = (await readFile('web/index.html','utf8'))
+    .replace('/* STYLE */', () => style)
+    .replace('/* SCRIPT */', () => script);
+  const codec = await readFile('node_modules/@bokuweb/zstd-wasm/dist/web/zstd.wasm');
+  return concat(custom('viewer',utf8.encode(viewer)), custom('zstd',codec),
+    custom('notice',await readFile('NOTICE.txt')));
 }
 
 await init();
-const bytes = await assemble(await compile(), await readFile('main.blood','utf8'), await readFile('package.blood','utf8'));
-if (!WebAssembly.validate(bytes)) throw Error('Invalid compiled module');
+const wasm = await compile();
+const {pieces,metadata} = await assemble(wasm, await readFile('main.blood','utf8'), await readFile('package.blood','utf8'));
+const site = await pack(concat(wasm,await webSections()),pieces,metadata);
+if (!WebAssembly.validate(site)) throw Error('Invalid compiled module');
 await mkdir('dist', {recursive:true});
-await writeFile('dist/blood-moon.wasm', bytes);
-console.log('Wrote dist/blood-moon.wasm (' + bytes.length + ' bytes)');
+// Minimal build for non-browser hosts. Never fetched by the web demo.
+await writeFile('dist/physics.wasm',await pack(wasm,pieces,metadata));
+await writeFile('dist/blood-moon.wasm',site);
 if (!process.argv.includes('--wasm-only')) {
-  await build({entryPoints:['web/app.mjs'], outfile:'dist/app.mjs', bundle:true, minify:true,
-    platform:'browser', format:'esm', target:'es2022'});
-  await copyFile('node_modules/@bokuweb/zstd-wasm/dist/web/zstd.wasm', 'dist/zstd.wasm');
-  await copyFile('NOTICE.txt', 'dist/NOTICE.txt');
-  const style = await readFile('web/scene.css', 'utf8');
-  const html = (await readFile('web/index.html', 'utf8')).replace('/* STYLE */', () => style);
-  await writeFile('dist/index.html', html);
+  await writeFile('dist/index.html',await readFile('web/loader.html'));
 }
+console.log('Wrote dist/blood-moon.wasm (' + site.length + ' bytes)');

@@ -1,10 +1,12 @@
 # Blood Moon
 
-A small orbital simulation written in [Blood](https://blood-lang.org/). One WebAssembly module carries the executable physics, the source of every function, a call graph, and enough build information to recover the Blood package.
+A small orbital simulation written in [Blood](https://blood-lang.org/). The page loads exactly one asset for the demo, `blood-moon.wasm`. The same file carries the executable physics, the source of every function, a call graph, the editor, renderer and compression codec.
 
-Try putting a minus sign before `12.0` in `gravity` and pressing **Apply**. The particles keep their positions and velocities, but the moon now pushes them away. Select `spin` or `drag` to change a different force. Drag the moon, click to scatter dust, or use the arrow keys and space with the canvas focused.
+Try putting a minus sign before `12.0` in `gravity`. After a 200 ms pause in typing, the browser compiles the new expression. The particles keep their positions and velocities, but the moon now pushes them away. Select `spin` or `drag` to change a different force. Drag the moon, click to scatter dust, or use the arrow keys and space with the canvas focused.
 
-The dotted strips under the editor show the actual compressed frames in the module. One column encodes one byte. When you unfold a function, an animated pulse follows the highlighted frame into the syntax tree. The tree comes from the same parser that compiles your expression. Select an operator in the tree to highlight the corresponding part of the code. The tree updates as you type and the pulse runs back to the frame on **Apply**. Select `tick` for the call graph of the read-only loop.
+The dotted strips under the editor show the actual compressed frames in the module. One column encodes one byte. When you unfold a function, an animated pulse follows the highlighted frame into the syntax tree. The tree comes from the same parser that compiles your expression. Select an operator in the tree to highlight the corresponding part of the code. The tree updates as you type and the pulse runs back to the frame when the new code takes effect. Select `tick` for the call graph of the read-only loop.
+
+An unfinished expression or a failed numerical check leaves the last working version running. The editor keeps drafts for each function. Undo discards an unfinished draft or restores your previous version, grouping nearby keystrokes. The shortcuts wrap your current expression in parentheses before negating or scaling it, so they preserve any prefix or grouping you typed. Select the same shortcut again to restore your expression.
 
 ## Run locally
 
@@ -22,6 +24,12 @@ python3 -m http.server 8080 --bind 127.0.0.1 --directory dist
 ```
 
 Visit [localhost:8080](http://localhost:8080). For one offline HTML file, run `npm run portable` after the build and open `dist/blood-moon.html`. Both versions keep edits in the browser. Reset restores the original simulation.
+
+## How one file loads
+
+The [loader](web/loader.html) fetches `blood-moon.wasm` once. It reads the `viewer` custom section as UTF-8 HTML, substitutes the module bytes as base64 at `__BLOOD_MOON_WASM__` and assigns that document to an iframe. The embedded viewer initializes the Zstandard codec directly from the `zstd` section. The `notice` section carries the license text. Like any page script, the viewer must come from a trusted deployment. The loader accepts no user-supplied file or URL.
+
+For a clean deployment, serve only `dist/index.html` and `dist/blood-moon.wasm`. The optional `dist/physics.wasm` output has the same physics, source, index and build metadata without the viewer or codec. It is for non-browser hosts. The web demo never requests it.
 
 ## What runs where
 
@@ -43,4 +51,4 @@ cd recovered
 blood build --target wasm32-unknown-unknown --release --emit cdylib -o rebuilt.wasm
 ```
 
-The recovered files describe the physics module. The canvas and the browser editor are separate host code. See [NOTICE.txt](NOTICE.txt) for third-party licenses.
+The recovered files describe the physics module. The canvas and browser editor run as host code inside the embedded viewer. See [NOTICE.txt](NOTICE.txt) for third-party licenses.

@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Blood Moon</title>
+  <link rel="icon" href="data:,">
+  <style>body{margin:0;background:#0b0a0b;color:#eeeae5}iframe{display:block;border:0;width:100%;height:100dvh}</style>
+</head>
+<body>
+<iframe title="Blood Moon"></iframe>
+<script type="module">
+  // The viewer is executable content from our own pinned site asset.
+  // Never substitute a user-supplied module or URL.
+  try {
+    const response = await fetch('./blood-moon.wasm');
+    if (!response.ok) throw Error('Could not load blood-moon.wasm');
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    const module = await WebAssembly.compile(bytes);
+    const [viewer] = WebAssembly.Module.customSections(module,'viewer');
+    if (!viewer) throw Error('Missing viewer');
+    let data = '';
+    for (let i=0; i<bytes.length; i+=32768) data += String.fromCharCode(...bytes.subarray(i,i+32768));
+    document.querySelector('iframe').srcdoc = new TextDecoder().decode(viewer)
+      .replace('__BLOOD_MOON_WASM__', btoa(data));
+  } catch (error) {
+    document.body.textContent = error.message;
+  }
+</script>
+</body>
+</html>
