@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { init } from '@bokuweb/zstd-wasm';
 import { read, patch, reopen, bodyOf } from '../src/container.mjs';
-import { compileExpression } from '../src/expression.mjs';
+import { compileExpression, parseExpression } from '../src/expression.mjs';
 import { instantiate, Orbit } from '../src/orbit.mjs';
 import { concat, custom, sections } from '../src/wasm.mjs';
 
@@ -122,4 +122,22 @@ test('browser-compiled edits agree with the Blood release compiler',async()=>{
       assert.deepEqual(...orbits);
     }
   }finally{await rm(dir,{recursive:true,force:true});}
+});
+
+test('the displayed tree follows compiler precedence and preserves expression spans',()=>{
+  const input='-12.0 / (r * r + 0.2)';
+  const root=parseExpression(input,'r');
+  const [negative,denominator]=root.children;
+  assert.equal(root.label,'/');
+  assert.equal(negative.opcode,0x9a);
+  assert.equal(input.slice(denominator.start,denominator.end),'(r * r + 0.2)');
+  assert.equal(denominator.label,'+');
+  const [product,offset]=denominator.children;
+  assert.equal(product.label,'*');
+  assert.deepEqual(product.children.map(n=>n.label),['r','r']);
+  assert.equal(input.slice(product.start,product.end),'r * r');
+  assert.equal(offset.label,'0.2');
+  const branch=parseExpression('if r < 2.0 { 3.0 } else { std.f64.sqrt(r) }','r');
+  assert.deepEqual(branch.children.map(n=>n.label),['<','3.0','std.f64.sqrt']);
+  assert.equal(parseExpression('r / 2.0 / 3.0','r').children[0].label,'/');
 });

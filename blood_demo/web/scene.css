@@ -37,8 +37,6 @@ h1 svg{color:var(--red)}
 canvas{display:block;width:100%;height:clamp(194px,43vw,440px);touch-action:pan-y;cursor:crosshair}
 canvas.hold{cursor:grabbing}
 #loading{position:absolute;inset:40% 0;text-align:center;pointer-events:none;color:var(--dim)}
-.hint{color:var(--dim);text-align:center;font-size:clamp(12px,1.7vw,15px);padding:2px 0 15px}
-.hint span{color:var(--red);font-size:1.2em}
 #workbench{
   display:grid;grid-template-columns:34% 1fr;gap:4%;
   border-top:1px solid var(--rule);padding:21px var(--pad) 19px;align-items:center;
@@ -80,8 +78,7 @@ code em{font-style:normal;color:#aeaaa4}
 pre{max-height:194px;overflow:auto;background:#171415;padding:10px 12px;color:#ffdfba}
 #status:not(:empty){padding:0 var(--pad) 14px;color:#d4cdc6;font-size:13px;overflow-wrap:anywhere}
 #status[data-error=true]{color:#ff7a8e}
-#attrs,#signature{display:block}
-#attrs{white-space:pre;color:#aaa09d;line-height:1.45;font-size:.85em}
+#signature{display:block}
 #trace{border-top:1px solid var(--rule);padding:15px var(--pad) 18px;color:var(--dim);font-size:clamp(12px,1.6vw,14px)}
 .tracehead{display:flex;justify-content:space-between;flex-wrap:wrap;gap:4px 16px;color:var(--paper);margin-bottom:10px}
 .tracehead span:first-child::before{content:"●";font-size:12px;color:var(--red);margin-right:9px}
@@ -105,7 +102,6 @@ dd strong{color:var(--paper);font-weight:400}
   .node.dirty::after{right:-3px;top:6px}
   #expr{font-size:16px}
   button{min-height:38px}
-  .hint{padding-bottom:10px}
   .actions{gap:14px}
 }
 @media(max-width:425px){
@@ -126,4 +122,34 @@ dd strong{color:var(--paper);font-weight:400}
   #apply{padding:0 8px}
   .actions,.tools{gap:10px}
   .node{font-size:13px}
+}
+#unfold{width:100%;display:block;margin:18px 0}
+#unfold .caption{fill:#a29a96;font-size:12px}
+.strip{fill:#716765}
+.strip:not(.chosen) text{fill:#9b928f}
+.strip.chosen{fill:#ff284a}
+.strip.chosen text{fill:#ff4e69;font-weight:bold}
+.thread,.pulse{fill:none;stroke-linecap:round}
+.thread{stroke:#e83451;stroke-width:1.35;stroke-dasharray:.5 3.6}
+.pulse{stroke:#ffd3af;stroke-width:2.6;stroke-dasharray:13 120;stroke-dashoffset:14;filter:drop-shadow(0 0 3px var(--red))}
+.term rect{fill:transparent}
+.term text{fill:#ffe4c0}
+.term.op rect{fill:#2a1519;stroke:#8e2637}
+.term.op text{fill:#ff6a74;font-weight:bold}
+.term.root rect,.term.selectable:hover rect{fill:var(--red);stroke:none}
+.term.root text,.term.selectable:hover text{fill:#0b090a;font-weight:bold}
+.term.selectable{cursor:pointer;outline:none}
+.term.recent rect,.term.selectable:focus-visible rect{fill:#ffdbb3;stroke:#ffdbb3}
+.term.recent text,.term.selectable:focus-visible text{fill:#180c0e}
+@media(prefers-reduced-motion:no-preference){
+  #unfold[data-flow=out] .branch .pulse{animation:race .38s var(--delay) both}
+  #unfold[data-flow=in] .branch .pulse{animation:race .38s var(--delay) reverse both}
+  #unfold[data-flow=out] .thread{animation:wire .25s var(--delay) both}
+  #unfold[data-flow=out] .chosen{animation:recall .5s both}
+  #unfold[data-flow=out] .glyph{animation:arrive .25s var(--delay) both}
+  #unfold[data-flow=in] .chosen{animation:recall .5s var(--arrival) both}
+  @keyframes wire{from{opacity:.16}}
+  @keyframes race{from{stroke-dashoffset:14}to{stroke-dashoffset:-101}}
+  @keyframes arrive{from{opacity:0;transform:translateX(-9px)}}
+  @keyframes recall{50%{fill:#fff6df;filter:drop-shadow(0 0 4px #fa2242)}}
 }

@@ -11,12 +11,17 @@ const comparisons = new Map([
 ]);
 const arithmetic = new Map([['+', 0xa0], ['-', 0xa1], ['*', 0xa2], ['/', 0xa3]]);
 
-export function compileExpression(input, param) {
+// The diagram and the emitter consume the same tree. Spans are half-open
+// offsets into the expression in the editor (including grouped parentheses).
+export function parseExpression(input, param) {
   if (utf8.encode(input).length > 1024) throw Error('Keep the expression under 1 KiB.');
-  const tokens = input.match(/[a-zA-Z_][\w.]*|\d+(?:\.\d+)?|==|!=|<=|>=|\S/g) ?? [];
+  const matches = [...input.matchAll(/[a-zA-Z_][\w.]*|\d+(?:\.\d+)?|==|!=|<=|>=|\S/g)];
+  const tokens = matches.map(m => m[0]);
   if (tokens.length > 192) throw Error('Use at most 192 tokens.');
-  const body = [0]; // zero local declarations
   let i = 0;
+  const node = (start,label,opcode,children=[]) => ({
+    label, opcode, children, start, end: matches[i-1].index + tokens[i-1].length
+  });
   const accept = token => {
     if (tokens[i] !== token) return false;
     i++;
@@ -28,61 +33,83 @@ export function compileExpression(input, param) {
   const location = () => i < tokens.length ? 'near “' + tokens[i] + '”' : 'at the end';
 
   function atom() {
-    if (accept('-')) {
-      atom();
-      body.push(0x9a); // f64.neg
-    } else if (accept('(')) {
-      expression();
+    const start = matches[i]?.index;
+    const name = tokens[i];
+    if (accept('-')) return node(start, '-', 0x9a, [atom()]);
+    if (accept('(')) {
+      const group = expression();
       expect(')');
-    } else if (accept('if')) {
-      expression();
-      const op = comparisons.get(tokens[i++]);
-      if (!op) throw Error('Compare two numbers after “if”, e.g. r < 2.0.');
-      expression();
-      body.push(op, 0x04, 0x7c); // if (result f64)
+      return node(start, group.label, group.opcode, group.children);
+    }
+    if (accept('if')) {
+      const left = expression();
+      const op = tokens[i++];
+      if (!comparisons.has(op)) throw Error('Compare two numbers after “if”, e.g. r < 2.0.');
+      const test = node(left.start,op,comparisons.get(op),[left,expression()]);
       expect('{');
-      expression();
+      const yes = expression();
       expect('}');
       expect('else');
-      body.push(0x05);
       expect('{');
-      expression();
+      const no = expression();
       expect('}');
-      body.push(0x0b);
-    } else if (accept(param)) {
-      body.push(0x20, 0); // local.get 0
-    } else if (math.has(tokens[i])) {
-      const op = math.get(tokens[i++]);
-      expect('(');
-      expression();
-      expect(')');
-      body.push(op);
-    } else if (/^\d/.test(tokens[i])) {
-      const literal = tokens[i++];
-      if (!literal.includes('.')) throw Error('Blood expects a decimal here. Try ' + literal + '.0.');
-      const n = Number(literal);
-      if (!Number.isFinite(n)) throw Error('That number is too large.');
-      const bytes = new Uint8Array(8);
-      new DataView(bytes.buffer).setFloat64(0, n, true);
-      body.push(0x44, ...bytes);
-    } else {
-      throw Error('Expected ' + param + ' or a decimal ' + location() + '.');
+      return node(start,'if',0x04,[test,yes,no]);
     }
+    if (accept(param)) return node(start,name,0x20);
+    if (math.has(name)) {
+      i++;
+      expect('(');
+      const arg = expression();
+      expect(')');
+      return node(start,name,math.get(name),[arg]);
+    }
+    if (/^\d/.test(name)) {
+      if (!name.includes('.')) throw Error('Blood expects a decimal here. Try ' + name + '.0.');
+      if (!Number.isFinite(Number(name))) throw Error('That number is too large.');
+      i++;
+      return node(start,name,0x44);
+    }
+    throw Error('Expected ' + param + ' or a decimal ' + location() + '.');
   }
 
   function expression(min = 1) {
-    atom();
+    let root = atom();
     while (arithmetic.has(tokens[i])) {
       const op = tokens[i];
       const precedence = op === '*' || op === '/' ? 2 : 1;
       if (precedence < min) break;
       i++;
-      expression(precedence + 1);
-      body.push(arithmetic.get(op));
+      root = node(root.start,op,arithmetic.get(op),[root,expression(precedence+1)]);
+    }
+    return root;
+  }
+  const tree = expression();
+  if (i < tokens.length) throw Error('Unexpected token ' + location() + '.');
+  return tree;
+}
+
+export function compileExpression(input,param) {
+  const body = [0]; // zero local declarations
+  function emit({label,children,opcode}) {
+    if (opcode === 0x04) {
+      emit(children[0]);
+      body.push(opcode, 0x7c); // if (result f64)
+      emit(children[1]);
+      body.push(0x05); // else
+      emit(children[2]);
+      body.push(0x0b);
+    } else if (opcode === 0x44) {
+      const bytes = new Uint8Array(8);
+      new DataView(bytes.buffer).setFloat64(0,Number(label),true);
+      body.push(opcode,...bytes);
+    } else if (opcode === 0x20) {
+      body.push(opcode,0); // local.get 0
+    } else {
+      children.forEach(emit);
+      body.push(opcode);
     }
   }
-  expression();
-  if (i < tokens.length) throw Error('Unexpected token ' + location() + '.');
+  emit(parseExpression(input,param));
   body.push(0x0b);
   return Uint8Array.from(body);
 }

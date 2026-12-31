@@ -1,10 +1,12 @@
 import { init } from '@bokuweb/zstd-wasm';
 import { bodyOf, patch, read } from '../src/container.mjs';
 import { count, dt, instantiate, Orbit } from '../src/orbit.mjs';
+import { diagram } from './unfold.mjs';
 import { Sky } from './sky.mjs';
 
 const $ = id => document.getElementById(id);
 const canvas = $('scene'), expr = $('expr');
+const visualize = diagram($('unfold'),expr);
 const orbit = new Orbit();
 const sky = new Sky(canvas, (w,h) => Object.assign(document.createElement('canvas'), {width:w, height:h}), orbit);
 const samples = {
@@ -47,8 +49,7 @@ function beginTrace() {
 }
 
 function showSignature(source) {
-  const [attributes, signature] = source.split('pub fn ');
-  $('attrs').textContent = attributes.trim();
+  const [,signature] = source.split('pub fn ');
   const line = signature.slice(0,signature.indexOf('{') + 1);
   const keyword = document.createElement('b');
   keyword.textContent='pub fn ';
@@ -100,7 +101,7 @@ async function select(name, append=false) {
   } else {
     $('source').textContent = src.trimEnd();
   }
-
+  visualize(file,fn,drafts.has(name),append?'in':'out');
 }
 
 let busy = false;
@@ -240,7 +241,11 @@ async function boot() {
   for (const id of ['reset','play']) $(id).disabled=false;
   interaction();
   playback();
-  expr.oninput=()=>{ changes(); status(); };
+  expr.oninput=()=>{
+    changes();
+    status();
+    visualize(current,current.get(selected),drafts.has(selected),'typing');
+  };
   expr.onkeydown=e=>{
     if ((e.ctrlKey || e.metaKey) && e.key==='Enter') { e.preventDefault(); $('apply').click(); }
   };

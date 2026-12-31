@@ -4,6 +4,8 @@ A small orbital simulation written in [Blood](https://blood-lang.org/). One WebA
 
 Try putting a minus sign before `12.0` in `gravity` and pressing **Apply**. The particles keep their positions and velocities, but the moon now pushes them away. Select `spin` or `drag` to change a different force. Drag the moon, click to scatter dust, or use the arrow keys and space with the canvas focused.
 
+The dotted strips under the editor show the actual compressed frames in the module. One column encodes one byte. When you unfold a function, an animated pulse follows the highlighted frame into the syntax tree. The tree comes from the same parser that compiles your expression. Select an operator in the tree to highlight the corresponding part of the code. The tree updates as you type and the pulse runs back to the frame on **Apply**. Select `tick` for the call graph of the read-only loop.
+
 ## Run locally
 
 Install [Blood](https://blood-lang.org/) and Node.js with npm. This example was tested with Blood 0.0.28, LLVM's `wasm-ld` 22 and Node.js 26. If the linker is outside your PATH, set `BLOOD_WASM_LD` to its absolute path.
