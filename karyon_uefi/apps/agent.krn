@@ -1,0 +1,508 @@
+(mod karyon_agent
+  ; -------------------------------------------------------------------------
+  ; KaryonOS Pure-Karyon AI Agent UI + TOOL:/FINAL: Orchestration Engine!
+  ; 100% canonical Karyon (zero structs, zero C agent/parser code!).
+  ; Hot-reloadable in-place: transcript & input line live in `state[]`!
+  ;
+  ; State layout (buf_i64, 2048 slots):
+  ;   0: ww   1: wh   2: nlines (0..22)   3: inlen (0..94)
+  ;   4: busy (0/1)   5: frame   6: pending_prompt (0/1)
+  ;   32..127:   input[0..95]
+  ;   128..151:  line_color[0..23]
+  ;   160..183:  line_len[0..23]
+  ;   200..1591: lines[row * 58 + col]  (24 rows x 58 cols)
+  ; -------------------------------------------------------------------------
+  (extern host_fill_rect ((fb buf_u8) (stride i64) (w i64) (h i64) (x i64) (y i64) (rw i64) (rh i64) (rgb i64)) void (write) "host_fill_rect")
+  (extern host_draw_rect ((fb buf_u8) (stride i64) (w i64) (h i64) (x i64) (y i64) (rw i64) (rh i64) (rgb i64)) void (write) "host_draw_rect")
+  (extern host_draw_char ((fb buf_u8) (stride i64) (w i64) (h i64) (x i64) (y i64) (ch i64) (fg i64) (bg i64)) void (write) "host_draw_char")
+  (extern host_draw_button ((fb buf_u8) (stride i64) (w i64) (h i64) (x i64) (y i64) (bw i64) (bh i64) (label cstr) (bg i64) (fg i64)) void (write) "host_draw_button")
+  (extern host_buf_byte ((bank i64) (idx i64) (val i64)) i64 (sys) "host_buf_byte")
+  (extern host_buf_cstr ((bank i64) (mode i64) (pos i64) (s cstr)) i64 (sys) "host_buf_cstr")
+  (extern host_sys_exec ((op i64) (p1 i64) (p2 i64)) i64 (sys) "host_sys_exec")
+
+  (fn pt_in ((px i64) (py i64) (rx i64) (ry i64) (rw i64) (rh i64)) bool ()
+    (&& (&& (>= px rx) (< px (+ rx rw))) (&& (>= py ry) (< py (+ ry rh)))))
+
+  (fn is_ws ((c i64)) bool ()
+    (|| (== c 32) (== c 9)))
+
+  (fn is_eol ((c i64)) bool ()
+    (|| (== c 10) (== c 13)))
+
+  (fn is_space_all ((c i64)) bool ()
+    (|| (is_ws c) (is_eol c)))
+
+  ; Scroll transcript up 1 row if full (22 visible lines)
+  (fn log_alloc_row ((state buf_i64)) i64 (write)
+    (let nl (get state 2))
+    (if (< nl 22)
+      (do
+        (put state 2 (+ nl 1))
+        (ret nl)))
+    (for (r 0 21)
+      (put state (+ 128 r) (get state (+ 129 r)))
+      (let lnext (get state (+ 161 r)))
+      (put state (+ 160 r) lnext)
+      (let dst (+ 200 (* r 58)))
+      (let src (+ 200 (* (+ r 1) 58)))
+      (for (c 0 lnext)
+        (put state (+ dst c) (get state (+ src c)))))
+    21)
+
+  ; Push a byte slice from `bank[off..off+len)` into transcript, wrapping at 54 chars
+  (fn log_push_bank ((state buf_i64) (bank i64) (off i64) (len i64) (col i64)) void (sys write)
+    (mut p off)
+    (let end (+ off len))
+    (if (<= len 0) (ret))
+    (while (< p end)
+      (let row (log_alloc_row state))
+      (put state (+ 128 row) col)
+      (let base (+ 200 (* row 58)))
+      (mut n 0)
+      (while (&& (< p end) (< n 54))
+        (let ch (host_buf_byte bank p -1))
+        (set p (+ p 1))
+        (if (== ch 13) (continue))
+        (if (== ch 10) (break))
+        (put state (+ base n) (if (&& (>= ch 32) (<= ch 126)) ch 32))
+        (set n (+ n 1)))
+      (put state (+ 160 row) n)))
+
+  (fn log_push_cstr ((state buf_i64) (s cstr) (col i64)) void (sys write)
+    (let n (host_buf_cstr 7 1 0 s))
+    (log_push_bank state 7 0 n col))
+
+  ; Copy bytes from src_bank[start..end) into dst_bank (appending if append_mode==1)
+  (fn bank_copy_slice ((dst_bank i64) (src_bank i64) (start i64) (end i64) (append_mode i64)) i64 (sys)
+    (mut o (if (== append_mode 1) (host_buf_byte dst_bank -1 -1) 0))
+    (if (== append_mode 0) (host_buf_byte dst_bank 0 -2))
+    (mut i start)
+    (while (< i end)
+      (let b (host_buf_byte src_bank i -1))
+      (host_buf_byte dst_bank o b)
+      (set o (+ o 1))
+      (set i (+ i 1)))
+    o)
+
+  ; Parse next whitespace-delimited word from Bank 0 into dst_bank; returns new pos
+  (fn parse_word_b0 ((pos i64) (lend i64) (dst_bank i64)) i64 (sys)
+    (mut p pos)
+    (while (&& (< p lend) (is_ws (host_buf_byte 0 p -1)))
+      (set p (+ p 1)))
+    (host_buf_byte dst_bank 0 -2)
+    (mut o 0)
+    (while (&& (< p lend) (! (is_space_all (host_buf_byte 0 p -1))))
+      (if (< o 62)
+        (do
+          (host_buf_byte dst_bank o (host_buf_byte 0 p -1))
+          (set o (+ o 1))))
+      (set p (+ p 1)))
+    p)
+
+  ; Parse decimal integer from Bank 7
+  (fn parse_i64_b7 () i64 (sys)
+    (let n (host_buf_byte 7 -1 -1))
+    (mut i 0)
+    (mut neg 0)
+    (if (&& (> n 0) (== (host_buf_byte 7 0 -1) 45))
+      (do (set neg 1) (set i 1)))
+    (mut v 0)
+    (while (< i n)
+      (let ch (host_buf_byte 7 i -1))
+      (if (&& (>= ch 48) (<= ch 57))
+        (set v (+ (* v 10) (- ch 48))))
+      (set i (+ i 1)))
+    (if (== neg 1) (neg v) v))
+
+  ; Copy Bank 0[bstart..bend) into Bank 2 stripping optional ``` fences
+  (fn copy_stripped_code ((bstart i64) (bend i64)) i64 (sys)
+    (mut p bstart)
+    (while (&& (< p bend) (is_space_all (host_buf_byte 0 p -1)))
+      (set p (+ p 1)))
+    ; Strip leading ```lang line
+    (if (&& (<= (+ p 3) bend) (== (host_buf_cstr 0 2 p "```") 1))
+      (do
+        (while (&& (< p bend) (!= (host_buf_byte 0 p -1) 10))
+          (set p (+ p 1)))
+        (if (< p bend) (set p (+ p 1)))))
+    (mut e bend)
+    (while (&& (> e p) (is_space_all (host_buf_byte 0 (- e 1) -1)))
+      (set e (- e 1)))
+    ; Strip trailing ```
+    (if (&& (>= e (+ p 3)) (== (host_buf_cstr 0 2 (- e 3) "```") 1))
+      (do
+        (set e (- e 3))
+        (while (&& (> e p) (is_space_all (host_buf_byte 0 (- e 1) -1)))
+          (set e (- e 1)))))
+    (bank_copy_slice 2 0 p e 0))
+
+  ; Drain supervisor system/fault notifications from Bank 6 into transcript
+  (fn drain_sys_log ((state buf_i64)) void (sys write)
+    (if (== (host_buf_byte 6 -2 -1) 0) (ret))
+    (let n (host_buf_byte 6 -1 -1))
+    (mut p 0)
+    (while (< p n)
+      (let ls p)
+      (while (&& (< p n) (!= (host_buf_byte 6 p -1) 10))
+        (set p (+ p 1)))
+      (let le p)
+      (if (< p n) (set p (+ p 1)))
+      (if (> (- le ls) 1)
+        (do
+          (let tag (host_buf_byte 6 ls -1))
+          (let col (if (== tag 50) 0xFF7B54
+                     (if (== tag 51) 0xFAF6EC
+                       (if (== tag 52) 0xE2A84B 0x8ED1B9))))
+          (log_push_bank state 6 (+ ls 1) (- (- le ls) 1) col))))
+    (host_buf_byte 6 -2 0))
+
+  ; Submit prompt currently in Bank 1 (length already set) to COM3 LLM relay
+  (fn submit_bank1_prompt ((state buf_i64)) void (sys write)
+    (let n (host_buf_byte 1 -1 -1))
+    (if (<= n 0) (ret))
+    ; Echo "> <prompt>" in Honey Gold
+    (host_buf_cstr 7 1 0 "> ")
+    (bank_copy_slice 7 1 0 (if (< n 120) n 120) 1)
+    (log_push_bank state 7 0 (host_buf_byte 7 -1 -1) 0xE2A84B)
+    (log_push_cstr state "  [Gemini Neon (High)] thinking..." 0x8ED1B9)
+    (put state 4 1)
+    (host_sys_exec 13 0 0)
+    (host_sys_exec 0 0 0))
+
+  ; Append "[RESULT <op>] <Bank 5>\n" into Bank 1 (LLM tool-result outbox)
+  (fn append_tool_result ((op_cstr cstr)) void (sys)
+    (host_buf_cstr 1 0 0 "[RESULT ")
+    (host_buf_cstr 1 0 0 op_cstr)
+    (host_buf_cstr 1 0 0 "] ")
+    (let rn (host_buf_byte 5 -1 -1))
+    (bank_copy_slice 1 5 0 rn 1)
+    (host_buf_cstr 1 0 0 "\n"))
+
+  ; -------------------------------------------------------------------------
+  ; Core Pure-Karyon Agent Engine: Parse & Execute LLM TOOL: / FINAL: Reply!
+  ; -------------------------------------------------------------------------
+  (fn process_llm_reply ((state buf_i64)) void (sys write)
+    (let rlen (host_buf_byte 0 -1 -1))
+    (host_buf_byte 1 0 -2)
+    (mut tools_ran 0)
+    (mut any_err 0)
+    (mut has_final 0)
+    (mut final_start 0)
+    (mut final_len 0)
+
+    (mut pos 0)
+    (while (< pos rlen)
+      (let lstart pos)
+      (while (&& (< pos rlen) (!= (host_buf_byte 0 pos -1) 10))
+        (set pos (+ pos 1)))
+      (mut lend pos)
+      (if (&& (> lend lstart) (== (host_buf_byte 0 (- lend 1) -1) 13))
+        (set lend (- lend 1)))
+      (if (< pos rlen) (set pos (+ pos 1)))
+
+      ; Skip leading spaces on line
+      (mut ls lstart)
+      (while (&& (< ls lend) (is_ws (host_buf_byte 0 ls -1)))
+        (set ls (+ ls 1)))
+      (let llen (- lend ls))
+
+      (if (&& (>= llen 5) (== (host_buf_cstr 0 2 ls "TOOL:") 1))
+        (do
+          ; Parse tool op into Bank 7
+          (mut tp (parse_word_b0 (+ ls 5) lend 7))
+          ; Save op into Bank 3 temporarily? No, dispatch by Bank 7 before overwriting!
+          ; Collect optional multi-line body until ---END---, next TOOL:, FINAL:, or EOF
+          (let body_start pos)
+          (mut body_end pos)
+          (let need_body
+            (|| (== (host_buf_cstr 7 3 0 "patch_os") 1)
+              (|| (== (host_buf_cstr 7 3 0 "patch_kernel") 1)
+                (|| (== (host_buf_cstr 7 3 0 "patch_app") 1)
+                    (== (host_buf_cstr 7 3 0 "spawn_app") 1)))))
+          (if need_body
+            (while (< pos rlen)
+              (let bs pos)
+              (while (&& (< pos rlen) (!= (host_buf_byte 0 pos -1) 10))
+                (set pos (+ pos 1)))
+              (mut be pos)
+              (if (&& (> be bs) (== (host_buf_byte 0 (- be 1) -1) 13))
+                (set be (- be 1)))
+              (mut bls bs)
+              (while (&& (< bls be) (is_ws (host_buf_byte 0 bls -1)))
+                (set bls (+ bls 1)))
+              (let blen (- be bls))
+              (if (&& (>= blen 9) (== (host_buf_cstr 0 2 bls "---END---") 1))
+                (do
+                  (if (< pos rlen) (set pos (+ pos 1)))
+                  (break)))
+              (if (&& (>= blen 5) (== (host_buf_cstr 0 2 bls "TOOL:") 1))
+                (do (set pos bs) (break)))
+              (if (&& (>= blen 6) (== (host_buf_cstr 0 2 bls "FINAL:") 1))
+                (do (set pos bs) (break)))
+              (if (< pos rlen) (set pos (+ pos 1)))
+              (set body_end pos)))
+
+          (set tools_ran (+ tools_ran 1))
+          (host_buf_byte 5 0 -2)
+
+          ; Dispatch tool op!
+          (if (== (host_buf_cstr 7 3 0 "inspect_os") 1)
+            (do
+              (log_push_cstr state "  [agent.krn] inspect_os" 0x8ED1B9)
+              (host_sys_exec 2 0 0)
+              (append_tool_result "inspect_os"))
+            (if (== (host_buf_cstr 7 3 0 "inspect_kernel") 1)
+              (do
+                (log_push_cstr state "  [agent.krn] inspect_kernel" 0x8ED1B9)
+                (host_sys_exec 5 0 0)
+                (append_tool_result "inspect_kernel"))
+              (if (== (host_buf_cstr 7 3 0 "unfold_os") 1)
+                (do
+                  (parse_word_b0 tp lend 3)
+                  (log_push_cstr state "  [agent.krn] unfold_os" 0x8ED1B9)
+                  (if (== (host_sys_exec 3 0 0) 0) (set any_err 1))
+                  (append_tool_result "unfold_os"))
+                (if (== (host_buf_cstr 7 3 0 "unfold_kernel") 1)
+                  (do
+                    (parse_word_b0 tp lend 3)
+                    (log_push_cstr state "  [agent.krn] unfold_kernel" 0x8ED1B9)
+                    (if (== (host_sys_exec 6 0 0) 0) (set any_err 1))
+                    (append_tool_result "unfold_kernel"))
+                  (if (== (host_buf_cstr 7 3 0 "patch_os") 1)
+                    (do
+                      (parse_word_b0 tp lend 3)
+                      (copy_stripped_code body_start body_end)
+                      (let ok (host_sys_exec 4 0 0))
+                      (if (== ok 0)
+                        (do (set any_err 1) (log_push_bank state 5 0 (host_buf_byte 5 -1 -1) 0xFF7B54))
+                        (log_push_bank state 5 0 (host_buf_byte 5 -1 -1) 0x8ED1B9))
+                      (append_tool_result "patch_os"))
+                    (if (== (host_buf_cstr 7 3 0 "patch_kernel") 1)
+                      (do
+                        (parse_word_b0 tp lend 3)
+                        (copy_stripped_code body_start body_end)
+                        (let ok (host_sys_exec 7 0 0))
+                        (if (== ok 0)
+                          (do (set any_err 1) (log_push_bank state 5 0 (host_buf_byte 5 -1 -1) 0xFF7B54))
+                          (log_push_bank state 5 0 (host_buf_byte 5 -1 -1) 0x8ED1B9))
+                        (append_tool_result "patch_kernel"))
+                      (if (== (host_buf_cstr 7 3 0 "inspect_app") 1)
+                        (do
+                          (parse_word_b0 tp lend 3)
+                          (log_push_cstr state "  [agent.krn] inspect_app" 0x8ED1B9)
+                          (if (== (host_sys_exec 8 0 0) 0) (set any_err 1))
+                          (append_tool_result "inspect_app"))
+                        (if (== (host_buf_cstr 7 3 0 "unfold_app") 1)
+                          (do
+                            (set tp (parse_word_b0 tp lend 3))
+                            (parse_word_b0 tp lend 4)
+                            (log_push_cstr state "  [agent.krn] unfold_app" 0x8ED1B9)
+                            (if (== (host_sys_exec 9 0 0) 0) (set any_err 1))
+                            (append_tool_result "unfold_app"))
+                          (if (== (host_buf_cstr 7 3 0 "patch_app") 1)
+                            (do
+                              (set tp (parse_word_b0 tp lend 3))
+                              (parse_word_b0 tp lend 4)
+                              (copy_stripped_code body_start body_end)
+                              (let ok (host_sys_exec 10 0 0))
+                              (if (== ok 0)
+                                (do (set any_err 1) (log_push_bank state 5 0 (host_buf_byte 5 -1 -1) 0xFF7B54))
+                                (log_push_bank state 5 0 (host_buf_byte 5 -1 -1) 0x8ED1B9))
+                              (append_tool_result "patch_app"))
+                            (if (== (host_buf_cstr 7 3 0 "spawn_app") 1)
+                              (do
+                                (set tp (parse_word_b0 tp lend 3))
+                                (set tp (parse_word_b0 tp lend 7))
+                                (mut ww (parse_i64_b7))
+                                (set tp (parse_word_b0 tp lend 7))
+                                (mut wh (parse_i64_b7))
+                                (if (<= ww 0) (set ww 280))
+                                (if (<= wh 0) (set wh 300))
+                                (while (&& (< tp lend) (is_ws (host_buf_byte 0 tp -1)))
+                                  (set tp (+ tp 1)))
+                                (if (< tp lend)
+                                  (bank_copy_slice 4 0 tp lend 0)
+                                  (bank_copy_slice 4 3 0 (host_buf_byte 3 -1 -1) 0))
+                                (copy_stripped_code body_start body_end)
+                                (let ok (host_sys_exec 11 ww wh))
+                                (if (== ok 0)
+                                  (do (set any_err 1) (log_push_bank state 5 0 (host_buf_byte 5 -1 -1) 0xFF7B54))
+                                  (log_push_bank state 5 0 (host_buf_byte 5 -1 -1) 0x8ED1B9))
+                                (append_tool_result "spawn_app"))
+                              (if (== (host_buf_cstr 7 3 0 "open_ast") 1)
+                                (do
+                                  (parse_word_b0 tp lend 3)
+                                  (host_sys_exec 12 0 0)
+                                  (log_push_bank state 5 0 (host_buf_byte 5 -1 -1) 0x8ED1B9)
+                                  (append_tool_result "open_ast"))
+                                (do
+                                  (set any_err 1)
+                                  (host_buf_cstr 5 1 0 "Unknown TOOL directive")
+                                  (append_tool_result "error"))))))))))))))
+        (if (&& (>= llen 6) (== (host_buf_cstr 0 2 ls "FINAL:") 1))
+          (do
+            (mut fp (+ ls 6))
+            (while (&& (< fp lend) (is_ws (host_buf_byte 0 fp -1)))
+              (set fp (+ fp 1)))
+            (set has_final 1)
+            (set final_start fp)
+            (set final_len (- lend fp))))))
+
+    ; Drain any fault messages that happened during tool execution
+    (drain_sys_log state)
+
+    (if (&& (> tools_ran 0) (|| (== any_err 1) (== has_final 0)))
+      (do
+        ; Loop results back to LLM over COM3!
+        (put state 4 1)
+        (host_sys_exec 0 1 0))
+      (do
+        (if (&& (== has_final 1) (> final_len 0))
+          (log_push_bank state 0 final_start final_len 0xFAF6EC)
+          (if (&& (== tools_ran 0) (> rlen 0))
+            (log_push_bank state 0 0 (if (< rlen 220) rlen 220) 0xFAF6EC)))
+        (put state 4 0)
+        (host_sys_exec 1 0 0)))
+    ; Consume Bank 0 inbox
+    (host_buf_byte 0 -2 0))
+
+  ; -------------------------------------------------------------------------
+  ; Standard Karyon App Entrypoints
+  ; -------------------------------------------------------------------------
+  (fn app_init ((state buf_i64) (ww i64) (wh i64)) void (sys write)
+    (put state 0 ww)
+    (put state 1 wh)
+    (put state 2 0)
+    (put state 3 0)
+    (put state 4 0)
+    (put state 5 0)
+    (put state 6 0)
+    (log_push_cstr state "KaryonOS Pure-Karyon Agent (agent.krn)!" 0x8ED1B9)
+    (log_push_cstr state "Kernel, Desktop, Agent & Editor run in .krn" 0xA8C8BE)
+    (log_push_cstr state " - live-patch kernel, desktop, agent, apps" 0xE2A84B)
+    (log_push_cstr state " - inspect [KRN]/[AGNT] live in AST Viewer!" 0xE2A84B))
+
+  (fn app_tick ((state buf_i64) (dt_ms i64) (frame i64)) void (sys write)
+    (put state 5 frame)
+    (drain_sys_log state)
+    (if (== (get state 6) 1)
+      (do
+        (put state 6 0)
+        (submit_bank1_prompt state)))
+    (if (== (host_buf_byte 0 -2 -1) 1)
+      (process_llm_reply state)))
+
+  (fn app_on_key ((state buf_i64) (ch i64) (scan i64)) void (sys write)
+    (let inlen (get state 3))
+    (if (|| (== ch 13) (== ch 10))
+      (do
+        (if (> inlen 0)
+          (do
+            (host_buf_byte 1 0 -2)
+            (for (i 0 inlen)
+              (host_buf_byte 1 i (get state (+ 32 i))))
+            (put state 3 0)
+            (put state 6 1)))
+        (ret)))
+    (if (== ch 8)
+      (do
+        (if (> inlen 0) (put state 3 (- inlen 1)))
+        (ret)))
+    (if (&& (&& (>= ch 32) (< ch 127)) (< inlen 94))
+      (do
+        (put state (+ 32 inlen) ch)
+        (put state 3 (+ inlen 1)))))
+
+  (fn app_on_mouse ((state buf_i64) (lx i64) (ly i64) (btn i64) (clicked i64)) void (sys write)
+    (if (== clicked 0) (ret))
+    (let ww (if (> (get state 0) 100) (get state 0) 466))
+    (let wh (if (> (get state 1) 100) (get state 1) 336))
+    (let cx 8)
+    (let cy 6)
+    (let cw (- ww 16))
+    (let ch (- wh 12))
+    (let iy (+ cy (- ch 26)))
+    (let iw (- cw 72))
+
+    (if (pt_in lx ly cx cy 80 22)
+      (do (host_buf_cstr 1 1 0 "create a retro calculator app with clickable buttons") (put state 6 1) (ret)))
+    (if (pt_in lx ly (+ cx 88) cy 86 22)
+      (do (host_buf_cstr 1 1 0 "create a pixel paint drawing app with color swatches") (put state 6 1) (ret)))
+    (if (pt_in lx ly (+ cx 182) cy 102 22)
+      (do (host_buf_cstr 1 1 0 "change the OS desktop sky wallpaper to a cozy twilight purple sunset") (put state 6 1) (ret)))
+    (if (pt_in lx ly (+ cx 292) cy 86 22)
+      (do (host_buf_cstr 1 1 0 "create a digital clock and uptime widget app") (put state 6 1) (ret)))
+    (if (pt_in lx ly (+ cx (+ iw 6)) iy 66 24)
+      (do
+        (let inlen (get state 3))
+        (if (> inlen 0)
+          (do
+            (host_buf_byte 1 0 -2)
+            (for (i 0 inlen)
+              (host_buf_byte 1 i (get state (+ 32 i))))
+            (put state 3 0)
+            (put state 6 1))))))
+
+  (fn app_render ((state buf_i64) (fb buf_u8) (stride i64) (fb_w i64) (fb_h i64)
+                  (wx i64) (wy i64) (ww i64) (wh i64)) void (sys write)
+    (put state 0 ww)
+    (put state 1 wh)
+    (host_fill_rect fb stride fb_w fb_h wx wy ww wh 0xF7F2E7)
+
+    (let cx (+ wx 8))
+    (let cy (+ wy 6))
+    (let cw (- ww 16))
+    (let ch (- wh 12))
+
+    ; Quick starter buttons
+    (host_draw_button fb stride fb_w fb_h cx cy 80 22 "+Calc" 0xDCE6DE 0x202F2B)
+    (host_draw_button fb stride fb_w fb_h (+ cx 88) cy 86 22 "+Paint" 0xDCE6DE 0x202F2B)
+    (host_draw_button fb stride fb_w fb_h (+ cx 182) cy 102 22 "Dusk Sky" 0xDCE6DE 0x202F2B)
+    (host_draw_button fb stride fb_w fb_h (+ cx 292) cy 86 22 "+Clock" 0xDCE6DE 0x202F2B)
+
+    ; Deep pine-charcoal transcript box
+    (let by (+ cy 28))
+    (let bh (- ch 62))
+    (host_fill_rect fb stride fb_w fb_h cx by cw bh 0x1A2623)
+    (host_draw_rect fb stride fb_w fb_h cx by cw bh 0x202F2B)
+
+    (let nlines (get state 2))
+    (let max_vis (/ (- bh 10) 16))
+    (let start (if (> nlines max_vis) (- nlines max_vis) 0))
+    (let max_cols (/ (- cw 12) 8))
+    (for (i start nlines)
+      (let row (- i start))
+      (let ry (+ by (+ 5 (* row 16))))
+      (let col (get state (+ 128 i)))
+      (let llen (get state (+ 160 i)))
+      (let lim (if (< llen max_cols) llen max_cols))
+      (let base (+ 200 (* i 58)))
+      (for (c 0 lim)
+        (host_draw_char fb stride fb_w fb_h (+ cx (+ 6 (* c 8))) ry (get state (+ base c)) col -1)))
+
+    ; Input bar + SEND button
+    (let iy (+ cy (- ch 26)))
+    (let iw (- cw 72))
+    (host_fill_rect fb stride fb_w fb_h cx iy iw 24 0xFFFDF8)
+    (host_draw_rect fb stride fb_w fb_h cx iy iw 24 0x202F2B)
+
+    (let inlen (get state 3))
+    (let in_cols (/ (- iw 14) 8))
+    (let in_lim (if (< inlen in_cols) inlen in_cols))
+    (for (c 0 in_lim)
+      (host_draw_char fb stride fb_w fb_h (+ cx (+ 6 (* c 8))) (+ iy 4) (get state (+ 32 c)) 0x202F2B -1))
+
+    ; Blinking cursor when Agent window (slot 6) is focused
+    (let foc (host_sys_exec 15 6 0))
+    (let fr (get state 5))
+    (if (&& (== foc 1) (== (band (shr fr 3) 1) 0))
+      (do
+        (let curx (+ cx (+ 6 (* inlen 8))))
+        (if (< curx (+ cx (- iw 10)))
+          (host_fill_rect fb stride fb_w fb_h curx (+ iy 4) 7 14 0xD96B43))))
+
+    (let busy (get state 4))
+    (host_draw_button fb stride fb_w fb_h (+ cx (+ iw 6)) iy 66 24 (if (== busy 1) "..." "SEND") 0xD96B43 0xFAF6EC))
+
+  (fn main () i64 () 0)
+)

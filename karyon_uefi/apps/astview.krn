@@ -1,0 +1,608 @@
+(mod karyon_astview
+  ; -------------------------------------------------------------------------
+  ; KaryonOS Realtime AST Execution Visualizer (100% written in Karyon!)
+  ; Views:
+  ;   [MOD]  Full Module 2D Tree: (mod ...) root -> all fns -> deepest leaves!
+  ;   [FN]   Zoomed Function 2D Tree: (fn ...) root -> branches -> op leaves!
+  ;   [LIST] Function Activity Sidebar + Indented AST Outline Tree
+  ; -------------------------------------------------------------------------
+  (extern host_fill_rect ((fb buf_u8) (stride i64) (w i64) (h i64) (x i64) (y i64) (rw i64) (rh i64) (rgb i64)) void (write) "host_fill_rect")
+  (extern host_draw_rect ((fb buf_u8) (stride i64) (w i64) (h i64) (x i64) (y i64) (rw i64) (rh i64) (rgb i64)) void (write) "host_draw_rect")
+  (extern host_draw_line ((fb buf_u8) (stride i64) (w i64) (h i64) (x0 i64) (y0 i64) (x1 i64) (y1 i64) (rgb i64)) void (write) "host_draw_line")
+  (extern host_fill_circle ((fb buf_u8) (stride i64) (w i64) (h i64) (cx i64) (cy i64) (r i64) (rgb i64)) void (write) "host_fill_circle")
+  (extern host_draw_str ((fb buf_u8) (stride i64) (w i64) (h i64) (x i64) (y i64) (s cstr) (fg i64) (bg i64)) void (write) "host_draw_str")
+  (extern host_draw_int ((fb buf_u8) (stride i64) (w i64) (h i64) (x i64) (y i64) (val i64) (fg i64) (bg i64)) void (write) "host_draw_int")
+  (extern host_ast_info ((target i64) (query i64) (idx i64)) i64 (sys) "host_ast_info")
+  (extern host_draw_ast_str ((fb buf_u8) (stride i64) (w i64) (h i64) (x i64) (y i64) (packed i64) (fg i64) (bg i64)) void (write) "host_draw_ast_str")
+
+  (fn pack_tki ((target i64) (kind i64) (idx i64)) i64 ()
+    (bor (bor (shl target 24) (shl kind 16)) (band idx 65535)))
+
+  (fn abs_i64 ((v i64)) i64 ()
+    (if (< v 0) (neg v) v))
+
+  (fn kind_tag ((k i64)) cstr ()
+    (if (== k 0) "FN"
+      (if (== k 1) "IF"
+        (if (== k 2) "LP"
+          (if (== k 3) "CL"
+            (if (== k 4) "ST" "OP"))))))
+
+  (fn kind_color ((k i64)) i64 ()
+    (if (== k 0) 0x3D7A6E
+      (if (== k 1) 0xE2A84B
+        (if (== k 2) 0x8C6BB1
+          (if (== k 3) 0x4B8BBE
+            (if (== k 4) 0xD96B43 0x6AA898))))))
+
+  (fn target_short_name ((t i64)) cstr ()
+    (if (== t 0) "OS"
+      (if (== t 1) "CALC"
+        (if (== t 2) "SHDR"
+          (if (== t 3) "APP3"
+            (if (== t 4) "APP4"
+              (if (== t 5) "SELF"
+                (if (== t 7) "KRN"
+                  (if (== t 8) "AGNT"
+                    (if (== t 9) "EDIT" "APP6"))))))))))
+
+  (fn app_init ((state buf_i64) (ww i64) (wh i64)) void (write)
+    (put state 0 1)    ; target = 1 (Calculator.krn)
+    (put state 1 0)    ; selected fn index
+    (put state 2 0)    ; LIST node scroll
+    (put state 3 1)    ; auto_follow = 1
+    (put state 4 0)    ; LIST fn scroll
+    (put state 5 ww)
+    (put state 6 wh)
+    (put state 7 0)    ; last_seen_input_frame
+    (put state 8 0)    ; view_mode: 0=MOD full tree, 1=FN zoomed tree, 2=LIST outline
+    (put state 9 -1))  ; selected tid (-1 = auto hottest)
+
+  (fn app_tick ((state buf_i64) (dt_ms i64) (frame i64)) void (sys write)
+    (let tgt (get state 0))
+    (if (== (host_ast_info tgt 0 0) 0) (put state 0 0))
+    (let cur_tgt (get state 0))
+    (let nfns (host_ast_info cur_tgt 1 0))
+    (if (>= (get state 1) nfns) (put state 1 0))
+    ; In AUTO mode, spotlight deepest handler fn hit by live user input
+    (if (== (get state 3) 1)
+      (do
+        (mut best_fn -1)
+        (mut best_fr (get state 7))
+        (for (i 0 nfns)
+          (let ifr (host_ast_info cur_tgt 9 i))
+          (let nt (host_ast_info cur_tgt 6 i))
+          (if (&& (> ifr best_fr) (> nt 1))
+            (do
+              (set best_fr ifr)
+              (set best_fn i))))
+        (if (>= best_fn 0)
+          (do
+            (put state 7 best_fr)
+            (put state 1 best_fn)
+            (put state 2 0)
+            (put state 9 -1))))))
+
+  (fn app_on_key ((state buf_i64) (ch i64) (scan i64)) void (sys write)
+    (let tgt (get state 0))
+    (let nfns (host_ast_info tgt 1 0))
+    (let sel (get state 1))
+    (if (&& (>= ch 48) (<= ch 57))
+      (do
+        (let nt (- ch 48))
+        (if (== (host_ast_info nt 0 0) 1)
+          (do (put state 0 nt) (put state 1 0) (put state 2 0) (put state 4 0) (put state 7 0) (put state 9 -1)))))
+    (if (|| (== ch 109) (== ch 77)) (put state 8 0)) ; 'm' -> MOD full tree
+    (if (|| (== ch 102) (== ch 70)) (put state 8 1)) ; 'f' -> FN tree
+    (if (|| (== ch 108) (== ch 76)) (put state 8 2)) ; 'l' -> LIST outline
+    (if (|| (== ch 97) (== ch 65))
+      (put state 3 (if (== (get state 3) 1) 0 1)))
+    (if (== scan 1)
+      (if (> (get state 2) 0) (put state 2 (- (get state 2) 1))))
+    (if (== scan 2)
+      (put state 2 (+ (get state 2) 1)))
+    (if (== ch 91)
+      (if (> sel 0) (do (put state 1 (- sel 1)) (put state 2 0) (put state 3 0) (put state 9 -1))))
+    (if (== ch 93)
+      (if (< (+ sel 1) nfns) (do (put state 1 (+ sel 1)) (put state 2 0) (put state 3 0) (put state 9 -1)))))
+
+  (fn app_on_mouse ((state buf_i64) (lx i64) (ly i64) (btn i64) (clicked i64)) void (sys write)
+    (if (== clicked 0) (ret))
+    (let ww (if (> (get state 5) 200) (get state 5) 592))
+    (let wh (if (> (get state 6) 200) (get state 6) 536))
+    (let tgt (get state 0))
+    (let nfns (host_ast_info tgt 1 0))
+    (let vmode (get state 8))
+
+    ; 1. Top Bar: Target pills (left) + [MOD][FN][LIST] + [AUTO] (right)
+    (if (&& (>= ly 6) (< ly 28))
+      (do
+        ; [AUTO/PIN] at ww-60..ww-8
+        (if (>= lx (- ww 60))
+          (do (put state 3 (if (== (get state 3) 1) 0 1)) (ret)))
+        ; [LIST] at ww-108..ww-64
+        (if (&& (>= lx (- ww 108)) (< lx (- ww 64)))
+          (do (put state 8 2) (ret)))
+        ; [FN] at ww-146..ww-112
+        (if (&& (>= lx (- ww 146)) (< lx (- ww 112)))
+          (do (put state 8 1) (put state 9 -1) (ret)))
+        ; [MOD] at ww-192..ww-150
+        (if (&& (>= lx (- ww 192)) (< lx (- ww 150)))
+          (do (put state 8 0) (put state 9 -1) (ret)))
+        ; Target pills
+        (mut px 8)
+        (for (t 0 10)
+          (if (== (host_ast_info t 0 0) 1)
+            (do
+              (let pw 46)
+              (if (&& (>= lx px) (< lx (+ px pw)))
+                (do
+                  (put state 0 t)
+                  (put state 1 0)
+                  (put state 2 0)
+                  (put state 4 0)
+                  (put state 7 0)
+                  (put state 9 -1)
+                  (ret)))
+              (set px (+ px (+ pw 4))))))
+        (ret)))
+
+    (let body_y 60)
+    (let foot_h 58)
+    (let body_h (- (- wh body_y) (+ foot_h 6)))
+
+    ; 2. FN Tree Header [<] [>] function stepper buttons
+    (if (&& (== vmode 1) (&& (>= ly body_y) (< ly (+ body_y 22))))
+      (do
+        (if (&& (>= lx (- ww 68)) (< lx (- ww 38)))
+          (if (> (get state 1) 0) (do (put state 1 (- (get state 1) 1)) (put state 3 0) (put state 9 -1))))
+        (if (&& (>= lx (- ww 36)) (< lx (- ww 8)))
+          (if (< (+ (get state 1) 1) nfns) (do (put state 1 (+ (get state 1) 1)) (put state 3 0) (put state 9 -1))))
+        (ret)))
+
+    ; 3. Click inside 2D Tree Canvas (MOD or FN) -> pick nearest AST node!
+    (if (&& (< vmode 2) (&& (>= ly (+ body_y 20)) (< ly (+ body_y body_h))))
+      (do
+        (let cx 8)
+        (let cw (- ww 16))
+        (let cy (+ body_y 20))
+        (let ch (- body_h 22))
+        (let is_mod (== vmode 0))
+        (let t0 (if is_mod 0 (host_ast_info tgt 5 (get state 1))))
+        (let tn (if is_mod (host_ast_info tgt 2 0) (host_ast_info tgt 6 (get state 1))))
+        (mut best_t -1)
+        (mut best_d 99999)
+        (for (k 0 tn)
+          (let tid (+ t0 k))
+          (let nx (+ cx (/ (* (host_ast_info tgt (if is_mod 24 26) tid) cw) 1000)))
+          (let ny (+ cy (/ (* (host_ast_info tgt (if is_mod 25 27) tid) ch) 1000)))
+          (let d (+ (abs_i64 (- lx nx)) (abs_i64 (- ly ny))))
+          (if (< d best_d)
+            (do (set best_d d) (set best_t tid))))
+        (if (&& (>= best_t 0) (< best_d 32))
+          (do
+            (let nfn (host_ast_info tgt 10 best_t))
+            ; Clicking the already-selected node in MOD view zooms straight into its FN tree!
+            (if (&& is_mod (== best_t (get state 9)))
+              (do (put state 1 nfn) (put state 8 1) (put state 3 0) (put state 9 best_t))
+              (do (put state 9 best_t) (put state 1 nfn) (put state 3 0)))))
+        (ret)))
+
+    ; 4. LIST Mode clicks
+    (let side_w (if (< ww 460) 118 148))
+    (if (&& (== vmode 2) (&& (&& (>= lx 8) (< lx (+ 8 side_w))) (&& (>= ly (+ body_y 22)) (< ly (+ body_y body_h)))))
+      (do
+        (let row (/ (- ly (+ body_y 22)) 19))
+        (let fidx (+ (get state 4) row))
+        (if (&& (>= fidx 0) (< fidx nfns))
+          (do (put state 1 fidx) (put state 2 0) (put state 3 0)))
+        (ret)))
+    (if (&& (== vmode 2) (&& (&& (>= lx 8) (< lx (+ 8 side_w))) (&& (>= ly body_y) (< ly (+ body_y 22)))))
+      (do
+        (if (< lx (+ 8 (/ side_w 2)))
+          (if (> (get state 4) 0) (put state 4 (- (get state 4) 3)))
+          (if (< (+ (get state 4) 4) nfns) (put state 4 (+ (get state 4) 3))))
+        (ret)))
+    (if (&& (== vmode 2) (&& (&& (>= lx (- ww 66)) (< lx (- ww 8))) (&& (>= ly body_y) (< ly (+ body_y 22)))))
+      (do
+        (if (< lx (- ww 37))
+          (if (> (get state 2) 0) (put state 2 (- (get state 2) 4)))
+          (put state 2 (+ (get state 2) 4))))))
+
+  ; -------------------------------------------------------------------------
+  ; Helper: Render Full-Module (MOD) or Zoomed-Function (FN) Root->Leaf 2D Tree
+  ; -------------------------------------------------------------------------
+  (fn render_tree_view ((state buf_i64) (fb buf_u8) (stride i64) (fb_w i64) (fb_h i64)
+                        (wx i64) (wy i64) (ww i64) (wh i64) (body_y i64) (body_h i64)) void (sys write)
+    (let tgt (get state 0))
+    (let cur_fr (host_ast_info tgt 3 0))
+    (let sel_fn (get state 1))
+    (let is_mod (== (get state 8) 0))
+    (let cx (+ wx 8))
+    (let cw (- ww 16))
+    (let cy (+ wy (+ body_y 20)))
+    (let ch (- body_h 22))
+    (let max_d (if is_mod (host_ast_info tgt 28 0) (host_ast_info tgt 29 sel_fn)))
+    (let t0 (if is_mod 0 (host_ast_info tgt 5 sel_fn)))
+    (let tn (if is_mod (host_ast_info tgt 2 0) (host_ast_info tgt 6 sel_fn)))
+
+    ; Deep Pine 2D Graph Canvas + Header
+    (host_fill_rect fb stride fb_w fb_h cx (+ wy body_y) cw body_h 0x121B18)
+    (host_draw_rect fb stride fb_w fb_h cx (+ wy body_y) cw body_h 0x202F2B)
+    (host_fill_rect fb stride fb_w fb_h (+ cx 1) (+ wy (+ body_y 1)) (- cw 2) 19 0x22332F)
+
+    (if is_mod
+      (do
+        (host_draw_str fb stride fb_w fb_h (+ cx 6) (+ wy (+ body_y 2)) "FULL TREE (mod -> deepest leaf)" 0xE2A84B -1)
+        (host_draw_str fb stride fb_w fb_h (+ cx (- cw 128)) (+ wy (+ body_y 2)) "DEPTH:" 0x89A89E -1)
+        (host_draw_int fb stride fb_w fb_h (+ cx (- cw 74)) (+ wy (+ body_y 2)) (+ max_d 1) 0x8ED1B9 -1))
+      (do
+        (host_draw_str fb stride fb_w fb_h (+ cx 6) (+ wy (+ body_y 2)) "FN TREE:" 0x8ED1B9 -1)
+        (host_draw_ast_str fb stride fb_w fb_h (+ cx 74) (+ wy (+ body_y 2)) (pack_tki tgt 2 sel_fn) 0xFAF6EC -1)
+        (host_draw_str fb stride fb_w fb_h (+ cx (- cw 170)) (+ wy (+ body_y 2)) "D:" 0x89A89E -1)
+        (host_draw_int fb stride fb_w fb_h (+ cx (- cw 152)) (+ wy (+ body_y 2)) (+ max_d 1) 0xE2A84B -1)
+        (host_draw_str fb stride fb_w fb_h (+ cx (- cw 124)) (+ wy (+ body_y 2)) "N:" 0x89A89E -1)
+        (host_draw_int fb stride fb_w fb_h (+ cx (- cw 106)) (+ wy (+ body_y 2)) tn 0x8ED1B9 -1)
+        ; [<] [>] fn stepper pills
+        (host_fill_rect fb stride fb_w fb_h (+ wx (- ww 68)) (+ wy (+ body_y 2)) 26 16 0xDCE6DE)
+        (host_draw_str fb stride fb_w fb_h (+ wx (- ww 59)) (+ wy (+ body_y 2)) "<" 0x202F2B -1)
+        (host_fill_rect fb stride fb_w fb_h (+ wx (- ww 38)) (+ wy (+ body_y 2)) 26 16 0xDCE6DE)
+        (host_draw_str fb stride fb_w fb_h (+ wx (- ww 29)) (+ wy (+ body_y 2)) ">" 0x202F2B -1)))
+
+    ; Subtle depth-level horizontal strata lines
+    (let strata (if (> max_d 1) max_d 1))
+    (for (lv 0 (+ strata 1))
+      (let sy (if is_mod
+                (+ cy (/ (* (+ 120 (/ (* lv 810) strata)) ch) 1000))
+                (+ cy (/ (* (+ 65 (/ (* lv 845) strata)) ch) 1000))))
+      (host_draw_line fb stride fb_w fb_h (+ cx 4) sy (+ cx (- cw 4)) sy 0x192522))
+
+    ; Virtual module root coords for MOD mode
+    (let root_x (+ cx (/ cw 2)))
+    (let root_y (+ cy 14))
+
+    ; PASS 1A: Draw COLD & WARM parent->child edges first
+    (for (k 0 tn)
+      (let tid (+ t0 k))
+      (let ptid (host_ast_info tgt 11 tid))
+      (let lfr (host_ast_info tgt 16 tid))
+      (let ifr (host_ast_info tgt 18 tid))
+      (let is_in_hot (&& (> ifr 0) (< (- cur_fr ifr) 95)))
+      (if (! is_in_hot)
+        (do
+          (let nx (+ cx (/ (* (host_ast_info tgt (if is_mod 24 26) tid) cw) 1000)))
+          (let ny (+ cy (/ (* (host_ast_info tgt (if is_mod 25 27) tid) ch) 1000)))
+          (let is_fr_hot (&& (> lfr 0) (<= (- cur_fr lfr) 3)))
+          (let ec (if is_fr_hot 0x35826E (if (> lfr 0) 0x25423B 0x1D2C28)))
+          (if (&& is_mod (== ptid -1))
+            (host_draw_line fb stride fb_w fb_h root_x (+ root_y 7) nx ny ec)
+            (if (>= ptid t0)
+              (do
+                (let px (+ cx (/ (* (host_ast_info tgt (if is_mod 24 26) ptid) cw) 1000)))
+                (let py (+ cy (/ (* (host_ast_info tgt (if is_mod 25 27) ptid) ch) 1000)))
+                (host_draw_line fb stride fb_w fb_h px py nx ny ec)))))))
+
+    ; PASS 1B: Draw BLAZING INPUT-HOT edges ON TOP (2px thick Terracotta/Gold lightning path!)
+    (for (k 0 tn)
+      (let tid (+ t0 k))
+      (let ptid (host_ast_info tgt 11 tid))
+      (let ifr (host_ast_info tgt 18 tid))
+      (if (&& (> ifr 0) (< (- cur_fr ifr) 95))
+        (do
+          (let nx (+ cx (/ (* (host_ast_info tgt (if is_mod 24 26) tid) cw) 1000)))
+          (let ny (+ cy (/ (* (host_ast_info tgt (if is_mod 25 27) tid) ch) 1000)))
+          (let ec (if (< (- cur_fr ifr) 32) 0xFFD166 0xFF7B54))
+          (if (&& is_mod (== ptid -1))
+            (do
+              (host_draw_line fb stride fb_w fb_h root_x (+ root_y 7) nx ny ec)
+              (host_draw_line fb stride fb_w fb_h (+ root_x 1) (+ root_y 7) (+ nx 1) ny ec))
+            (if (>= ptid t0)
+              (do
+                (let px (+ cx (/ (* (host_ast_info tgt (if is_mod 24 26) ptid) cw) 1000)))
+                (let py (+ cy (/ (* (host_ast_info tgt (if is_mod 25 27) ptid) ch) 1000)))
+                (host_draw_line fb stride fb_w fb_h px py nx ny ec)
+                (host_draw_line fb stride fb_w fb_h (+ px 1) py (+ nx 1) ny ec)))))))
+
+    ; Draw virtual (mod ...) root pill in MOD mode
+    (if is_mod
+      (do
+        (host_fill_rect fb stride fb_w fb_h (- root_x 94) (- root_y 8) 188 18 0x3D7A6E)
+        (host_draw_rect fb stride fb_w fb_h (- root_x 94) (- root_y 8) 188 18 0xFAF6EC)
+        (host_draw_str fb stride fb_w fb_h (- root_x 86) (- root_y 7) "(mod " 0xE2A84B -1)
+        (host_draw_ast_str fb stride fb_w fb_h (- root_x 46) (- root_y 7) (pack_tki tgt 0 0) 0xFAF6EC -1)
+        (host_draw_str fb stride fb_w fb_h (+ root_x 82) (- root_y 7) ")" 0xE2A84B -1)))
+
+    ; Find hottest / focused node for callout highlight
+    (mut focus_tid (get state 9))
+    (if (< focus_tid 0)
+      (do
+        (mut best_f -1)
+        (for (k 0 tn)
+          (let tid (+ t0 k))
+          (let ifr (host_ast_info tgt 18 tid))
+          (if (> ifr best_f) (do (set best_f ifr) (set focus_tid tid))))
+        (if (< focus_tid 0) (set focus_tid t0))))
+
+    ; PASS 2: Draw AST Nodes (compact glowing circles in MOD mode; rich value chips in FN mode!)
+    (for (k 0 tn)
+      (let tid (+ t0 k))
+      (let kind (host_ast_info tgt 13 tid))
+      (let hits (host_ast_info tgt 15 tid))
+      (let lfr (host_ast_info tgt 16 tid))
+      (let lval (host_ast_info tgt 17 tid))
+      (let ifr (host_ast_info tgt 18 tid))
+      (let is_in_hot (&& (> ifr 0) (< (- cur_fr ifr) 95)))
+      (let is_fr_hot (&& (> lfr 0) (<= (- cur_fr lfr) 3)))
+      (let nx (+ cx (/ (* (host_ast_info tgt (if is_mod 24 26) tid) cw) 1000)))
+      (let ny (+ cy (/ (* (host_ast_info tgt (if is_mod 25 27) tid) ch) 1000)))
+
+      (if is_mod
+        (do
+          ; Full-module node circles sized by role & live thermal activity
+          (let rad (if is_in_hot 4 (if (== kind 0) 3 (if is_fr_hot 3 2))))
+          (let nc (if is_in_hot 0xFF7B54 (if is_fr_hot 0x6EE7B7 (if (> hits 0) (kind_color kind) 0x263834))))
+          (host_fill_circle fb stride fb_w fb_h nx ny rad nc)
+          (if is_in_hot (host_fill_circle fb stride fb_w fb_h nx ny 1 0xFFF5E4))
+          (if (== tid focus_tid)
+            (host_draw_rect fb stride fb_w fb_h (- nx 6) (- ny 6) 13 13 0xFFD166)))
+        (do
+          ; Zoomed FN Tree: crisp color-coded AST chips + live =val badges!
+          (let cbg (if is_in_hot 0x5A2C1E (if is_fr_hot 0x1E4A3E (if (> hits 0) 0x1F312D 0x16211E))))
+          (let cbd (if (== tid focus_tid) 0xFFD166 (if is_in_hot 0xFF9E64 (if is_fr_hot 0x6EE7B7 (if (> hits 0) (kind_color kind) 0x2A3D38)))))
+          (let chip_w (if (== kind 0) 134 (if (> tn 24) 26 44)))
+          (let chip_h 18)
+          (let bx (- nx (/ chip_w 2)))
+          (let by (- ny 9))
+          (host_fill_rect fb stride fb_w fb_h bx by chip_w chip_h cbg)
+          (host_draw_rect fb stride fb_w fb_h bx by chip_w chip_h cbd)
+          (host_fill_rect fb stride fb_w fb_h bx by 3 chip_h (kind_color kind))
+          (if (== kind 0)
+            (host_draw_ast_str fb stride fb_w fb_h (+ bx 6) (+ by 1) (pack_tki tgt 2 sel_fn) 0xFAF6EC -1)
+            (do
+              (host_draw_str fb stride fb_w fb_h (+ bx 5) (+ by 1) (kind_tag kind) (if (> hits 0) 0xFAF6EC 0x5A7069) -1)
+              (if (&& (> chip_w 32) (> hits 0))
+                (host_draw_int fb stride fb_w fb_h (+ bx 22) (+ by 1) lval (if is_in_hot 0xFFD166 0x8ED1B9) -1))))
+          ; Show live =val callout below hot leaf nodes even when chips are compact!
+          (if (&& (<= chip_w 32) (&& is_in_hot (|| (== kind 4) (== kind 5))))
+            (host_draw_int fb stride fb_w fb_h (- nx 8) (+ ny 10) lval 0xFFD166 0x121B18)))))
+
+    ; Floating callout badge on the hottest active fn root in MOD mode
+    (if (&& is_mod (&& (>= focus_tid 0) (< focus_tid tn)))
+      (do
+        (let fx (+ cx (/ (* (host_ast_info tgt 24 focus_tid) cw) 1000)))
+        (let fy (+ cy (/ (* (host_ast_info tgt 25 focus_tid) ch) 1000)))
+        (let ffn (host_ast_info tgt 10 focus_tid))
+        (let fval (host_ast_info tgt 17 focus_tid))
+        (let fhits (host_ast_info tgt 15 focus_tid))
+        (if (> fhits 0)
+          (do
+            (let lx (if (> (+ fx 172) (+ cx cw)) (- fx 166) (+ fx 10)))
+            (let ly (if (> (+ fy 22) (+ cy ch)) (- fy 20) (- fy 8)))
+            (host_fill_rect fb stride fb_w fb_h lx ly 158 18 0x202F2B)
+            (host_draw_rect fb stride fb_w fb_h lx ly 158 18 0xFFD166)
+            (host_draw_ast_str fb stride fb_w fb_h (+ lx 4) (+ ly 1) (pack_tki tgt 2 ffn) 0xFFF5E4 -1)
+            (host_draw_str fb stride fb_w fb_h (+ lx 112) (+ ly 1) "=" 0xE2A84B -1)
+            (host_draw_int fb stride fb_w fb_h (+ lx 120) (+ ly 1) fval 0x6EE7B7 -1))))))
+
+  (fn app_render ((state buf_i64) (fb buf_u8) (stride i64) (fb_w i64) (fb_h i64)
+                  (wx i64) (wy i64) (ww i64) (wh i64)) void (sys write)
+    (put state 5 ww)
+    (put state 6 wh)
+    (let tgt (get state 0))
+    (let cur_fr (host_ast_info tgt 3 0))
+    (let nfns (host_ast_info tgt 1 0))
+    (let nnodes (host_ast_info tgt 2 0))
+    (let code_b (host_ast_info tgt 4 0))
+    (let sel_fn (get state 1))
+    (let auto_on (get state 3))
+    (let vmode (get state 8))
+
+    ; Cozy Parchment window background
+    (host_fill_rect fb stride fb_w fb_h wx wy ww wh 0xF7F2E7)
+
+    ; 1. Top Control Bar: Target Pills (left) + [MOD][FN][LIST] + [AUTO] (right)
+    (mut px 8)
+    (for (t 0 10)
+      (if (== (host_ast_info t 0 0) 1)
+        (do
+          (let pw 46)
+          (if (< (+ px pw) (- ww 198))
+            (do
+              (let is_sel (== t tgt))
+              (let bg (if is_sel 0xD96B43 0xDCE6DE))
+              (let fg (if is_sel 0xFAF6EC 0x202F2B))
+              (host_fill_rect fb stride fb_w fb_h (+ wx (+ px 2)) (+ wy 8) pw 22 0x202F2B)
+              (host_fill_rect fb stride fb_w fb_h (+ wx px) (+ wy 6) pw 22 bg)
+              (host_draw_rect fb stride fb_w fb_h (+ wx px) (+ wy 6) pw 22 0x202F2B)
+              (host_draw_str fb stride fb_w fb_h (+ wx (+ px 7)) (+ wy 9) (target_short_name t) fg -1)
+              (set px (+ px (+ pw 4))))))))
+
+    ; View Mode Pills: [MOD] [FN] [LIST]
+    (let m0_bg (if (== vmode 0) 0x3D7A6E 0xDCE6DE))
+    (let m0_fg (if (== vmode 0) 0xFAF6EC 0x202F2B))
+    (host_fill_rect fb stride fb_w fb_h (+ wx (- ww 190)) (+ wy 8) 42 22 0x202F2B)
+    (host_fill_rect fb stride fb_w fb_h (+ wx (- ww 192)) (+ wy 6) 42 22 m0_bg)
+    (host_draw_rect fb stride fb_w fb_h (+ wx (- ww 192)) (+ wy 6) 42 22 0x202F2B)
+    (host_draw_str fb stride fb_w fb_h (+ wx (- ww 183)) (+ wy 9) "MOD" m0_fg -1)
+
+    (let m1_bg (if (== vmode 1) 0x3D7A6E 0xDCE6DE))
+    (let m1_fg (if (== vmode 1) 0xFAF6EC 0x202F2B))
+    (host_fill_rect fb stride fb_w fb_h (+ wx (- ww 144)) (+ wy 8) 34 22 0x202F2B)
+    (host_fill_rect fb stride fb_w fb_h (+ wx (- ww 146)) (+ wy 6) 34 22 m1_bg)
+    (host_draw_rect fb stride fb_w fb_h (+ wx (- ww 146)) (+ wy 6) 34 22 0x202F2B)
+    (host_draw_str fb stride fb_w fb_h (+ wx (- ww 137)) (+ wy 9) "FN" m1_fg -1)
+
+    (let m2_bg (if (== vmode 2) 0x3D7A6E 0xDCE6DE))
+    (let m2_fg (if (== vmode 2) 0xFAF6EC 0x202F2B))
+    (host_fill_rect fb stride fb_w fb_h (+ wx (- ww 106)) (+ wy 8) 44 22 0x202F2B)
+    (host_fill_rect fb stride fb_w fb_h (+ wx (- ww 108)) (+ wy 6) 44 22 m2_bg)
+    (host_draw_rect fb stride fb_w fb_h (+ wx (- ww 108)) (+ wy 6) 44 22 0x202F2B)
+    (host_draw_str fb stride fb_w fb_h (+ wx (- ww 102)) (+ wy 9) "LIST" m2_fg -1)
+
+    ; [AUTO/PIN] button
+    (let abg (if (== auto_on 1) 0xE2A84B 0x7A8F87))
+    (let afg (if (== auto_on 1) 0x202F2B 0xFAF6EC))
+    (host_fill_rect fb stride fb_w fb_h (+ wx (- ww 58)) (+ wy 8) 50 22 0x202F2B)
+    (host_fill_rect fb stride fb_w fb_h (+ wx (- ww 60)) (+ wy 6) 50 22 abg)
+    (host_draw_rect fb stride fb_w fb_h (+ wx (- ww 60)) (+ wy 6) 50 22 0x202F2B)
+    (host_draw_str fb stride fb_w fb_h (+ wx (- ww 52)) (+ wy 9) (if (== auto_on 1) "AUTO" "PIN") afg -1)
+
+    ; 2. Live Telemetry Strip
+    (host_fill_rect fb stride fb_w fb_h (+ wx 8) (+ wy 34) (- ww 16) 22 0x1A2623)
+    (host_draw_rect fb stride fb_w fb_h (+ wx 8) (+ wy 34) (- ww 16) 22 0x202F2B)
+    (let pulse (if (== (band (shr cur_fr 3) 1) 0) 0x6EE7B7 0x3D7A6E))
+    (host_fill_rect fb stride fb_w fb_h (+ wx 14) (+ wy 41) 8 8 pulse)
+    (host_draw_ast_str fb stride fb_w fb_h (+ wx 28) (+ wy 37) (pack_tki tgt 0 0) 0xFAF6EC -1)
+    (if (> ww 430)
+      (do
+        (host_draw_str fb stride fb_w fb_h (+ wx 162) (+ wy 37) "#" 0xD96B43 -1)
+        (host_draw_ast_str fb stride fb_w fb_h (+ wx 170) (+ wy 37) (pack_tki tgt 1 0) 0x8ED1B9 -1)
+        (host_draw_str fb stride fb_w fb_h (+ wx 276) (+ wy 37) "AST:" 0x89A89E -1)
+        (host_draw_int fb stride fb_w fb_h (+ wx 310) (+ wy 37) nnodes 0xE2A84B -1)
+        (if (> ww 520)
+          (do
+            (host_draw_str fb stride fb_w fb_h (+ wx 360) (+ wy 37) "x86_64:" 0x89A89E -1)
+            (host_draw_int fb stride fb_w fb_h (+ wx 420) (+ wy 37) code_b 0xFAF6EC -1)))))
+
+    ; 3. Main Workspace (TREE vs LIST)
+    (let body_y 60)
+    (let foot_h 58)
+    (let body_h (- (- wh body_y) (+ foot_h 6)))
+    (if (< body_h 80) (ret))
+
+    (if (< vmode 2)
+      (render_tree_view state fb stride fb_w fb_h wx wy ww wh body_y body_h)
+      (do
+        ; Classic LIST mode (FNS Sidebar + Indented AST Outline)
+        (let side_w (if (< ww 460) 118 148))
+        (host_fill_rect fb stride fb_w fb_h (+ wx 8) (+ wy body_y) side_w body_h 0x1A2623)
+        (host_draw_rect fb stride fb_w fb_h (+ wx 8) (+ wy body_y) side_w body_h 0x202F2B)
+        (host_fill_rect fb stride fb_w fb_h (+ wx 9) (+ wy (+ body_y 1)) (- side_w 2) 20 0x263834)
+        (host_draw_str fb stride fb_w fb_h (+ wx 14) (+ wy (+ body_y 3)) "FNS" 0xE2A84B -1)
+        (host_draw_int fb stride fb_w fb_h (+ wx 44) (+ wy (+ body_y 3)) nfns 0xFAF6EC -1)
+        (host_draw_str fb stride fb_w fb_h (+ wx (- (+ 8 side_w) 30)) (+ wy (+ body_y 3)) "^ v" 0x8ED1B9 -1)
+
+        (let fscroll (get state 4))
+        (let max_frows (/ (- body_h 24) 19))
+        (for (r 0 max_frows)
+          (let fi (+ fscroll r))
+          (if (< fi nfns)
+            (do
+              (let ry (+ (+ wy (+ body_y 23)) (* r 19)))
+              (let lfr (host_ast_info tgt 8 fi))
+              (let ifr (host_ast_info tgt 9 fi))
+              (let is_act (== fi sel_fn))
+              (let row_bg (if is_act 0x3D7A6E (if (&& (> ifr 0) (< (- cur_fr ifr) 35)) 0x4A2B22 (if (&& (> lfr 0) (< (- cur_fr lfr) 4)) 0x223833 0x1A2623))))
+              (host_fill_rect fb stride fb_w fb_h (+ wx 10) ry (- side_w 4) 18 row_bg)
+              (let dot_c (if (&& (> ifr 0) (< (- cur_fr ifr) 35)) 0xFF7B54 (if (&& (> lfr 0) (< (- cur_fr lfr) 4)) 0x6EE7B7 (if (> lfr 0) 0x528A7A 0x344944))))
+              (host_fill_rect fb stride fb_w fb_h (+ wx 13) (+ ry 5) 6 8 dot_c)
+              (let txt_c (if is_act 0xFAF6EC (if (&& (> ifr 0) (< (- cur_fr ifr) 35)) 0xFFD6A5 (if (> lfr 0) 0xDCE6DE 0x6B827B))))
+              (host_draw_ast_str fb stride fb_w fb_h (+ wx 23) (+ ry 1) (pack_tki tgt 2 fi) txt_c -1))))
+
+        (let ast_x (+ 14 side_w))
+        (let ast_w (- (- ww ast_x) 8))
+        (host_fill_rect fb stride fb_w fb_h (+ wx ast_x) (+ wy body_y) ast_w body_h 0x16221F)
+        (host_draw_rect fb stride fb_w fb_h (+ wx ast_x) (+ wy body_y) ast_w body_h 0x202F2B)
+        (host_fill_rect fb stride fb_w fb_h (+ wx (+ ast_x 1)) (+ wy (+ body_y 1)) (- ast_w 2) 20 0x263834)
+        (host_draw_str fb stride fb_w fb_h (+ wx (+ ast_x 6)) (+ wy (+ body_y 3)) "AST:" 0x8ED1B9 -1)
+        (host_draw_ast_str fb stride fb_w fb_h (+ wx (+ ast_x 42)) (+ wy (+ body_y 3)) (pack_tki tgt 2 sel_fn) 0xFAF6EC -1)
+        (host_fill_rect fb stride fb_w fb_h (+ wx (- ww 64)) (+ wy (+ body_y 2)) 24 17 0xDCE6DE)
+        (host_draw_str fb stride fb_w fb_h (+ wx (- ww 56)) (+ wy (+ body_y 3)) "^" 0x202F2B -1)
+        (host_fill_rect fb stride fb_w fb_h (+ wx (- ww 36)) (+ wy (+ body_y 2)) 24 17 0xDCE6DE)
+        (host_draw_str fb stride fb_w fb_h (+ wx (- ww 28)) (+ wy (+ body_y 3)) "v" 0x202F2B -1)
+
+        (let first_tid (host_ast_info tgt 5 sel_fn))
+        (let n_tids (host_ast_info tgt 6 sel_fn))
+        (let nscroll (get state 2))
+        (let max_arows (/ (- body_h 24) 21))
+        (for (r 0 max_arows)
+          (let off (+ nscroll r))
+          (if (< off n_tids)
+            (do
+              (let tid (+ first_tid off))
+              (let depth (host_ast_info tgt 12 tid))
+              (let kind (host_ast_info tgt 13 tid))
+              (let hits (host_ast_info tgt 15 tid))
+              (let lfr (host_ast_info tgt 16 tid))
+              (let lval (host_ast_info tgt 17 tid))
+              (let ifr (host_ast_info tgt 18 tid))
+              (let is_in_hot (&& (> ifr 0) (< (- cur_fr ifr) 38)))
+              (let is_fr_hot (&& (> lfr 0) (<= (- cur_fr lfr) 3)))
+              (let ry (+ (+ wy (+ body_y 23)) (* r 21)))
+              (let d_cl (if (> depth 5) 5 depth))
+              (let ind (* d_cl 10))
+              (let nx (+ (+ wx (+ ast_x 6)) ind))
+              (let card_w (- (- ast_w 12) ind))
+              (if (> d_cl 0)
+                (do
+                  (host_draw_line fb stride fb_w fb_h (- nx 6) (- ry 4) (- nx 6) (+ ry 10) 0x3A5451)
+                  (host_draw_line fb stride fb_w fb_h (- nx 6) (+ ry 10) (- nx 1) (+ ry 10) 0x3A5451)))
+              (let cbg (if is_in_hot 0x4E291F (if is_fr_hot 0x1E423A 0x141F1C)))
+              (let cbd (if is_in_hot 0xFF9E64 (if is_fr_hot 0x6EE7B7 (if (> hits 0) 0x334E48 0x22302C))))
+              (host_fill_rect fb stride fb_w fb_h nx ry card_w 19 cbg)
+              (host_draw_rect fb stride fb_w fb_h nx ry card_w 19 cbd)
+              (host_fill_rect fb stride fb_w fb_h (+ nx 4) (+ ry 2) 20 15 (kind_color kind))
+              (host_draw_str fb stride fb_w fb_h (+ nx 6) (+ ry 2) (kind_tag kind) 0xFAF6EC -1)
+              (let lfg (if is_in_hot 0xFFF5E4 (if is_fr_hot 0xE8FFF5 (if (> hits 0) 0xDCE6DE 0x5E756F))))
+              (host_draw_ast_str fb stride fb_w fb_h (+ nx 28) (+ ry 2) (pack_tki tgt 3 tid) lfg -1)
+              (if (> hits 0)
+                (do
+                  (let rx (+ wx (- ww 12)))
+                  (host_fill_rect fb stride fb_w fb_h (- rx 110) (+ ry 1) 106 17 cbg)
+                  (host_draw_str fb stride fb_w fb_h (- rx 106) (+ ry 2) "x" 0x8ED1B9 -1)
+                  (host_draw_int fb stride fb_w fb_h (- rx 98) (+ ry 2) hits 0x8ED1B9 -1)
+                  (host_draw_str fb stride fb_w fb_h (- rx 52) (+ ry 2) "=" 0xE2A84B -1)
+                  (host_draw_int fb stride fb_w fb_h (- rx 44) (+ ry 2) lval 0xFFD6A5 -1))))))))
+
+    ; 4. Bottom Live Node Inspector + Execution Ring Footer
+    (let fy (+ wy (- wh (+ foot_h 4))))
+    (host_fill_rect fb stride fb_w fb_h (+ wx 8) fy (- ww 16) foot_h 0x1A2623)
+    (host_draw_rect fb stride fb_w fb_h (+ wx 8) fy (- ww 16) foot_h 0x202F2B)
+    (host_fill_rect fb stride fb_w fb_h (+ wx 9) (+ fy 1) (- ww 18) 17 0x263834)
+    (host_draw_str fb stride fb_w fb_h (+ wx 14) (+ fy 2) "LIVE AST TRACE" 0xE2A84B -1)
+    ; Thermal Legend
+    (host_fill_rect fb stride fb_w fb_h (+ wx 148) (+ fy 5) 8 8 0xFF7B54)
+    (host_draw_str fb stride fb_w fb_h (+ wx 160) (+ fy 2) "INPUT" 0xFFD6A5 -1)
+    (host_fill_rect fb stride fb_w fb_h (+ wx 212) (+ fy 5) 8 8 0x6EE7B7)
+    (host_draw_str fb stride fb_w fb_h (+ wx 224) (+ fy 2) "FRAME" 0x8ED1B9 -1)
+    (host_fill_rect fb stride fb_w fb_h (+ wx 276) (+ fy 5) 8 8 0x2A3D38)
+    (host_draw_str fb stride fb_w fb_h (+ wx 288) (+ fy 2) "COLD" 0x7A8F87 -1)
+
+    ; Row 1: Inspected / hottest node details
+    (mut insp_tid (get state 9))
+    (if (|| (< insp_tid 0) (>= insp_tid nnodes))
+      (do
+        (let rcnt0 (host_ast_info tgt 19 0))
+        (set insp_tid (if (> rcnt0 0) (host_ast_info tgt 20 0) (host_ast_info tgt 5 sel_fn)))))
+    (if (&& (>= insp_tid 0) (< insp_tid nnodes))
+      (do
+        (let ik (host_ast_info tgt 13 insp_tid))
+        (let iln (host_ast_info tgt 14 insp_tid))
+        (let ih (host_ast_info tgt 15 insp_tid))
+        (let iv (host_ast_info tgt 17 insp_tid))
+        (host_fill_rect fb stride fb_w fb_h (+ wx 14) (+ fy 21) 20 15 (kind_color ik))
+        (host_draw_str fb stride fb_w fb_h (+ wx 16) (+ fy 21) (kind_tag ik) 0xFAF6EC -1)
+        (host_draw_ast_str fb stride fb_w fb_h (+ wx 40) (+ fy 21) (pack_tki tgt 3 insp_tid) 0xFFF5E4 -1)
+        (host_draw_str fb stride fb_w fb_h (+ wx (- ww 174)) (+ fy 21) "L" 0x89A89E -1)
+        (host_draw_int fb stride fb_w fb_h (+ wx (- ww 165)) (+ fy 21) iln 0xDCE6DE -1)
+        (host_draw_str fb stride fb_w fb_h (+ wx (- ww 128)) (+ fy 21) "x" 0x8ED1B9 -1)
+        (host_draw_int fb stride fb_w fb_h (+ wx (- ww 118)) (+ fy 21) ih 0x8ED1B9 -1)
+        (host_draw_str fb stride fb_w fb_h (+ wx (- ww 66)) (+ fy 21) "=" 0xE2A84B -1)
+        (host_draw_int fb stride fb_w fb_h (+ wx (- ww 56)) (+ fy 21) iv 0xFFD166 -1)))
+
+    ; Row 2: Live ring event stream
+    (let rcnt (host_ast_info tgt 19 0))
+    (if (== rcnt 0)
+      (host_draw_str fb stride fb_w fb_h (+ wx 14) (+ fy 39) "Click Calculator/app to watch live root->leaf execution!" 0x89A89E -1)
+      (do
+        (let rtid (host_ast_info tgt 20 0))
+        (let rval (host_ast_info tgt 22 0))
+        (let rfn (host_ast_info tgt 10 rtid))
+        (host_draw_str fb stride fb_w fb_h (+ wx 14) (+ fy 39) ">>" 0xFF7B54 -1)
+        (host_draw_ast_str fb stride fb_w fb_h (+ wx 34) (+ fy 39) (pack_tki tgt 2 rfn) 0x8ED1B9 -1)
+        (host_draw_ast_str fb stride fb_w fb_h (+ wx 164) (+ fy 39) (pack_tki tgt 3 rtid) 0xFFD6A5 -1)
+        (host_draw_str fb stride fb_w fb_h (+ wx (- ww 96)) (+ fy 39) "val=" 0x89A89E -1)
+        (host_draw_int fb stride fb_w fb_h (+ wx (- ww 62)) (+ fy 39) rval 0x6EE7B7 -1))))
+
+  (fn main () i64 () 0)
+)

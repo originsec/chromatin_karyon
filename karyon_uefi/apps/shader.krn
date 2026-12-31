@@ -1,0 +1,63 @@
+(mod karyon_shader
+  ; -------------------------------------------------------------------------
+  ; Draggable Pure () Procedural Shader Toy App Cartridge (Karyon --kind app)
+  ; Click inside window to cycle shader modes!
+  ; -------------------------------------------------------------------------
+  (extern host_fill_rect ((fb buf_u8) (stride i64) (w i64) (h i64) (x i64) (y i64) (rw i64) (rh i64) (rgb i64)) void (write) "host_fill_rect")
+  (extern host_draw_str ((fb buf_u8) (stride i64) (w i64) (h i64) (x i64) (y i64) (s cstr) (fg i64) (bg i64)) void (write) "host_draw_str")
+
+  (fn clamp_byte ((v i64)) i64 ()
+    (if (< v 0) 0 (if (> v 255) 255 v)))
+
+  (fn rgb_pack ((r i64) (g i64) (b i64)) i64 ()
+    (bor (shl (clamp_byte r) 16) (bor (shl (clamp_byte g) 8) (clamp_byte b))))
+
+  (fn tri_wave ((x i64)) i64 ()
+    (let m (band x 255))
+    (if (< m 128) (* m 2) (* (- 255 m) 2)))
+
+  (fn shader_pixel ((x i64) (y i64) (t i64) (mode i64)) i64 ()
+    (pre (>= x 0))
+    (pre (>= y 0))
+    (if (== mode 0)
+      (do
+        (let w1 (tri_wave (+ (* x 4) (* t 3))))
+        (let w2 (tri_wave (+ (* y 5) (* t 2))))
+        (let w3 (tri_wave (+ (+ (* x 3) (* y 2)) (neg (* t 3)))))
+        (rgb_pack (+ 80 (shr (+ w1 w3) 2)) (+ 40 (shr w2 1)) (+ 60 (shr w3 1))))
+      (do
+        (let dx (- x 40))
+        (let dy (- y 30))
+        (let d2 (+ (* dx dx) (* dy dy)))
+        (let v (tri_wave (- (shr d2 3) (* t 5))))
+        (rgb_pack (+ 40 (shr v 1)) (+ 80 (shr v 2)) (+ 110 (shr v 1))))))
+
+  (fn app_init ((state buf_i64) (ww i64) (wh i64)) void (write)
+    (put state 0 0)
+    (put state 1 0))
+
+  (fn app_tick ((state buf_i64) (dt_ms i64) (frame i64)) void (write)
+    (put state 0 (+ (get state 0) 1)))
+
+  (fn app_on_key ((state buf_i64) (ch i64) (scan i64)) void (write)
+    (if (== ch 32) (put state 1 (% (+ (get state 1) 1) 2))))
+
+  (fn app_on_mouse ((state buf_i64) (lx i64) (ly i64) (btn i64) (clicked i64)) void (write)
+    (if (!= clicked 0) (put state 1 (% (+ (get state 1) 1) 2))))
+
+  (fn app_render ((state buf_i64) (fb buf_u8) (stride i64) (fb_w i64) (fb_h i64)
+                  (wx i64) (wy i64) (ww i64) (wh i64)) void (write)
+    (let t (get state 0))
+    (let mode (get state 1))
+    (let px0 (+ wx 8))
+    (let py0 (+ wy 8))
+    (let pw (- ww 16))
+    (let ph (- wh 30))
+    (for (dy 0 ph 4)
+      (for (dx 0 pw 4)
+        (let c (shader_pixel (shr dx 1) (shr dy 1) t mode))
+        (host_fill_rect fb stride fb_w fb_h (+ px0 dx) (+ py0 dy) 4 4 c)))
+    (host_draw_str fb stride fb_w fb_h (+ wx 10) (+ wy (- wh 18)) "Click to toggle shader" 0x1D2B53 -1))
+
+  (fn main () i64 () 0)
+)

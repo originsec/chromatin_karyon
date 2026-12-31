@@ -1,0 +1,303 @@
+(mod karyon_desktop
+  ; -------------------------------------------------------------------------
+  ; Host Supervisor FFI Boundary
+  ; -------------------------------------------------------------------------
+  (extern host_log_str ((s cstr)) void (sys) "host_log_str")
+  (extern host_stat ((id i64)) i64 (sys) "host_stat")
+  (extern host_merkle_char ((idx i64)) i64 (sys) "host_merkle_char")
+  (extern host_open_tool ((id i64)) void (sys) "host_open_tool")
+  (extern host_fill_rect ((fb buf_u8) (stride i64) (w i64) (h i64) (x i64) (y i64) (rw i64) (rh i64) (rgb i64)) void (write) "host_fill_rect")
+  (extern host_draw_rect ((fb buf_u8) (stride i64) (w i64) (h i64) (x i64) (y i64) (rw i64) (rh i64) (rgb i64)) void (write) "host_draw_rect")
+  (extern host_draw_line ((fb buf_u8) (stride i64) (w i64) (h i64) (x0 i64) (y0 i64) (x1 i64) (y1 i64) (rgb i64)) void (write) "host_draw_line")
+  (extern host_fill_circle ((fb buf_u8) (stride i64) (w i64) (h i64) (cx i64) (cy i64) (r i64) (rgb i64)) void (write) "host_fill_circle")
+  (extern host_draw_char ((fb buf_u8) (stride i64) (w i64) (h i64) (x i64) (y i64) (ch i64) (fg i64) (bg i64)) void (write) "host_draw_char")
+  (extern host_draw_str ((fb buf_u8) (stride i64) (w i64) (h i64) (x i64) (y i64) (s cstr) (fg i64) (bg i64)) void (write) "host_draw_str")
+  (extern host_draw_int ((fb buf_u8) (stride i64) (w i64) (h i64) (x i64) (y i64) (val i64) (fg i64) (bg i64)) void (write) "host_draw_int")
+
+  ; -------------------------------------------------------------------------
+  ; Pure () Calm Pixel-Art "Cedar & Sage" Theme Palette
+  ; -------------------------------------------------------------------------
+  (fn theme_sky_top () i64 () 0x3A5451)
+  (fn theme_sky_mid () i64 () 0x587872)
+  (fn theme_sky_low () i64 () 0x8BA59B)
+  (fn theme_sky_bot () i64 () 0xC8C2AE)
+  (fn theme_hill_far () i64 () 0x4C6862)
+  (fn theme_hill_near () i64 () 0x2F4742)
+  (fn theme_title_active () i64 () 0x3D7A6E)
+  (fn theme_title_inactive () i64 () 0x7A8F87)
+  (fn theme_win_bg () i64 () 0xF7F2E7)
+  (fn theme_ink () i64 () 0x202F2B)
+  (fn theme_code_bg () i64 () 0x1A2623)
+  (fn theme_code_fg () i64 () 0xF2ECE1)
+  (fn theme_accent () i64 () 0xD96B43)
+  (fn theme_bar_bg () i64 () 0xF7F2E7)
+
+  (fn theme_color ((id i64)) i64 ()
+    (if (== id 0) (theme_title_active)
+      (if (== id 1) (theme_title_inactive)
+        (if (== id 2) (theme_win_bg)
+          (if (== id 3) (theme_ink)
+            (if (== id 4) (theme_code_bg)
+              (if (== id 5) (theme_code_fg)
+                (theme_accent))))))))
+
+  ; -------------------------------------------------------------------------
+  ; Live Karyon Window Manager Hooks (0=floating, 1=auto-tiling, 2=grid-snap)
+  ; Patch wm_mode or wm_tile_rect live to reshape the OS window manager!
+  ; -------------------------------------------------------------------------
+  (fn wm_mode ((state buf_i64)) i64 ()
+    (get state 5))
+
+  (fn wm_tile_rect ((idx i64) (total i64) (dw i64) (dh i64) (field i64)) i64 ()
+    ; Usable area: right of desktop icons (x=110..dw-12), below top bar (y=38..dh-14)
+    (let ax 110)
+    (let ay 38)
+    (let aw (- dw 122))
+    (let ah (- dh 52))
+    (let gap 12)
+    (if (<= total 1)
+      (if (== field 0) ax (if (== field 1) ay (if (== field 2) aw ah)))
+      (if (== total 2)
+        (do
+          ; Crisp 50/50 split
+          (let cw (/ (- aw gap) 2))
+          (let x (+ ax (* idx (+ cw gap))))
+          (if (== field 0) x (if (== field 1) ay (if (== field 2) cw ah))))
+        (if (== total 3)
+          (do
+            ; Left 52% Master + Right 48% 2-window stack (350px tall each!)
+            (let mw (- (/ (* aw 52) 100) (/ gap 2)))
+            (let sw (- (- aw mw) gap))
+            (if (== idx 0)
+              (if (== field 0) ax (if (== field 1) ay (if (== field 2) mw ah)))
+              (do
+                (let sh (/ (- ah gap) 2))
+                (let sx (+ (+ ax mw) gap))
+                (let sy (+ ay (* (- idx 1) (+ sh gap))))
+                (if (== field 0) sx (if (== field 1) sy (if (== field 2) sw sh))))))
+          (do
+            ; Clean 2x2 Grid when 4+ windows are open (spacious ~445x352 per window!)
+            (let cw (/ (- aw gap) 2))
+            (let ch (/ (- ah gap) 2))
+            (let col (% idx 2))
+            (let row (/ idx 2))
+            (let x (+ ax (* col (+ cw gap))))
+            (let y (+ ay (* row (+ ch gap))))
+            (if (== field 0) x (if (== field 1) y (if (== field 2) cw ch))))))))
+
+  ; -------------------------------------------------------------------------
+  ; Calm Chunky-Pixel (4px grid) Sky Dither & Minimal Valley Horizon
+  ; -------------------------------------------------------------------------
+  (fn draw_dither_seam ((fb buf_u8) (stride i64) (w i64) (h i64) (y i64) (c_top i64) (c_bot i64)) void (write)
+    ; 3 chunky 4px rows of classic pixel-art ordered dithering (25% / 50% / 75%)
+    (host_fill_rect fb stride w h 0 y w 4 c_top)
+    (for (x 0 w 16)
+      (host_fill_rect fb stride w h x y 4 4 c_bot))
+    (host_fill_rect fb stride w h 0 (+ y 4) w 4 c_top)
+    (for (x 0 w 8)
+      (host_fill_rect fb stride w h (+ x 4) (+ y 4) 4 4 c_bot))
+    (host_fill_rect fb stride w h 0 (+ y 8) w 4 c_bot)
+    (for (x 0 w 16)
+      (host_fill_rect fb stride w h (+ x 8) (+ y 8) 4 4 c_top)))
+
+  (fn draw_pixel_pine ((fb buf_u8) (stride i64) (w i64) (h i64) (cx i64) (base_y i64) (col i64)) void (write)
+    ; Crisp 4px-block pixel pine tree
+    (host_fill_rect fb stride w h (- cx 4) (- base_y 8) 8 8 0x241E1B)
+    (host_fill_rect fb stride w h (- cx 16) (- base_y 16) 32 8 col)
+    (host_fill_rect fb stride w h (- cx 12) (- base_y 24) 24 8 col)
+    (host_fill_rect fb stride w h (- cx 8) (- base_y 32) 16 8 col)
+    (host_fill_rect fb stride w h (- cx 4) (- base_y 40) 8 8 col))
+
+  (fn draw_pixel_cabin ((fb buf_u8) (stride i64) (w i64) (h i64) (x i64) (y i64) (tick i64)) void (write)
+    ; Tiny minimal 4px-grid cedar cabin with warm glowing lantern window
+    (host_fill_rect fb stride w h (+ x 36) (- y 16) 8 12 0x3D2E28)
+    ; Slow minimal 1-puff pixel chimney smoke
+    (let s (% (shr tick 3) 24))
+    (host_fill_rect fb stride w h (+ (+ x 36) (band (shr s 2) 4)) (- (- y 20) (* (shr s 2) 4)) 4 4 0xDCE3DA)
+    ; Stepped pixel terracotta roof
+    (host_fill_rect fb stride w h (- x 4) (- y 4) 56 8 0xB35237)
+    (host_fill_rect fb stride w h (+ x 4) (- y 12) 40 8 0xD96B43)
+    (host_fill_rect fb stride w h (+ x 12) (- y 16) 24 4 0xE2845A)
+    ; Walls & warm glowing window
+    (host_fill_rect fb stride w h x (+ y 4) 48 24 0x4E3A30)
+    (host_fill_rect fb stride w h (+ x 8) (+ y 12) 8 16 0x2F221C)
+    (let glow (if (== (band (shr tick 5) 3) 0) 0xFFE39B 0xF0BC5B))
+    (host_fill_rect fb stride w h (+ x 24) (+ y 10) 12 10 glow)
+    (host_fill_rect fb stride w h (+ x 29) (+ y 10) 2 10 0x2F221C))
+
+  (fn draw_pixel_moon ((fb buf_u8) (stride i64) (w i64) (h i64) (mx i64) (my i64)) void (write)
+    ; Crisp 4px-grid crescent moon
+    (let m 0xF5EBD0)
+    (host_fill_rect fb stride w h (+ mx 8) my 12 4 m)
+    (host_fill_rect fb stride w h (+ mx 4) (+ my 4) 8 4 m)
+    (host_fill_rect fb stride w h mx (+ my 8) 8 12 m)
+    (host_fill_rect fb stride w h (+ mx 4) (+ my 20) 8 4 m)
+    (host_fill_rect fb stride w h (+ mx 8) (+ my 24) 12 4 m))
+
+  (fn draw_wallpaper ((state buf_i64) (fb buf_u8) (stride i64) (w i64) (h i64)) void (write)
+    (let c0 (theme_sky_top))
+    (let c1 (theme_sky_mid))
+    (let c2 (theme_sky_low))
+    (let c3 (theme_sky_bot))
+    (let tick (get state 1))
+
+    ; Calm 4-band pixelated sky with classic 4x4 dither transitions
+    (host_fill_rect fb stride w h 0 28 w 180 c0)
+    (draw_dither_seam fb stride w h 208 c0 c1)
+    (host_fill_rect fb stride w h 0 220 w 190 c1)
+    (draw_dither_seam fb stride w h 410 c1 c2)
+    (host_fill_rect fb stride w h 0 422 w 160 c2)
+    (draw_dither_seam fb stride w h 582 c2 c3)
+    (host_fill_rect fb stride w h 0 594 w (- h 594) c3)
+
+    ; Quiet pixel moon & 4 subtle stars in upper sky
+    (draw_pixel_moon fb stride w h (- w 112) 64)
+    (host_fill_rect fb stride w h 436 76 4 4 0xDDE5DC)
+    (host_fill_rect fb stride w h 492 124 4 4 0xB8C9C3)
+    (host_fill_rect fb stride w h (- w 180) 112 4 4 0xDDE5DC)
+    (host_fill_rect fb stride w h 460 172 4 4 0xB8C9C3)
+
+    ; Low, calm stepped pixel-art ridge along bottom ~88px (uncluttered!)
+    (let far (theme_hill_far))
+    (let near (theme_hill_near))
+    (let by (- h 84))
+    (host_fill_rect fb stride w h 0 (+ by 16) w 68 far)
+    (host_fill_rect fb stride w h 60 (+ by 8) 260 12 far)
+    (host_fill_rect fb stride w h 110 by 140 10 far)
+    (host_fill_rect fb stride w h (- w 340) (+ by 4) 280 14 far)
+    (host_fill_rect fb stride w h (- w 260) (- by 4) 150 10 far)
+
+    ; Foreground flat pixel ground band
+    (host_fill_rect fb stride w h 0 (- h 52) w 52 near)
+    (draw_dither_seam fb stride w h (- h 56) far near)
+
+    ; Quiet cabin + 2 pixel pines tucked neatly in bottom-right corner
+    (draw_pixel_pine fb stride w h (- w 228) (- h 48) 0x203530)
+    (draw_pixel_cabin fb stride w h (- w 180) (- h 76) tick)
+    (draw_pixel_pine fb stride w h (- w 96) (- h 48) 0x203530))
+
+  ; -------------------------------------------------------------------------
+  ; Cozy Cedar-Framed Desktop Icons (left dock column)
+  ; -------------------------------------------------------------------------
+  (fn draw_desktop_icon ((fb buf_u8) (stride i64) (w i64) (h i64)
+                         (x i64) (y i64) (glyph cstr) (label cstr) (accent i64)) void (write)
+    (let ink (theme_ink))
+    (let pill (theme_win_bg))
+    (host_fill_rect fb stride w h (+ x 23) (+ y 3) 38 34 0x16221F)
+    (host_fill_rect fb stride w h (+ x 20) y 38 34 accent)
+    (host_draw_rect fb stride w h (+ x 20) y 38 34 ink)
+    (host_fill_rect fb stride w h (+ x 24) (+ y 4) 30 26 pill)
+    (host_draw_str fb stride w h (+ x 31) (+ y 9) glyph ink -1)
+    (host_fill_rect fb stride w h x (+ y 40) 80 20 pill)
+    (host_draw_rect fb stride w h x (+ y 40) 80 20 ink)
+    (host_draw_str fb stride w h (+ x 6) (+ y 42) label ink -1))
+
+  (fn draw_desktop_icons ((fb buf_u8) (stride i64) (w i64) (h i64)) void (write)
+    (draw_desktop_icon fb stride w h 18 48 "AI" "agent" 0xD96B43)
+    (draw_desktop_icon fb stride w h 18 124 "<>" "os_edit" 0xE2A84B)
+    (draw_desktop_icon fb stride w h 18 200 "+=" "calc" 0x3D7A6E)
+    (draw_desktop_icon fb stride w h 18 276 "~~" "shader" 0x7A6898)
+    (draw_desktop_icon fb stride w h 18 352 "()" "astview" 0x528A7A))
+
+  ; -------------------------------------------------------------------------
+  ; Warm Parchment Top Bar
+  ; -------------------------------------------------------------------------
+  (fn draw_tooltray ((fb buf_u8) (stride i64) (w i64) (h i64)) void (sys write)
+    (let bg (theme_bar_bg))
+    (let ink (theme_ink))
+    (let acc (theme_accent))
+    (host_fill_rect fb stride w h 0 0 w 28 bg)
+    (host_fill_rect fb stride w h 0 27 w 2 ink)
+
+    (host_fill_rect fb stride w h 8 5 18 18 acc)
+    (host_draw_rect fb stride w h 8 5 18 18 ink)
+    (host_draw_str fb stride w h 13 6 "K" 0xFAF6EC -1)
+    (host_draw_str fb stride w h 34 6 "KaryonOS" ink -1)
+
+    (host_draw_str fb stride w h 112 6 "#" acc -1)
+    (for (i 0 8)
+      (host_draw_char fb stride w h (+ 120 (* i 8)) 6 (host_merkle_char i) ink -1))
+    (host_draw_str fb stride w h 196 6 "G:" 0x627770 -1)
+    (host_draw_int fb stride w h 212 6 (host_stat 0) ink -1)
+    (host_draw_str fb stride w h 238 6 "RBK:" 0x627770 -1)
+    (let rbk (host_stat 2))
+    (host_draw_int fb stride w h 272 6 rbk (if (> rbk 0) 0xC83E37 0x2E7D5B) -1)
+    (host_draw_str fb stride w h 302 6 "APPS:" 0x627770 -1)
+    (host_draw_int fb stride w h 344 6 (host_stat 16) ink -1)
+
+    (let bx (- w 328))
+    (host_fill_rect fb stride w h bx 4 62 20 acc)
+    (host_draw_rect fb stride w h bx 4 62 20 ink)
+    (host_draw_str fb stride w h (+ bx 10) 6 "AGENT" 0xFAF6EC -1)
+
+    (host_fill_rect fb stride w h (+ bx 68) 4 64 20 0xDCE6DE)
+    (host_draw_rect fb stride w h (+ bx 68) 4 64 20 ink)
+    (host_draw_str fb stride w h (+ bx 76) 6 "EDITOR" ink -1)
+
+    (host_fill_rect fb stride w h (+ bx 138) 4 54 20 0xDCE6DE)
+    (host_draw_rect fb stride w h (+ bx 138) 4 54 20 ink)
+    (host_draw_str fb stride w h (+ bx 148) 6 "CALC" ink -1)
+
+    (host_fill_rect fb stride w h (+ bx 198) 4 64 20 0xDCE6DE)
+    (host_draw_rect fb stride w h (+ bx 198) 4 64 20 ink)
+    (host_draw_str fb stride w h (+ bx 206) 6 "SHADER" ink -1)
+
+    (let secs (/ (host_stat 3) 1000))
+    (let mins (/ secs 60))
+    (let rem (% secs 60))
+    (host_draw_int fb stride w h (- w 52) 6 mins ink -1)
+    (host_draw_str fb stride w h (- w 34) 6 ":" acc -1)
+    (if (< rem 10)
+      (do
+        (host_draw_str fb stride w h (- w 26) 6 "0" ink -1)
+        (host_draw_int fb stride w h (- w 18) 6 rem ink -1))
+      (host_draw_int fb stride w h (- w 26) 6 rem ink -1)))
+
+  ; -------------------------------------------------------------------------
+  ; Exported Desktop Cartridge Entrypoints
+  ; -------------------------------------------------------------------------
+  (fn cart_init ((state buf_i64) (w i64) (h i64)) void (sys write)
+    (if (== (get state 0) 0)
+      (do
+        (put state 0 1)
+        (put state 1 0)
+        (put state 2 w)
+        (put state 3 h)))
+    (host_log_str "KaryonOS Cedar & Sage Pixel desktop initialized"))
+
+  (fn cart_tick ((state buf_i64) (dt_ms i64) (frame_num i64)) void (write)
+    (put state 1 (+ (get state 1) 1)))
+
+  (fn cart_on_key ((state buf_i64) (key_char i64) (scan_code i64)) void (sys write)
+    (if (== key_char 97) (host_open_tool 0))
+    (if (== key_char 101) (host_open_tool 1))
+    (if (== key_char 99) (host_open_tool 2)))
+
+  (fn cart_on_mouse ((state buf_i64) (mx i64) (my i64) (btn i64) (clicked i64)) void (sys write)
+    (if (== clicked 0) (ret))
+    (let w (get state 2))
+    (if (< my 28)
+      (do
+        (let bx (- w 328))
+        (if (&& (>= mx bx) (< mx (+ bx 62))) (host_open_tool 0))
+        (if (&& (>= mx (+ bx 68)) (< mx (+ bx 132))) (host_open_tool 1))
+        (if (&& (>= mx (+ bx 138)) (< mx (+ bx 192))) (host_open_tool 2))
+        (if (&& (>= mx (+ bx 198)) (< mx (+ bx 262))) (host_open_tool 3))
+        (ret)))
+    (if (&& (>= mx 18) (< mx 98))
+      (do
+        (if (&& (>= my 48) (< my 108)) (host_open_tool 0))
+        (if (&& (>= my 124) (< my 184)) (host_open_tool 1))
+        (if (&& (>= my 200) (< my 260)) (host_open_tool 2))
+        (if (&& (>= my 276) (< my 336)) (host_open_tool 3))
+        (if (&& (>= my 352) (< my 412)) (host_open_tool 4)))))
+
+  (fn cart_render ((state buf_i64) (fb buf_u8) (w i64) (h i64) (stride_px i64)) void (sys write)
+    (put state 2 w)
+    (put state 3 h)
+    (draw_wallpaper state fb stride_px w h)
+    (draw_desktop_icons fb stride_px w h)
+    (draw_tooltray fb stride_px w h))
+
+  (fn main () i64 () 0)
+)
