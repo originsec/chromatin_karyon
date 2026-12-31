@@ -7,6 +7,9 @@
   ;   0: ww   1: wh   2: target (same IDs as the AST viewer)
   ;   3: sel_fn   4: scroll_fn   5: nfns   6: frame
   ;   7: pending_apply (0/1)   8: status_code (0=ready, 1=unfolded, 2=patched, 3=err, 4=stale)
+  ;   9: caret byte offset   10: preferred column   11: first visual row
+  ;  12: visible start byte  13: text columns       14: visible rows
+  ;  15: caret screen row    16: caret column
   ; -------------------------------------------------------------------------
   (extern host_fill_rect ((fb buf_u8) (stride i64) (w i64) (h i64) (x i64) (y i64) (rw i64) (rh i64) (rgb i64)) void (write) "host_fill_rect")
   (extern host_draw_rect ((fb buf_u8) (stride i64) (w i64) (h i64) (x i64) (y i64) (rw i64) (rh i64) (rgb i64)) void (write) "host_draw_rect")
@@ -20,6 +23,115 @@
   (fn pt_in ((px i64) (py i64) (rx i64) (ry i64) (rw i64) (rh i64)) bool ()
     (&& (&& (>= px rx) (< px (+ rx rw))) (&& (>= py ry) (< py (+ ry rh)))))
 
+  ; Offsets are insertion points between bytes of the ASCII source. The
+  ; renderer, keyboard and pointer all use the same visual line boundaries.
+  (fn columns ((state buf_i64)) i64 ()
+    (let n (/ (- (get state 0) 188) 8))
+    (if (< n 1) 1 n))
+
+  (fn rows ((state buf_i64)) i64 ()
+    (let n (/ (- (get state 1) 52) 16))
+    (if (< n 1) 1 n))
+
+  (fn byte_at ((i i64)) i64 (sys)
+    (host_buf_byte 8 i -1))
+
+  (fn row_end ((start i64) (width i64)) i64 (sys)
+    (mut p start)
+    (while (< p (+ start width))
+      (let c (byte_at p))
+      (if (|| (== c 0) (|| (== c 10) (== c 13))) (ret p))
+      (set p (+ p 1)))
+    p)
+
+  ; At EOF return length + 1, so the last empty line is still addressable.
+  (fn next_row ((end i64)) i64 (sys)
+    (let c (byte_at end))
+    (if (== c 13) (ret (+ end (if (== (byte_at (+ end 1)) 10) 2 1))))
+    (if (|| (== c 0) (== c 10)) (+ end 1) end))
+
+  (fn offset_at ((start i64) (width i64) (column i64)) i64 (sys)
+    (let end (row_end start width))
+    ; At a soft wrap the position after the last glyph is on the next row.
+    (let limit (if (== (next_row end) end) (- end 1) end))
+    (let p (+ start column))
+    (if (> p limit) limit p))
+
+  (fn start_of_row ((target i64) (width i64)) i64 (sys)
+    (mut p 0)
+    (for (i 0 target)
+      (let n (next_row (row_end p width)))
+      (if (> n (host_buf_byte 8 -1 -1)) (ret (host_buf_byte 8 -1 -1)))
+      (set p n))
+    p)
+
+  ; Reflow only on navigation, edits or a resize. Retain the original
+  ; column when a vertical movement crosses a short or empty line.
+  (fn move_caret ((state buf_i64) (pos i64) (scan i64)) void (sys write)
+    (let width (columns state))
+    (let height (rows state))
+    (let size (host_buf_byte 8 -1 -1))
+    (mut p (if (> pos size) size pos))
+    (mut prev 0)
+    (mut start 0)
+    (mut row 0)
+    (mut edge (row_end start width))
+    (mut next (next_row edge))
+    (while (<= next p)
+      (set prev start)
+      (set start next)
+      (set row (+ row 1))
+      (set edge (row_end start width))
+      (set next (next_row edge)))
+    (if (|| (== scan 1) (== scan 2))
+      (do
+        (if (< (get state 10) 0) (put state 10 (- p start)))
+        (if (&& (== scan 1) (> row 0))
+          (do (set row (- row 1)) (set start prev)))
+        (if (&& (== scan 2) (<= next size))
+          (do (set row (+ row 1)) (set start next)))
+        (set p (offset_at start width (get state 10))))
+      (do
+        (put state 10 -1)
+        (if (== scan 5) (set p start))
+        (if (== scan 6) (set p (offset_at start width width)))))
+    (mut top (get state 11))
+    (if (< row top) (set top row))
+    (if (>= row (+ top height)) (set top (+ (- row height) 1)))
+    (put state 9 p)
+    (put state 11 top)
+    (put state 12 (start_of_row top width))
+    (put state 13 width)
+    (put state 14 height)
+    (put state 15 (- row top))
+    (put state 16 (- p start)))
+
+  (fn previous_byte ((p i64)) i64 (sys)
+    (if (<= p 0) (ret 0))
+    (if (&& (> p 1) (&& (== (byte_at (- p 2)) 13) (== (byte_at (- p 1)) 10)))
+      (- p 2) (- p 1)))
+
+  (fn following_byte ((p i64)) i64 (sys)
+    (if (== (byte_at p) 0) (ret p))
+    (if (&& (== (byte_at p) 13) (== (byte_at (+ p 1)) 10))
+      (+ p 2) (+ p 1)))
+
+  (fn erase_range ((first i64) (last i64)) void (sys)
+    (if (== first last) (ret))
+    (let size (host_buf_byte 8 -1 -1))
+    (let n (- last first))
+    (for (i last size)
+      (host_buf_byte 8 (- i n) (byte_at i)))
+    (host_buf_byte 8 (- size n) -2))
+
+  (fn insert_byte ((pos i64) (ch i64)) void (sys)
+    (mut i (host_buf_byte 8 -1 -1))
+    (while (> i pos)
+      (host_buf_byte 8 i (byte_at (- i 1)))
+      (set i (- i 1)))
+    (host_buf_byte 8 pos ch))
+
+
   (fn unfold_selected ((state buf_i64)) void (sys write)
     (let tgt (get state 2))
     (let sel (get state 3))
@@ -28,7 +140,9 @@
     (if (&& (>= sel 0) (< sel nfns))
       (do
         (let ok (host_sys_exec 16 tgt sel))
-        (put state 8 (if (== ok 1) 1 3)))))
+        (put state 8 (if (== ok 1) 1 3))
+        (put state 11 0)
+        (move_caret state (host_buf_byte 8 -1 -1) 0))))
 
   (fn app_init ((state buf_i64) (ww i64) (wh i64)) void (sys write)
     (put state 0 ww)
@@ -58,20 +172,38 @@
             (put state 8 (if (== ok 1) 2 (if (< ok 0) 4 3))))))))
 
   (fn app_on_key ((state buf_i64) (ch i64) (scan i64)) void (sys write)
-    (let nfns (get state 5))
-    ; Up/Down scroll function list
-    (if (== scan 1)
-      (do (if (> (get state 4) 0) (put state 4 (- (get state 4) 1))) (ret)))
-    (if (== scan 2)
-      (do (if (< (+ (get state 4) 1) nfns) (put state 4 (+ (get state 4) 1))) (ret)))
-    ; Edit the open function.
-    (let blen (host_buf_byte 8 -1 -1))
+    ; Page Up and Page Down scroll the sidebar without discarding the draft.
+    (if (|| (== scan 9) (== scan 10))
+      (do
+        (let page (/ (- (get state 1) 50) 17))
+        (let limit (- (get state 5) page))
+        (mut sc (+ (get state 4) (if (== scan 9) (- 0 page) page)))
+        (if (> sc limit) (set sc limit))
+        (put state 4 (if (< sc 0) 0 sc))
+        (ret)))
+    (let p (get state 9))
+    (if (== scan 3) (do (move_caret state (following_byte p) 0) (ret)))
+    (if (== scan 4) (do (move_caret state (previous_byte p) 0) (ret)))
+    (if (&& (>= scan 1) (<= scan 6))
+      (do (move_caret state p scan) (ret)))
     (if (== ch 8)
-      (do (if (> blen 0) (host_buf_byte 8 (- blen 1) -2)) (ret)))
-    (if (|| (== ch 13) (== ch 10))
-      (do (if (< blen 131071) (host_buf_byte 8 blen 10)) (ret)))
-    (if (&& (&& (>= ch 32) (< ch 127)) (< blen 131071))
-      (host_buf_byte 8 blen ch)))
+      (do
+        (let left (previous_byte p))
+        (erase_range left p)
+        (move_caret state left 0)
+        (ret)))
+    (if (|| (== scan 8) (== ch 127))
+      (do
+        (erase_range p (following_byte p))
+        (move_caret state p 0)
+        (ret)))
+    (if (>= (host_buf_byte 8 -1 -1) 131071) (ret))
+    (let c (if (== ch 13) 10 ch))
+    (if (|| (== c 10) (&& (>= c 32) (< c 127)))
+      (do
+        (insert_byte p c)
+        (move_caret state (+ p 1) 0))))
+
 
   (fn app_on_mouse ((state buf_i64) (lx i64) (ly i64) (btn i64) (clicked i64)) void (sys write)
     (if (== clicked 0) (ret))
@@ -100,6 +232,15 @@
     ; [APPLY PATCH]
     (if (pt_in lx ly (+ cx 102) cy 124 22)
       (do (put state 7 1) (ret)))
+    ; The text origin matches the padding in app_render.
+    (if (pt_in lx ly 168 by (- (get state 0) 176) bh)
+      (do
+        (let row (if (< ly (+ by 5)) 0 (/ (- ly (+ by 5)) 16)))
+        (let col (if (< lx 174) 0 (/ (- lx 170) 8)))
+        (let width (columns state))
+        (let start (start_of_row (+ (get state 11) row) width))
+        (move_caret state (offset_at start width col) 0)
+        (ret)))
     ; Function list click
     (if (pt_in lx ly cx by list_w bh)
       (do
@@ -175,28 +316,31 @@
     (host_fill_rect fb stride fb_w fb_h ex by ew bh 0x1A2623)
     (host_draw_rect fb stride fb_w fb_h ex by ew bh 0x202F2B)
 
-    (mut cols (/ (- ew 12) 8))
-    (if (< cols 10) (set cols 10))
-    (let max_erows (/ (- bh 10) 16))
-    (let blen (host_buf_byte 8 -1 -1))
-    (mut col 0)
-    (mut row 0)
-    (mut bi 0)
-    (while (&& (< bi blen) (< row max_erows))
-      (let ch (host_buf_byte 8 bi -1))
-      (set bi (+ bi 1))
-      (if (== ch 13) (continue))
-      (if (== ch 10)
-        (do (set row (+ row 1)) (set col 0) (continue)))
-      (host_draw_char fb stride fb_w fb_h (+ ex (+ 6 (* col 8))) (+ by (+ 5 (* row 16))) ch 0xF2ECE1 -1)
-      (set col (+ col 1))
-      (if (>= col cols)
-        (do (set row (+ row 1)) (set col 0))))
+    (let cols (columns state))
+    (let count (rows state))
+    (if (|| (!= cols (get state 13)) (!= count (get state 14)))
+      (move_caret state (get state 9) 0))
 
-    (let foc (host_sys_exec 15 7 0))
-    (let fr (get state 6))
-    (if (&& (&& (== foc 1) (== (band (shr fr 3) 1) 0)) (< row max_erows))
-      (host_fill_rect fb stride fb_w fb_h (+ ex (+ 6 (* col 8))) (+ by (+ 6 (* row 16))) 7 14 0x3D7A6E)))
+    (let left (+ ex 6))
+    (let top (+ by 5))
+    (let blen (host_buf_byte 8 -1 -1))
+    (mut start (get state 12))
+    (for (r 0 count)
+      (if (<= start blen)
+        (do
+          (let edge (row_end start cols))
+          (let y (+ top (* r 16)))
+          (for (i start edge)
+            (host_draw_char fb stride fb_w fb_h (+ left (* (- i start) 8)) y
+              (byte_at i) 0xF2ECE1 -1))
+          (set start (next_row edge)))))
+
+    ; A slim, steady caret leaves the character to its right readable.
+    (if (== (host_sys_exec 15 7 0) 1)
+      (host_fill_rect fb stride fb_w fb_h
+        (- (+ left (* (get state 16) 8)) 1)
+        (+ top (* (get state 15) 16)) 2 16 0xFFAC70)))
+
 
   (fn main () i64 () 0)
 )

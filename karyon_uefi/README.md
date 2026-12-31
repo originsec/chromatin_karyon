@@ -58,14 +58,22 @@ aside. You can also pass `--esp` to boot a specific image.
    `4`, `2`, `+`, `8`, and `=` in the calculator. The viewer highlights
    the expressions that executed. Select **SELF** to trace the viewer.
 2. Press **F2** to open the Chromatin editor. In the **OS** tab, select
-   `theme_sky_top`. Backspace over the six hex digits and the closing
-   parenthesis, then type `992211)`. The function should read
+   `theme_sky_top`. Press **Left** once to move before the closing
+   parenthesis. Backspace over the six hex digits and type `992211`.
+   The function should read
    `(fn theme_sky_top () i64 () 0x992211)`.
 3. Click **APPLY PATCH**. The sky turns red and the calculator still shows
    `50`. Restart QEMU with the same disk to see the new color again.
 
+Click in the source to position the caret, or use the **arrow keys**.
+Up and Down follow wrapped lines and remember your column across short
+lines. **Home** and **End** jump to the ends of the visible line.
+**Backspace** removes the character before the caret and **Delete**
+removes the one after it. **Page Up** and **Page Down** scroll the
+function list without changing the draft.
+
 **F1** focuses the agent and **F3** focuses the calculator. To try tiling,
-open the editor's **OS** tab, scroll the function list with the arrow keys
+open the editor's **OS** tab, scroll the function list with **Page Down**
 and replace the body of `wm_mode` with `1`. The **KRN** tab lets you edit
 the window manager itself.
 

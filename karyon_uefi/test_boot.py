@@ -123,7 +123,8 @@ class Guest:
 
     def keys(self, *keys):
         for key in keys:
-            self.qmp("human-monitor-command", **{"command-line": f"sendkey {key} 50"})
+            reply = self.qmp("human-monitor-command", **{"command-line": f"sendkey {key} 50"})
+            check(not reply, f"sendkey {key} failed: {reply}")
             time.sleep(0.30 if key.startswith("f") else 0.14)
 
     def click(self, x, y):
@@ -161,6 +162,49 @@ class Guest:
         raise TimeoutError(f"{command}\n{self.log()[-500:]}")
 
 
+def edit_sky(guest, desktop):
+    """Page the sidebar, then edit a multiline draft with the keyboard and tablet."""
+    # The default sidebar fits 15 entries. Check an entire page in both directions.
+    functions = list(desktop.functions.values())
+    for key, row in (("pgdn", 15), ("pgup", 0)):
+        start = len(guest.log())
+        guest.keys(key)
+        guest.click(174, 460)  # first visible function
+        guest.wait("[KEX] source desktop.KEX ", start)
+        part = functions[row].source
+        frame = f"[KEX] source desktop.KEX {desktop.ast_start + part.offset}+{part.length}"
+        check(frame in guest.log()[start:], f"sidebar {key}")
+
+    # Start after ')'. Replace all six digits without deleting the closing paren.
+    guest.keys("left", "left", *(["backspace"] * 5), "delete", *"972210")
+    # The first character is at x=298 in the default 8 px font. Split before
+    # the space ahead of the literal, leaving an empty line between two long ones.
+    guest.click(298 + 27 * 8 + 3, 460)
+    guest.keys("ret", "ret", "spc", "home", "right", "right", "right", "right")
+    # Cross the empty line at column 4, retype the space after 'fn', then
+    # cross back at column 5. Only the second hex digit should change here.
+    guest.keys("up", "up", "left", "delete", "spc", "right", "down", "down", "delete", "9")
+    guest.keys("end", "left", "backspace", "1")
+    guest.screen("multiline")
+    return b"(fn theme_sky_top () i64 ()\n\n  0x992211)"
+
+
+def edit_wrapped_line(guest, calc):
+    # The signature of app_tick wraps after 'fra' in the 46-column pane.
+    # Move up from the body, Home to the start of that visual row, then
+    # rename the unused 'frame' argument without changing the physical line.
+    guest.click(174, 460 + 6 * 17)
+    guest.keys("up", "home", "right", "right", "shift-minus", "n", "o")
+    guest.screen("wrapped")
+    start = len(guest.log())
+    guest.click(292, 430)
+    guest.wait("[KEX] saved calc.KEX", start)
+    original = calc.unfold("app_tick")
+    updated = original.replace(b"(frame i64)", b"(frame_no i64)")
+    check(guest.tool("unfold_app calc app_tick").encode() == updated, "wrapped edit")
+    return original, updated
+
+
 def exercise(image):
     initial = modules(image, MODULES)
     expected = {name: module.verify() for name, module in initial.items()}
@@ -183,13 +227,14 @@ def exercise(image):
 
         # Type a draft, let the agent change a different app, then save the draft.
         guest.keys("f4", "f2", "f3", "4", "2", "shift-equal", "8", "equal", "f2")
-        guest.keys(*(["backspace"] * 7 + list("992211") + ["shift-0"]))
+        sky = edit_sky(guest, initial["desktop"])
         calc_fn = "(fn calc_lcd_bg () i64 () 0x331122)"
         guest.tool("patch_app calc calc_lcd_bg", calc_fn, save="calc")
         guest.keys("f2")
         guest.click(292, 430)
         guest.wait("[KEX] saved desktop.KEX")
-        expected["desktop"] = expected["desktop"].replace(b"0x3A5451", b"0x992211", 1)
+        check(guest.tool("unfold_os theme_sky_top").encode() == sky, "multiline edit")
+        expected["desktop"] = expected["desktop"].replace(initial["desktop"].unfold("theme_sky_top"), sky)
         screen = guest.screen("editor")
         check(bytes.fromhex("992211") * 32 in screen and bytes.fromhex("331122") * 32 in screen, "colors")
 
@@ -207,6 +252,9 @@ def exercise(image):
         check(guest.tool("unfold_app calc calc_lcd_bg") == updated, "calculator edit lost")
         expected["calc"] = expected["calc"].replace(b"0x1A2623", b"0x336644", 1)
         check("OK " not in guest.tool("patch_app calc calc_lcd_bg", "(fn calc_lcd_bg ("), "bad edit accepted")
+
+        original, updated = edit_wrapped_line(guest, initial["calc"])
+        expected["calc"] = expected["calc"].replace(original, updated)
 
         for name, old, new in [
             ("kernel", "24)", "(+ 12 12))"), ("agent", "== c 32", "== 32 c"),
@@ -238,6 +286,8 @@ def exercise(image):
         for name, target in targets.items():
             check(guest.tool("unfold_" + target).encode() == saved[name].unfold(target.split()[-1]),
                   f"unfold after reboot failed for {name}")
+        check(guest.tool("unfold_app calc app_tick").encode() == saved["calc"].unfold("app_tick"),
+              "wrapped edit lost after reboot")
         check(guest.tool("open_ast dot").startswith("OK "), "AST failed")
         guest.screen("trace")
         check("[KEX] compiling" not in guest.log(), "unexpected compilation on reboot")
