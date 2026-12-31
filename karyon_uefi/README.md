@@ -2,18 +2,21 @@
 
 Matthew Palma built this experimental x86-64 UEFI desktop to see how much
 of a running system you can change from inside it. Open the editor, change a
-function in the desktop or window manager, and see the result without
-rebooting. The live AST viewer can trace the calculator, the kernel, or even
+function in the desktop, window manager or an app, and see the result
+without rebooting. The live AST viewer can trace the calculator, the kernel, or even
 its own code.
 
-![KaryonOS with the calculator still showing 50 after a live change to the sky color, alongside the AST viewer and editor](desktop.png)
+![KaryonOS showing the updated calculator, its live AST, and the display color function unfolded from CALC.KEX](desktop.png)
 
 ## Boot in QEMU
 
-Install Python 3.10 or newer, `qemu-system-x86_64`, and OVMF firmware.
-On Debian or Ubuntu, the QEMU and firmware packages are `qemu-system-x86`
-and `ovmf`. On macOS, `brew install qemu` supplies both. On Windows, install
-QEMU and make sure its directory is on your path.
+Install Python 3.10 or newer, QEMU with a graphical display, and OVMF firmware.
+
+- On Debian or Ubuntu, run `sudo apt install qemu-system-x86 qemu-system-gui ovmf`.
+- On Arch, run `sudo pacman -S qemu-system-x86 qemu-ui-sdl edk2-ovmf`.
+  You can also use `qemu-ui-gtk`.
+- On macOS, run `brew install qemu`.
+- On Windows, install QEMU and make sure its directory is on your path.
 
 From the repository root, run
 
@@ -25,10 +28,29 @@ python3 run_qemu.py --no-bridge
 On Windows you can use `py` in place of `python3`. If the launcher cannot
 locate the firmware, pass `--ovmf /path/to/OVMF_CODE.fd` or set `KARYON_OVMF`.
 
+The default VirtIO tablet lets you click and drag at the position shown
+in the window. To check it, click the calculator’s `7`, `8` and `9` keys.
+If the pointer stays at the center, update OVMF. For firmware that only
+supports a USB tablet, try `--tablet usb`.
+
+To exit, close the QEMU window. If SDL has captured your keyboard and
+mouse, press **Ctrl+Alt+G** to release them first. You can also press
+**Ctrl+C** in the terminal that launched the VM. Apply any edits you
+want to keep and wait for the `[KEX] saved` message before exiting.
+
+On Linux the launcher checks `qemu-system-x86_64 -display help` for GTK or SDL.
+If neither is installed, it also checks for a matching local SDL module in
+`$XDG_DATA_HOME/karyon-uefi/qemu/lib/qemu/` (by default
+`~/.local/share/karyon-uefi/qemu/lib/qemu/`) and its dependencies in the
+parent `lib/` directory. It uses these paths only for QEMU and only after
+a second probe confirms SDL works. Use `--headless` to run without a window.
+
 The first run unpacks [esp.img.gz](esp.img.gz) to a writable
 `build/esp.img`. Further runs reuse that disk, including any changes you
-saved in the guest. To start fresh, shut down QEMU and move the working
-image aside. You can also pass `--esp` to boot a different image.
+saved in the guest. If an older installation has a disk containing loose
+source files, the launcher preserves it and uses `build/esp-kex.img` for
+the new desktop. To start fresh, shut down QEMU and move the working image
+aside. You can also pass `--esp` to boot a specific image.
 
 ## Try it offline
 
@@ -47,23 +69,45 @@ open the editor's **OS** tab, scroll the function list with the arrow keys
 and replace the body of `wm_mode` with `1`. The **KRN** tab lets you edit
 the window manager itself.
 
-## How it works
+Click **APPS >** to unfold the calculator’s first function,
+`calc_lcd_bg`. Change the last six digits to `331122` and apply the patch.
+The display changes color and keeps its value. Click the same button again
+to cycle through the other apps, including the editor itself. The editor
+keeps its own draft while the agent works. If the agent changes the same
+function, reselect it before applying another edit.
 
-The FAT32 boot image contains the UEFI supervisor in `\EFI\BOOT` and
-seven Karyon source files under `\EFI\KARYON`. The [in-guest compiler](uefi/krn_compiler.h)
-compiles each module to native x86-64 code as it loads. The running
-`KrnModule` holds the machine code, a copy of the source, and a table of
-function names, signatures, source ranges and hashes. The AST viewer uses
-trace data recorded by the generated code.
+## What boots
 
-This demo implements the Chromatin operations in memory. When you unfold
-a function, `krnc_unfold_fn` reads its byte range from the module's source
-buffer. When you apply a patch, the [supervisor](uefi/supervisor.c)
-recompiles the affected module, switches to the new code, and writes the
-edited `.KRN` file to the guest disk. This path uses uncompressed source
-inside the guest and needs no source checkout on the host.
+The [image](esp.img.gz) ships eight files. UEFI starts
+`EFI/BOOT/BOOTX64.EFI`, a small C supervisor. It loads the kernel,
+desktop and five apps from `EFI/KARYON/*.KEX`. Each executable carries its
+own native x86-64 code, function index, compressed source and provenance.
+The `.krn` files in this repository are build inputs. None are on the
+guest disk, and the guest never reads a host source directory.
 
-| Source | Role |
+The [loader](uefi/kex.h) checks the runtime and index, resolves symbolic
+references to the host API, strings, trace counters and loop budget, and
+starts the native entry points. A normal boot skips every source frame
+and never calls the compiler. The AST viewer uses trace records and
+live counters to highlight expressions as they run.
+
+**Unfolding a function** reads a single byte range from the executable.
+For example, `calc_lcd_bg` has its own Zstandard frame in `CALC.KEX`.
+The editor checks the recovered bytes against that function’s SHA-256
+digest before displaying them.
+
+**Applying a patch** reconstructs just the affected module in memory. The
+[in-guest compiler](uefi/krn_compiler.h) builds a replacement executable
+and checks that it can recover the edited source exactly. The guest tries
+the new code with the existing state. After ten successful frames the
+[save routine](uefi/kex_esp.h) writes and checks a temporary executable,
+then renames it into place. A failed save restores the previous code.
+Only code changes persist across reboots. A newly created app also saves
+its title and dimensions in its own `.KEX`. The desktop discovers these
+apps on the next boot. There are three extra slots, with filenames of
+one to eight ASCII letters, digits or underscores.
+
+| Authoring source | Role |
 | --- | --- |
 | [kernel.krn](kernel.krn) | Window placement, input, compositing and the cursor |
 | [desktop.krn](desktop.krn) | Desktop, theme and tiling policy |
@@ -71,6 +115,40 @@ inside the guest and needs no source checkout on the host.
 | [apps/astview.krn](apps/astview.krn) | Module, function and list views of execution |
 | [apps/calc.krn](apps/calc.krn) and [apps/shader.krn](apps/shader.krn) | Calculator and plasma animation |
 | [apps/agent.krn](apps/agent.krn) | Chat UI, tool selection and patch requests |
+
+## Inspect a container on the host
+
+[The independent reader](kex.py) works with a bundled disk, an unpacked
+disk or a single `.KEX` file. Python 3.14 includes Zstandard support.
+On earlier versions, install the `zstd` command to unfold or verify source.
+
+```sh
+python3 kex.py esp.img.gz --verify
+python3 kex.py esp.img.gz calc --index
+python3 kex.py esp.img.gz calc --unfold calc_lcd_bg
+python3 kex.py esp.img.gz calc --source
+```
+
+Replace `esp.img.gz` with the working image after shutting down QEMU to
+inspect your edits. The index shows function signatures, hash prefixes
+and calls. You can pass a unique hash prefix to `--unfold`.
+
+The [KEX layout](uefi/kex_format.h) adapts the
+[Chromatin specification](../CONTAINER_SPEC.md) to the UEFI supervisor.
+A KEX file runs inside KaryonOS. Only the supervisor is a PE/EFI program.
+
+| Region | Contents |
+| --- | --- |
+| Header, `.text`, `.rodata` | Architecture, window metadata, native instructions and constants |
+| `.reloc`, `.trace` | Fixups for zeroed address fields and the AST layout |
+| `.idx` | KIDX table with code offsets, signatures, effects, calls, source ranges and digests |
+| `.ast` | One [Zstandard frame](https://www.rfc-editor.org/rfc/rfc8878.html) per function and one for the remaining bytes, including comments and declarations |
+| `.prov` | JSON with build metadata, module root and hashes of the runtime, index, source and frames |
+
+The [freestanding codec](uefi/kex_zstd.h) emits a single block per frame
+and accepts the subset it writes. Standard Zstandard decoders can read
+the frames. These executables are unsigned. Their hashes detect damage
+but cannot authenticate a publisher. Boot images only from sources you trust.
 
 ## Optional agent
 
@@ -107,10 +185,18 @@ python3 build_all.py
 python3 run_qemu.py --no-bridge
 ```
 
-[build_all.py](build_all.py) compiles `BOOTX64.EFI` and calls
-[mk_esp.py](mk_esp.py) to pack it with the Karyon modules. To refresh the
-distribution image, run `gzip -9n -c build/esp.img > esp.img.gz` immediately
-after building, before booting the disk.
+[build_all.py](build_all.py) builds the supervisor and [host packer](kex_pack.c)
+with the same Karyon compiler. The packer checks the read ranges used by
+the loader and unfolds every function before [mk_esp.py](mk_esp.py) builds
+the disk. To refresh the distribution image, run
+`gzip -9n -c build/esp.img > esp.img.gz` on a fresh build before booting it.
+Use the output path printed by the builder if it differs.
 
-Run `python3 test_demo.py` to check the packaged source, disk reuse and
-API key selection offline.
+Run `python3 test_demo.py` to verify the distributed disk, recover every
+source file, test damaged frames and check launcher behavior. Run
+`python3 test_boot.py` to exercise the editor and agent in two headless
+QEMU boots using a temporary disk. The test sends absolute pointer events
+through the emulated tablet over QMP and feeds scripted replies into
+the guest agent over COM3. It needs no API keys and contacts no model.
+Pass `--artifacts /path/to/new-directory` to keep the disk, serial logs and
+screenshots, or `--image build/esp.img` to test a fresh local build.

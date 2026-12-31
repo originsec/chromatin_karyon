@@ -16,7 +16,7 @@
 #include "efi_defs.h"
 #include "cartridge_abi.h"
 #include "sha256_min.h"
-#include "krn_compiler.h"
+#include "kex.h"
 #include "font8x16.h"
 
 int _fltused = 1;
@@ -149,6 +149,7 @@ static inline uint64_t rdtsc_now(void) {
 #define FAULT_CPU_EXCEPTION 2
 #define FAULT_TIMEOUT       3
 #define FAULT_VERIFY        4
+#define FAULT_STORE         5
 
 typedef struct {
     uint64_t rbx, rbp, rdi, rsi, r12, r13, r14, r15, rsp, rip;
@@ -414,7 +415,7 @@ static int64_t g_backup_state[KRN_STATE_SLOTS];
 
 typedef struct {
     EFI_HANDLE       handle;
-    KrnModule       *krn_mod;      /* Non-NULL when natively compiled inside UEFI by krnc! */
+    KrnModule       *krn_mod;      /* A self-carrying KEX module, or NULL for legacy PE */
     CartridgeVTable *vtable;
     uint8_t         *pe_buf;
     size_t           pe_size;
@@ -482,8 +483,11 @@ static uint8_t g_bank4_arg2[64];
 static uint8_t g_bank5_res[16384];
 static uint8_t g_bank6_log[4096];
 static uint8_t g_bank7_str[256];
+/* Keep the editor's unsaved draft and labels separate from agent commands. */
+static uint8_t g_bank8_draft[KRNC_SRC_CAP], g_bank9_label[48];
+static char g_draft_hash[65], g_draft_stem[9];
 
-static IoBank g_io_banks[8] = {
+static IoBank g_io_banks[] = {
     { g_bank0_rx,   sizeof(g_bank0_rx),   0, 0 },
     { g_bank1_tx,   sizeof(g_bank1_tx),   0, 0 },
     { g_bank2_code, sizeof(g_bank2_code), 0, 0 },
@@ -492,6 +496,8 @@ static IoBank g_io_banks[8] = {
     { g_bank5_res,  sizeof(g_bank5_res),  0, 0 },
     { g_bank6_log,  sizeof(g_bank6_log),  0, 0 },
     { g_bank7_str,  sizeof(g_bank7_str),  0, 0 },
+    { g_bank8_draft, sizeof(g_bank8_draft), 0, 0 },
+    { g_bank9_label, sizeof(g_bank9_label), 0, 0 },
 };
 
 /* Stats & Fault HUD */
@@ -527,11 +533,13 @@ static void    rollback_app(int slot, int fault_code);
 static void    rollback_kernel(int fault_code);
 static int     uefi_find_app_slot(const char *name);
 static void    uefi_lower_copy(char *dst, const char *src, size_t cap);
-static void    uefi_open_builtin_app(int slot, const char *name, const char *title, CHAR16 *krn_path, int64_t ww, int64_t wh, int visible);
+static void    uefi_open_disk_app(int slot, const char *name, const char *title, int64_t ww, int64_t wh, int visible);
+static int     commit_cartridge(LoadedCartridge *c);
 static int     uefi_patch_os_fn(const char *fn_name, const char *code, char *msg_out, size_t msg_cap);
 static int     uefi_patch_kernel_fn(const char *fn_name, const char *code, char *msg_out, size_t msg_cap);
 static int     uefi_patch_app_fn(const char *raw_name, const char *fn_name, const char *code, char *msg_out, size_t msg_cap);
 static int     uefi_spawn_or_replace_app(const char *raw_name, const char *title, int64_t ww, int64_t wh,
+                                         const char *patch_fn,
                                          const char *code, size_t code_len, char *msg_out, size_t msg_cap);
 static void    sup_draw_str(int64_t x, int64_t y, const char *s, uint32_t fg);
 static void    emit_telemetry_event(const char *ev, const char *detail);
@@ -802,7 +810,7 @@ static int64_t host_ast_info_cb(int64_t target, int64_t query, int64_t idx) {
     if (target == -1) {
         int64_t mask = g_active.krn_mod ? 1 : 0;
         for (int i = 0; i < MAX_APPS; i++) {
-            if (g_apps[i].in_use && g_apps[i].active.krn_mod) mask |= (1LL << (i + 1));
+            if (g_apps[i].in_use && g_apps[i].active.krn_mod) mask |= (1LL << (i < 6 ? i + 1 : i + 2));
         }
         if (g_kernel_active.krn_mod) mask |= (1LL << 7);
         return mask;
@@ -892,10 +900,10 @@ static void host_draw_ast_str_cb(uint8_t *fb, int64_t stride, int64_t w, int64_t
     char tmp[64];
     const char *s = "";
     if (str_kind == 0) {
-        s = (target == 0) ? "Desktop.krn"
-          : (target == 7) ? "Kernel.krn"
-          : (target == 8) ? "Agent.krn"
-          : (target == 9) ? "Editor.krn"
+        s = (target == 0) ? "Desktop.kex"
+          : (target == 7) ? "Kernel.kex"
+          : (target == 8) ? "Agent.kex"
+          : (target == 9) ? "Editor.kex"
           : g_apps[target - 1].title;
     } else if (str_kind == 1) {
         memcpy(tmp, m->merkle, 12); tmp[12] = 0; s = tmp;
@@ -958,6 +966,11 @@ static int64_t hal_run_desktop_cb(int64_t dt_ms, int64_t frame_num) {
     if (ok && g_probation_frames > 0) {
         g_probation_frames--;
         if (g_probation_frames == 0) {
+            if (!commit_cartridge(&g_active)) {
+                rollback_desktop(FAULT_STORE);
+                g_in_kernel = saved_k;
+                return 0;
+            }
             if (cart_valid(&g_good) && !cart_same(&g_good, &g_active)) unload_cartridge(&g_good);
             g_good = g_active;
             g_gen++;
@@ -1111,7 +1124,7 @@ static int64_t hal_fault_hud_cb(int64_t mode, int64_t bx, int64_t by) {
 }
 
 static int64_t host_buf_byte_cb(int64_t bank, int64_t idx, int64_t val) {
-    if (bank < 0 || bank >= 8) return 0;
+    if (bank < 0 || (size_t)bank >= sizeof(g_io_banks) / sizeof(g_io_banks[0])) return 0;
     IoBank *b = &g_io_banks[bank];
     if (idx == -1 && val == -1) return (int64_t)b->len;
     if (idx == -2 && val == -1) return (int64_t)b->ready;
@@ -1125,7 +1138,7 @@ static int64_t host_buf_byte_cb(int64_t bank, int64_t idx, int64_t val) {
 }
 
 static int64_t host_buf_cstr_cb(int64_t bank, int64_t mode, int64_t pos, const char *s) {
-    if (bank < 0 || bank >= 8 || !s) return 0;
+    if (bank < 0 || (size_t)bank >= sizeof(g_io_banks) / sizeof(g_io_banks[0]) || !s) return 0;
     IoBank *b = &g_io_banks[bank];
     size_t slen = k_strlen(s);
     if (mode == 0 || mode == 1) { /* 0=append, 1=set */
@@ -1181,7 +1194,7 @@ static int64_t host_sys_exec_cb(int64_t op, int64_t p1, int64_t p2) {
         IoBank *dst = (p1 == 2) ? b2 : b5;
         dst->data[0] = 0;
         int ok = krnc_unfold_fn(g_active.krn_mod, (const char *)b3->data, (char *)dst->data, dst->cap);
-        if (!ok) { krnc_strapp((char *)dst->data, dst->cap, "ERROR: fn not found in OS: "); krnc_strapp((char *)dst->data, dst->cap, (const char *)b3->data); }
+        if (!ok) { krnc_strapp((char *)dst->data, dst->cap, "ERROR: cannot unfold OS function: "); krnc_strapp((char *)dst->data, dst->cap, (const char *)b3->data); }
         dst->len = k_strlen((const char *)dst->data);
         ret = ok ? 1 : 0;
     } else if (op == 4) { /* patch_os (Bank 3 fn, Bank 2 code -> Bank 5) */
@@ -1199,7 +1212,7 @@ static int64_t host_sys_exec_cb(int64_t op, int64_t p1, int64_t p2) {
         IoBank *dst = (p1 == 2) ? b2 : b5;
         dst->data[0] = 0;
         int ok = krnc_unfold_fn(g_kernel_active.krn_mod, (const char *)b3->data, (char *)dst->data, dst->cap);
-        if (!ok) { krnc_strapp((char *)dst->data, dst->cap, "ERROR: fn not found in kernel: "); krnc_strapp((char *)dst->data, dst->cap, (const char *)b3->data); }
+        if (!ok) { krnc_strapp((char *)dst->data, dst->cap, "ERROR: cannot unfold kernel function: "); krnc_strapp((char *)dst->data, dst->cap, (const char *)b3->data); }
         dst->len = k_strlen((const char *)dst->data);
         ret = ok ? 1 : 0;
     } else if (op == 7) { /* patch_kernel (Bank 3 fn, Bank 2 code -> Bank 5) */
@@ -1240,7 +1253,7 @@ static int64_t host_sys_exec_cb(int64_t op, int64_t p1, int64_t p2) {
         ret = ok ? 1 : 0;
     } else if (op == 11) { /* spawn_app (Bank 3 app, Bank 4 title, Bank 2 code, p1=ww, p2=wh -> Bank 5) */
         b5->data[0] = 0;
-        int ok = (b2->len > 0) && uefi_spawn_or_replace_app((const char *)b3->data, (const char *)b4->data, p1, p2,
+        int ok = (b2->len > 0) && uefi_spawn_or_replace_app((const char *)b3->data, (const char *)b4->data, p1, p2, NULL,
                                                             (const char *)b2->data, b2->len, (char *)b5->data, b5->cap);
         if (!ok && b5->data[0] == 0) k_strcpy_cap((char *)b5->data, "Empty code body", b5->cap);
         b5->len = k_strlen((const char *)b5->data);
@@ -1264,17 +1277,44 @@ static int64_t host_sys_exec_cb(int64_t op, int64_t p1, int64_t p2) {
     } else if (op == 13) { /* telemetry agent_submit */
         emit_telemetry_event("agent_submit", (const char *)b1->data);
         ret = 1;
-    } else if (op == 14) { /* Editor fn list: p1=0 OS, p1=1 Kernel; p2=idx -> Bank 3 */
-        KrnModule *m = (p1 == 1) ? g_kernel_active.krn_mod : g_active.krn_mod;
-        if (m) {
-            if (p2 >= 0 && p2 < m->num_fns) {
-                k_strcpy_cap((char *)b3->data, m->fns[p2].name, b3->cap);
-                b3->len = k_strlen((const char *)b3->data);
-            }
-            ret = m->num_fns;
-        }
     } else if (op == 15) { /* Is app slot p1 focused? */
         ret = kernel_win_info(WIN_APP, p1, 6);
+    } else if (op == 14 || op == 16 || op == 17) {
+        /* Editor and AST viewer use the same target IDs. */
+        KrnModule *m = ast_get_mod(p1);
+        const KexFunction *fn = m && p2 >= 0 && p2 < m->num_fns ? &m->fns[p2] : NULL;
+        IoBank *draft = &g_io_banks[8], *label = &g_io_banks[9];
+        if (op == 14) { /* List functions, or return the filename stem at -2. */
+            const char *text = fn ? fn->name : m && p2 == -2 ? m->stem : "";
+            k_strcpy_cap((char *)label->data, text, label->cap);
+            label->len = k_strlen((const char *)label->data);
+            ret = m ? m->num_fns : 0;
+        } else if (op == 16) { /* Unfold one source frame. */
+            draft->len = 0;
+            g_draft_hash[0] = 0;
+            if (fn && krnc_unfold_fn(m, fn->name, (char *)draft->data, draft->cap)) {
+                draft->len = fn->source.raw_len;
+                memcpy(g_draft_hash, fn->source.sha256_hex, sizeof(g_draft_hash));
+                memcpy(g_draft_stem, m->stem, sizeof(g_draft_stem));
+                ret = 1;
+            }
+        } else if (!fn || !krnc_streq(g_draft_stem, m->stem) ||
+                   !krnc_streq(g_draft_hash, fn->source.sha256_hex)) {
+            ret = -1; /* The agent changed this function since it was opened. */
+        } else if (draft->len) {
+            char name[48], msg[256] = "";
+            memcpy(name, fn->name, sizeof(name));
+            const char *body = (const char *)draft->data;
+            if (p1 == 0) ret = uefi_patch_os_fn(name, body, msg, sizeof(msg));
+            else if (p1 == 7) ret = uefi_patch_kernel_fn(name, body, msg, sizeof(msg));
+            else ret = uefi_patch_app_fn(g_draft_stem, name, body, msg, sizeof(msg));
+            if (ret) {
+                const KexFunction *updated = kex_lookup(ast_get_mod(p1), name);
+                if (updated) memcpy(g_draft_hash, updated->source.sha256_hex, sizeof(g_draft_hash));
+            } else {
+                agent_push_line(msg, 0xFF7B54);
+            }
+        }
     }
 
     g_recovery_jmp = saved_jmp;
@@ -1491,22 +1531,106 @@ static KrncMemOps g_krnc_mem = {
     uefi_krnc_alloc_exec, uefi_krnc_free_exec, uefi_krnc_alloc_data, uefi_krnc_free_data
 };
 
-static int load_cartridge_from_krn_source(const char *src, size_t sz, uint64_t expected_kind,
-                                          LoadedCartridge *out, char *err_out, size_t err_cap) {
+#include "kex_esp.h"
+
+static void kex_log(const char *event, const char *stem) {
+    uart_puts(COM1_PORT, "[KEX] ");
+    uart_puts(COM1_PORT, event);
+    uart_puts(COM1_PORT, " ");
+    uart_puts(COM1_PORT, stem);
+    uart_puts(COM1_PORT, ".KEX\n");
+}
+
+/* Initial boot, new apps and live edits all use exactly the same loader. */
+static int load_executable(KexReader file, const char *stem, uint32_t kind,
+                           LoadedCartridge *out, char *err, size_t cap) {
     memset(out, 0, sizeof(*out));
-    KrnModule *mod = (KrnModule *)uefi_krnc_alloc_data(sizeof(KrnModule));
-    if (!mod) { k_strcpy_cap(err_out, "Out of UEFI RAM for KrnModule", err_cap); return 0; }
-    if (!krnc_compile_module(src, sz, expected_kind, &g_host_api, &g_krnc_mem, mod, err_out, err_cap)) {
-        uefi_krnc_free_data(mod);
+    KrnModule *m = uefi_krnc_alloc_data(sizeof(*m));
+    if (!m) { k_strcpy_cap(err, "Out of UEFI RAM for KEX", cap); return 0; }
+    if (!kex_load(m, file, kind, &g_host_api, &g_krnc_mem, err, cap)) {
+        uefi_krnc_free_data(m);
         return 0;
     }
-    out->krn_mod = mod;
-    out->vtable = &mod->vtable;
-    memcpy(out->merkle, mod->merkle, 65);
-    k_strcpy_cap(out->module, mod->mod_name, sizeof(out->module));
-    out->num_fns = mod->num_fns;
-    out->pe_bytes = (int64_t)mod->code_bytes;
-    out->overlay_bytes = (int64_t)mod->src_len;
+    k_strcpy_cap(m->stem, stem, sizeof(m->stem));
+    out->krn_mod = m;
+    out->vtable = &m->vtable;
+    memcpy(out->merkle, m->merkle, 65);
+    k_strcpy_cap(out->module, m->mod_name, sizeof(out->module));
+    out->num_fns = m->num_fns;
+    out->pe_bytes = (int64_t)m->code_bytes;
+    out->overlay_bytes = (int64_t)(file.size - m->code_bytes - m->rodata_bytes);
+    return 1;
+}
+
+static int load_disk_executable(const char *stem, uint32_t kind,
+                                LoadedCartridge *out, char *err, size_t cap) {
+    EFI_FILE_PROTOCOL *fh = esp_open_executable(stem);
+    if (!fh) { k_strcpy_cap(err, "Missing KEX on boot volume", cap); return 0; }
+    KexReader file = {fh, esp_size(fh), esp_read_handle};
+    int ok = load_executable(file, stem, kind, out, err, cap);
+    fh->Close(fh);
+    if (ok) {
+        KrnModule *m = out->krn_mod;
+        m->file.context = m->stem;
+        m->file.read = esp_source_read;
+        kex_log("loaded", stem);
+    }
+    return ok;
+}
+
+/* Only a user edit or spawn enters the compiler. Keep the new file in RAM
+ * while the app runs on probation. Confirmation replaces the FAT copy. */
+static int compile_edit(const KrnModule *old, const char *patch_fn, const char *src, size_t len,
+                        uint32_t kind, const char *stem, const char *title, uint16_t w, uint16_t h,
+                        LoadedCartridge *out, char *err, size_t cap) {
+    char *patched = NULL, *check = NULL;
+    int ok = 0;
+    if (patch_fn) {
+        patched = uefi_krnc_alloc_data(KRNC_SRC_CAP);
+        if (!patched || !krnc_splice_fn(old, patch_fn, src, patched, KRNC_SRC_CAP, &len)) {
+            k_strcpy_cap(err, "Failed to recover or splice KEX source", cap);
+            goto done;
+        }
+        src = patched;
+    }
+    kex_log("compiling", stem);
+    size_t size = 0;
+    uint8_t *image = kex_build(src, len, kind, title, w, h, &g_krnc_mem, &size, err, cap);
+    if (!image) goto done;
+    KexReader file = {image, size, kex_mem_read};
+    if (!load_executable(file, stem, kind, out, err, cap)) {
+        uefi_krnc_free_data(image);
+        goto done;
+    }
+    out->krn_mod->pending = image;
+    /* Reject a candidate unless its own frames recover the exact edited module. */
+    check = uefi_krnc_alloc_data(len + 1);
+    if (patch_fn && !kex_lookup(out->krn_mod, patch_fn)) {
+        k_strcpy_cap(err, "Replacement must keep the selected function name", cap);
+    } else if (!check || !kex_restore(out->krn_mod, check, len + 1) || memcmp(check, src, len)) {
+        k_strcpy_cap(err, "Edited KEX failed source verification", cap);
+    } else {
+        ok = 1;
+    }
+    if (!ok) unload_cartridge(out);
+done:
+    uefi_krnc_free_data(check);
+    uefi_krnc_free_data(patched);
+    return ok;
+}
+
+static int commit_cartridge(LoadedCartridge *c) {
+    KrnModule *m = c->krn_mod;
+    if (!m || !m->pending) return 1;
+    if (!esp_commit_image(m)) {
+        kex_log("save failed", m->stem);
+        return 0;
+    }
+    kex_log("saved", m->stem);
+    char msg[48] = "  [esp] saved ";
+    krnc_strapp(msg, sizeof(msg), m->stem);
+    krnc_strapp(msg, sizeof(msg), ".KEX");
+    agent_push_line(msg, 0xA8C8BE);
     return 1;
 }
 
@@ -1516,83 +1640,6 @@ static void unload_cartridge(LoadedCartridge *c) {
     if (c->pe_buf) { g_bs->FreePool(c->pe_buf); c->pe_buf = NULL; }
     c->vtable = NULL;
     c->pe_size = 0;
-}
-
-/* -------------------------------------------------------------------------
- * ESP FAT32 File Reader & Writer (\EFI\KARYON\*.KRN)
- * ------------------------------------------------------------------------- */
-static int esp_write_file_krn(const char *ascii_stem, const char *data, size_t sz, char *path_out, size_t path_cap) {
-    /* Build 8.3 uppercase FAT32 path: \EFI\KARYON\<STEM>.KRN */
-    char upper[10];
-    int ui = 0;
-    for (int i = 0; ascii_stem && ascii_stem[i] && ui < 8; i++) {
-        char ch = ascii_stem[i];
-        if (ch >= 'a' && ch <= 'z') ch = (char)(ch - 'a' + 'A');
-        if ((ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_') upper[ui++] = ch;
-    }
-    if (ui == 0) { upper[0] = 'A'; upper[1] = 'P'; upper[2] = 'P'; ui = 3; }
-    upper[ui] = 0;
-
-    char apath[48];
-    apath[0] = 0;
-    krnc_strapp(apath, sizeof(apath), "\\EFI\\KARYON\\");
-    krnc_strapp(apath, sizeof(apath), upper);
-    krnc_strapp(apath, sizeof(apath), ".KRN");
-    if (path_out && path_cap > 0) k_strcpy_cap(path_out, apath, path_cap);
-
-    CHAR16 wpath[48];
-    size_t n = k_strlen(apath);
-    for (size_t i = 0; i <= n && i < 47; i++) wpath[i] = (CHAR16)(unsigned char)apath[i];
-    wpath[47] = 0;
-
-    EFI_LOADED_IMAGE_PROTOCOL *self_li = NULL;
-    if (EFI_ERROR(g_bs->HandleProtocol(g_image_handle, &gEfiLoadedImageProtocolGuid, (void **)&self_li))) return 0;
-    EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *sfs = NULL;
-    if (EFI_ERROR(g_bs->HandleProtocol(self_li->DeviceHandle, &gEfiSimpleFileSystemProtocolGuid, (void **)&sfs))) return 0;
-    EFI_FILE_PROTOCOL *root = NULL;
-    if (EFI_ERROR(sfs->OpenVolume(sfs, &root))) return 0;
-
-    /* Delete previous version first so FAT32 truncates cleanly */
-    EFI_FILE_PROTOCOL *old_fh = NULL;
-    if (!EFI_ERROR(root->Open(root, &old_fh, wpath, EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0)) && old_fh) {
-        old_fh->Delete(old_fh);
-    }
-    EFI_FILE_PROTOCOL *fh = NULL;
-    if (EFI_ERROR(root->Open(root, &fh, wpath, EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE | EFI_FILE_MODE_CREATE, 0))) {
-        root->Close(root);
-        return 0;
-    }
-    uint64_t wsz = (uint64_t)sz;
-    EFI_STATUS st = fh->Write(fh, &wsz, (void *)data);
-    fh->Flush(fh);
-    fh->Close(fh);
-    root->Close(root);
-    return (!EFI_ERROR(st) && wsz == sz) ? 1 : 0;
-}
-static uint8_t *esp_read_file(CHAR16 *path, size_t *out_sz) {
-    EFI_LOADED_IMAGE_PROTOCOL *self_li = NULL;
-    if (EFI_ERROR(g_bs->HandleProtocol(g_image_handle, &gEfiLoadedImageProtocolGuid, (void **)&self_li))) return NULL;
-    EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *sfs = NULL;
-    if (EFI_ERROR(g_bs->HandleProtocol(self_li->DeviceHandle, &gEfiSimpleFileSystemProtocolGuid, (void **)&sfs))) return NULL;
-    EFI_FILE_PROTOCOL *root = NULL;
-    if (EFI_ERROR(sfs->OpenVolume(sfs, &root))) return NULL;
-    EFI_FILE_PROTOCOL *fh = NULL;
-    if (EFI_ERROR(root->Open(root, &fh, path, EFI_FILE_MODE_READ, 0))) { root->Close(root); return NULL; }
-
-    uint8_t info_buf[256];
-    uint64_t info_sz = sizeof(info_buf);
-    if (EFI_ERROR(fh->GetInfo(fh, &gEfiFileInfoGuid, &info_sz, info_buf))) { fh->Close(fh); root->Close(root); return NULL; }
-    uint64_t fsz = ((EFI_FILE_INFO *)info_buf)->FileSize;
-    void *buf = NULL;
-    if (fsz == 0 || fsz > 2 * 1024 * 1024 || EFI_ERROR(g_bs->AllocatePool(EfiLoaderData, fsz, &buf))) {
-        fh->Close(fh); root->Close(root); return NULL;
-    }
-    uint64_t rsz = fsz;
-    EFI_STATUS st = fh->Read(fh, &rsz, buf);
-    fh->Close(fh); root->Close(root);
-    if (EFI_ERROR(st) || rsz != fsz) { g_bs->FreePool(buf); return NULL; }
-    *out_sz = (size_t)fsz;
-    return (uint8_t *)buf;
 }
 
 /* -------------------------------------------------------------------------
@@ -1691,38 +1738,28 @@ static int64_t kernel_win_info(int64_t kind, int64_t slot, int64_t field) {
     return g_kernel_active.vtable->kern_win_info(g_kstate, kind, slot, field);
 }
 
+typedef struct {
+    int slot;
+    const char *name, *title;
+    int width, height, visible;
+} Builtin;
+
+static const Builtin tools[] = {
+    { APP_SLOT_AGENT,  "agent",   "Karyon Agent (agent.kex)",     466, 360, 1 },
+    { APP_SLOT_EDITOR, "editor",  "Chromatin Editor (editor.kex)",560, 340, 0 },
+    { 0,               "calc",    "Calculator.kex",              232, 296, 1 },
+    { 1,               "shader",  "Shader",                      280, 240, 0 },
+    { 4,               "astview", "AST Live Viewer",             592, 560, 0 },
+};
+
+static void open_builtin(const Builtin *tool, int visible) {
+    if (g_apps[tool->slot].in_use) kernel_open_win(WIN_APP, tool->slot, 0, 0);
+    else uefi_open_disk_app(tool->slot, tool->name, tool->title, tool->width, tool->height, visible);
+}
+
 static void win_open_tool(int64_t tool_id) {
-    if (tool_id == 0) { /* Pure-Karyon Agent (slot 6) */
-        if (g_apps[APP_SLOT_AGENT].in_use) kernel_open_win(WIN_APP, APP_SLOT_AGENT, 0, 0);
-        else {
-            static CHAR16 kAgKrn[] = u"\\EFI\\KARYON\\AGENT.KRN";
-            uefi_open_builtin_app(APP_SLOT_AGENT, "agent", "Karyon Agent (agent.krn)", kAgKrn, 466, 360, 1);
-        }
-    } else if (tool_id == 1) { /* Pure-Karyon Chromatin Editor (slot 7) */
-        if (g_apps[APP_SLOT_EDITOR].in_use) kernel_open_win(WIN_APP, APP_SLOT_EDITOR, 0, 0);
-        else {
-            static CHAR16 kEdKrn[] = u"\\EFI\\KARYON\\EDITOR.KRN";
-            uefi_open_builtin_app(APP_SLOT_EDITOR, "editor", "Chromatin Editor (editor.krn)", kEdKrn, 560, 340, 1);
-        }
-    } else if (tool_id == 2) { /* Calculator App (slot 0) */
-        if (g_apps[0].in_use) kernel_open_win(WIN_APP, 0, 0, 0);
-        else {
-            static CHAR16 kCalcKrn[] = u"\\EFI\\KARYON\\CALC.KRN";
-            uefi_open_builtin_app(0, "calc", "Calculator.krn", kCalcKrn, 232, 296, 1);
-        }
-    } else if (tool_id == 3) { /* Shader App (slot 1) */
-        if (g_apps[1].in_use) kernel_open_win(WIN_APP, 1, 0, 0);
-        else {
-            static CHAR16 kShKrn[] = u"\\EFI\\KARYON\\SHADER.KRN";
-            uefi_open_builtin_app(1, "shader", "Shader", kShKrn, 280, 240, 1);
-        }
-    } else if (tool_id == 4) { /* Realtime AST Execution Viewer App (slot 4) */
-        if (g_apps[4].in_use) kernel_open_win(WIN_APP, 4, 0, 0);
-        else {
-            static CHAR16 kAstKrn[] = u"\\EFI\\KARYON\\ASTVIEW.KRN";
-            uefi_open_builtin_app(4, "astview", "AST Live Viewer", kAstKrn, 592, 560, 1);
-        }
-    }
+    if (tool_id >= 0 && (size_t)tool_id < sizeof(tools) / sizeof(*tools))
+        open_builtin(&tools[tool_id], 1);
 }
 
 /* -------------------------------------------------------------------------
@@ -1751,6 +1788,9 @@ static void format_fault_strings(int fault_code, const char *who) {
         if (g_exc_vector == 14) vn = "#PF Page Fault (Bad Pointer)";
         k_strcpy_cap(g_fault_title, "SAFE RECOVERY: ROLLED BACK (x86_64 IDT Trap)", sizeof(g_fault_title));
         k_strcpy_cap(g_fault_detail, vn, sizeof(g_fault_detail));
+    } else if (fault_code == FAULT_STORE) {
+        k_strcpy_cap(g_fault_title, "Save failed. Restored the previous executable.", sizeof(g_fault_title));
+        k_strcpy_cap(g_fault_detail, "Check the writable FAT32 disk and available space.", sizeof(g_fault_detail));
     } else if (fault_code == FAULT_TIMEOUT) {
         k_strcpy_cap(g_fault_title, "SAFE RECOVERY: ROLLED BACK (Watchdog Loop Timeout)", sizeof(g_fault_title));
         k_strcpy_cap(g_fault_detail, "Cartridge exceeded loop fuel budget (infinite loop caught)", sizeof(g_fault_detail));
@@ -1804,6 +1844,7 @@ static void rollback_app(int slot, int fault_code) {
     } else {
         /* First-time bad app with no prior good version: cleanly unload & close its window */
         unload_cartridge(&a->active);
+        memset(&a->good, 0, sizeof(a->good));
         a->in_use = 0;
         kernel_open_win(WIN_APP, slot, -1, 0);
     }
@@ -1895,34 +1936,41 @@ static void handle_krnl_payload(const uint8_t *payload, size_t total_sz) {
  * 100% Native In-UEFI Chromatin + krnc + FAT32 Compiler Primitives
  * (Agent UI & TOOL:/FINAL: engine live in pure-Karyon apps/agent.krn!)
  * ------------------------------------------------------------------------- */
-static void uefi_open_builtin_app(int slot, const char *name, const char *title, CHAR16 *krn_path,
-                                  int64_t ww, int64_t wh, int visible) {
+static void uefi_open_disk_app(int slot, const char *name, const char *title,
+                               int64_t ww, int64_t wh, int visible) {
     if (slot < 0 || slot >= MAX_APPS) return;
-    size_t sz = 0;
-    uint8_t *src = esp_read_file(krn_path, &sz);
-    if (!src) return;
     char err[160] = "";
     LoadedCartridge cand;
-    if (load_cartridge_from_krn_source((const char *)src, sz, KRN_KIND_APP, &cand, err, sizeof(err))) {
-        AppSlot *a = &g_apps[slot];
-        a->good = cand;
-        a->active = cand;
-        a->in_use = 1;
-        a->probation = 0;
-        k_strcpy_cap(a->name, name, sizeof(a->name));
-        k_strcpy_cap(a->title, title, sizeof(a->title));
-        kernel_open_win(WIN_APP, slot, ww, wh);
-        if (!visible) kernel_open_win(WIN_APP, slot, -1, 0);
-        memset(a->state, 0, sizeof(a->state));
-        if (krn_setjmp(&g_recovery_jmp) == 0) {
-            *(a->active.vtable->fuel_ptr) = 20000000LL;
-            g_in_cartridge = 1;
-            a->active.vtable->app_init(a->state, ww, wh - TITLE_H);
-            g_in_cartridge = 0;
-            memcpy(a->backup, a->state, sizeof(a->state));
-        }
+    if (!load_disk_executable(name, KRN_KIND_APP, &cand, err, sizeof(err))) {
+        kex_log("load failed", name);
+        uart_puts(COM1_PORT, err);
+        uart_puts(COM1_PORT, "\n");
+        return;
     }
-    g_bs->FreePool(src);
+    const KexHeader *h = &cand.krn_mod->header;
+    if (!title) title = h->title[0] ? h->title : h->module;
+    if (!ww) ww = h->width >= 180 && h->width <= 520 ? h->width : 240;
+    if (!wh) wh = h->height >= 160 && h->height <= 460 ? h->height : 280;
+    AppSlot *a = &g_apps[slot];
+    a->good = cand;
+    a->active = cand;
+    a->in_use = 1;
+    a->probation = 0;
+    k_strcpy_cap(a->name, name, sizeof(a->name));
+    k_strcpy_cap(a->title, title, sizeof(a->title));
+    kernel_open_win(WIN_APP, slot, ww, wh);
+    if (!visible) kernel_open_win(WIN_APP, slot, -1, 0);
+    memset(a->state, 0, sizeof(a->state));
+    int fault = krn_setjmp(&g_recovery_jmp);
+    if (fault) {
+        rollback_app(slot, fault);
+        return;
+    }
+    *(a->active.vtable->fuel_ptr) = 20000000LL;
+    g_in_cartridge = 1;
+    a->active.vtable->app_init(a->state, ww, wh - TITLE_H);
+    g_in_cartridge = 0;
+    memcpy(a->backup, a->state, sizeof(a->state));
 }
 
 static int uefi_find_app_slot(const char *name) {
@@ -1944,7 +1992,7 @@ static int uefi_alloc_app_slot(const char *name) {
         if (i == 4) continue; /* keep slot 4 cleanly for AST Viewer unless full */
         if (!g_apps[i].in_use) return i;
     }
-    return 2;
+    return -1;
 }
 
 static void uefi_lower_copy(char *dst, const char *src, size_t cap) {
@@ -1957,18 +2005,42 @@ static void uefi_lower_copy(char *dst, const char *src, size_t cap) {
     if (cap > 0) dst[i] = 0;
 }
 
-static int uefi_patch_os_fn(const char *fn_name, const char *code, char *msg_out, size_t msg_cap) {
-    static char spliced[KRNC_SRC_CAP];
-    if (!g_active.krn_mod) { k_strcpy_cap(msg_out, "OS module not self-hosted", msg_cap); return 0; }
-    size_t plen = 0;
-    if (!krnc_splice_fn(g_active.krn_mod, fn_name, code, spliced, sizeof(spliced), &plen)) {
-        k_strcpy_cap(msg_out, "Failed to splice function into OS source", msg_cap);
-        return 0;
+/* Discover custom apps on reboot from the .KEX directory itself. No loose
+ * sources, registry or companion manifest are needed to reopen them. */
+static void restore_custom_apps(void) {
+    EFI_FILE_PROTOCOL *dir = esp_directory();
+    if (!dir) return;
+    uint64_t buf[96];
+    for (;;) {
+        uint64_t n = sizeof(buf);
+        if (EFI_ERROR(dir->Read(dir, &n, buf)) || !n) break;
+        EFI_FILE_INFO *info = (EFI_FILE_INFO *)buf;
+        if (info->Attribute & 0x10) continue;
+        char name[14];
+        unsigned i = 0;
+        while (i < 13 && info->FileName[i] && info->FileName[i] < 128) {
+            char c = (char)info->FileName[i];
+            name[i++] = c >= 'A' && c <= 'Z' ? (char)(c + 32) : c;
+        }
+        if (info->FileName[i] || i < 5 || i > 12) continue;
+        name[i] = 0;
+        if (!krnc_streq(name + i - 4, ".kex") && !krnc_streq(name + i - 4, ".old")) continue;
+        name[i - 4] = 0;
+        if (!esp_valid_stem(name) || krnc_streq(name, "desktop") || krnc_streq(name, "kernel") ||
+            uefi_find_app_slot(name) >= 0) continue;
+        int slot = uefi_alloc_app_slot(name);
+        if (slot >= 2 && slot < APP_SLOT_AGENT && slot != 4)
+            uefi_open_disk_app(slot, name, NULL, 0, 0, 1);
     }
+    dir->Close(dir);
+}
+
+static int uefi_patch_os_fn(const char *fn_name, const char *code, char *msg_out, size_t msg_cap) {
     uint64_t t0 = rdtsc_now();
     LoadedCartridge cand;
     char err[200] = "";
-    if (!load_cartridge_from_krn_source(spliced, plen, KRN_KIND_DESKTOP, &cand, err, sizeof(err))) {
+    if (!compile_edit(g_active.krn_mod, fn_name, code, 0, KRN_KIND_DESKTOP, "desktop",
+                      "", 0, 0, &cand, err, sizeof(err))) {
         k_strcpy_cap(msg_out, err, msg_cap);
         return 0;
     }
@@ -1996,10 +2068,6 @@ static int uefi_patch_os_fn(const char *fn_name, const char *code, char *msg_out
     g_active.vtable->render(g_live_state, (uint8_t *)g_fb_back, g_fb_w, g_fb_h, g_fb_stride);
     g_in_cartridge = 0;
 
-    /* Persist updated OS Chromatin source directly onto UEFI FAT32 ESP! */
-    char esp_path[48] = "";
-    esp_write_file_krn("DESKTOP", spliced, plen, esp_path, sizeof(esp_path));
-
     char mk12[13]; memcpy(mk12, g_active.merkle, 12); mk12[12] = 0;
     msg_out[0] = 0;
     krnc_strapp(msg_out, msg_cap, "OK patched OS fn ");
@@ -2012,8 +2080,7 @@ static int uefi_patch_os_fn(const char *fn_name, const char *code, char *msg_out
     krnc_strapp_i64(msg_out, msg_cap, (int64_t)(dt_us / 1000ULL));
     krnc_strapp(msg_out, msg_cap, ".");
     krnc_strapp_i64(msg_out, msg_cap, (int64_t)((dt_us % 1000ULL) / 100ULL));
-    krnc_strapp(msg_out, msg_cap, "ms) saved=");
-    krnc_strapp(msg_out, msg_cap, esp_path);
+    krnc_strapp(msg_out, msg_cap, "ms) saving KEX after probation");
 
     char log1[96]; log1[0] = 0;
     krnc_strapp(log1, sizeof(log1), "  [krnc] patch_os(");
@@ -2022,28 +2089,16 @@ static int uefi_patch_os_fn(const char *fn_name, const char *code, char *msg_out
     krnc_strapp_i64(log1, sizeof(log1), g_active.pe_bytes);
     krnc_strapp(log1, sizeof(log1), "B x86_64");
     agent_push_line(log1, 0x8ED1B9);
-    char log2[96]; log2[0] = 0;
-    krnc_strapp(log2, sizeof(log2), "  [esp] saved ");
-    krnc_strapp(log2, sizeof(log2), esp_path);
-    krnc_strapp(log2, sizeof(log2), " #");
-    krnc_strapp(log2, sizeof(log2), mk12);
-    agent_push_line(log2, 0xA8C8BE);
     emit_telemetry_event("hot_reload_probation", g_active.module);
     return 1;
 }
 
 static int uefi_patch_kernel_fn(const char *fn_name, const char *code, char *msg_out, size_t msg_cap) {
-    static char spliced[KRNC_SRC_CAP];
-    if (!g_kernel_active.krn_mod) { k_strcpy_cap(msg_out, "Kernel not self-hosted", msg_cap); return 0; }
-    size_t plen = 0;
-    if (!krnc_splice_fn(g_kernel_active.krn_mod, fn_name, code, spliced, sizeof(spliced), &plen)) {
-        k_strcpy_cap(msg_out, "Failed to splice function into kernel.krn", msg_cap);
-        return 0;
-    }
     uint64_t t0 = rdtsc_now();
     LoadedCartridge cand;
     char err[200] = "";
-    if (!load_cartridge_from_krn_source(spliced, plen, KRN_KIND_KERNEL, &cand, err, sizeof(err))) {
+    if (!compile_edit(g_kernel_active.krn_mod, fn_name, code, 0, KRN_KIND_KERNEL, "kernel",
+                      "", 0, 0, &cand, err, sizeof(err))) {
         k_strcpy_cap(msg_out, err, msg_cap);
         return 0;
     }
@@ -2070,9 +2125,6 @@ static int uefi_patch_kernel_fn(const char *fn_name, const char *code, char *msg
     g_kernel_active.vtable->kern_render(g_kstate, (uint8_t *)g_fb_back, g_fb_stride, g_fb_w, g_fb_h, 16, 0);
     g_in_kernel = 0;
 
-    char esp_path[48] = "";
-    esp_write_file_krn("KERNEL", spliced, plen, esp_path, sizeof(esp_path));
-
     char mk12[13]; memcpy(mk12, g_kernel_active.merkle, 12); mk12[12] = 0;
     msg_out[0] = 0;
     krnc_strapp(msg_out, msg_cap, "OK patched KERNEL fn ");
@@ -2085,8 +2137,7 @@ static int uefi_patch_kernel_fn(const char *fn_name, const char *code, char *msg
     krnc_strapp_i64(msg_out, msg_cap, (int64_t)(dt_us / 1000ULL));
     krnc_strapp(msg_out, msg_cap, ".");
     krnc_strapp_i64(msg_out, msg_cap, (int64_t)((dt_us % 1000ULL) / 100ULL));
-    krnc_strapp(msg_out, msg_cap, "ms) saved=");
-    krnc_strapp(msg_out, msg_cap, esp_path);
+    krnc_strapp(msg_out, msg_cap, "ms) saving KEX after probation");
 
     char log1[96]; log1[0] = 0;
     krnc_strapp(log1, sizeof(log1), "  [krnc] patch_kernel(");
@@ -2095,20 +2146,25 @@ static int uefi_patch_kernel_fn(const char *fn_name, const char *code, char *msg
     krnc_strapp_i64(log1, sizeof(log1), g_kernel_active.pe_bytes);
     krnc_strapp(log1, sizeof(log1), "B x86_64");
     agent_push_line(log1, 0x8ED1B9);
-    char log2[96]; log2[0] = 0;
-    krnc_strapp(log2, sizeof(log2), "  [esp] saved ");
-    krnc_strapp(log2, sizeof(log2), esp_path);
-    krnc_strapp(log2, sizeof(log2), " #");
-    krnc_strapp(log2, sizeof(log2), mk12);
-    agent_push_line(log2, 0xA8C8BE);
     emit_telemetry_event("kernel_hot_reload", g_kernel_active.module);
     return 1;
 }
 
 static int uefi_spawn_or_replace_app(const char *raw_name, const char *title, int64_t ww, int64_t wh,
+                                         const char *patch_fn,
                                      const char *code, size_t code_len, char *msg_out, size_t msg_cap) {
     char key[24];
     uefi_lower_copy(key, raw_name, sizeof(key));
+    if (!esp_valid_stem(key) || krnc_streq(key, "kernel") || krnc_streq(key, "desktop")) {
+        k_strcpy_cap(msg_out, "Choose a non-reserved name of 1-8 letters, digits or underscores", msg_cap);
+        return 0;
+    }
+    int s = uefi_alloc_app_slot(key);
+    if (s < 0) { k_strcpy_cap(msg_out, "No free application slots", msg_cap); return 0; }
+    if ((s == APP_SLOT_AGENT || s == APP_SLOT_EDITOR) && g_apps[s].probation) {
+        k_strcpy_cap(msg_out, "Previous change still on probation", msg_cap);
+        return 0;
+    }
     if (ww < 180) ww = 180;
     if (ww > 520) ww = 520;
     if (wh < 160) wh = 160;
@@ -2117,23 +2173,23 @@ static int uefi_spawn_or_replace_app(const char *raw_name, const char *title, in
     uint64_t t0 = rdtsc_now();
     LoadedCartridge cand;
     char err[200] = "";
-    if (!load_cartridge_from_krn_source(code, code_len, KRN_KIND_APP, &cand, err, sizeof(err))) {
+    if (!compile_edit(g_apps[s].active.krn_mod, patch_fn, code, code_len, KRN_KIND_APP,
+                      key, title, (uint16_t)ww, (uint16_t)wh, &cand, err, sizeof(err))) {
         k_strcpy_cap(msg_out, err, msg_cap);
         return 0;
     }
     uint64_t dt_us = (rdtsc_now() - t0) * 1000ULL / g_tsc_per_ms;
 
-    int s = uefi_alloc_app_slot(key);
     AppSlot *a = &g_apps[s];
     int first_load = (!a->in_use || !cart_valid(&a->good));
     memcpy(a->backup, a->state, sizeof(a->state));
-    if (s != APP_SLOT_AGENT && cart_valid(&a->active) && !cart_same(&a->active, &a->good))
+    if (cart_valid(&a->active) && !cart_same(&a->active, &a->good))
         unload_cartridge(&a->active);
     a->active = cand;
     a->in_use = 1;
     a->probation = 10;
     k_strcpy_cap(a->name, key, sizeof(a->name));
-    k_strcpy_cap(a->title, (title && title[0]) ? title : cand.module, sizeof(a->title));
+    if (title != a->title) k_strcpy_cap(a->title, (title && title[0]) ? title : cand.module, sizeof(a->title));
     kernel_open_win(WIN_APP, s, ww, wh);
     int64_t wx = kernel_win_info(WIN_APP, s, 1);
     int64_t wy = kernel_win_info(WIN_APP, s, 2);
@@ -2158,19 +2214,16 @@ static int uefi_spawn_or_replace_app(const char *raw_name, const char *title, in
         a->active.vtable->app_init(a->state, rw, rh - TITLE_H);
         g_in_cartridge = 0;
     }
-    /* Immediate guarded 1-frame smoke probe (skip nested app_tick if agent.krn is self-patching!) */
+    /* Immediate guarded 1-frame smoke probe (avoid nested ticks during self-patches) */
     clip_set_rect(wx, wy + TITLE_H, rw, rh - TITLE_H);
     *(a->active.vtable->fuel_ptr) = 20000000LL;
     g_in_cartridge = 1;
-    if (s != APP_SLOT_AGENT) a->active.vtable->app_tick(a->state, 16, 0);
+    if (s != APP_SLOT_AGENT && s != APP_SLOT_EDITOR) a->active.vtable->app_tick(a->state, 16, 0);
     a->active.vtable->app_render(a->state, (uint8_t *)g_fb_back, g_fb_stride, g_fb_w, g_fb_h,
                                  wx, wy + TITLE_H, rw, rh - TITLE_H);
     g_in_cartridge = 0;
     clip_set_full();
     g_reloads++;
-
-    char esp_path[48] = "";
-    esp_write_file_krn(key, code, code_len, esp_path, sizeof(esp_path));
 
     /* Notify recorder of window bounds (pure UI metadata) */
     char dim[32]; dim[0] = 0;
@@ -2194,8 +2247,7 @@ static int uefi_spawn_or_replace_app(const char *raw_name, const char *title, in
     krnc_strapp_i64(msg_out, msg_cap, (int64_t)(dt_us / 1000ULL));
     krnc_strapp(msg_out, msg_cap, ".");
     krnc_strapp_i64(msg_out, msg_cap, (int64_t)((dt_us % 1000ULL) / 100ULL));
-    krnc_strapp(msg_out, msg_cap, "ms) saved=");
-    krnc_strapp(msg_out, msg_cap, esp_path);
+    krnc_strapp(msg_out, msg_cap, "ms) saving KEX after probation");
 
     char log1[96]; log1[0] = 0;
     krnc_strapp(log1, sizeof(log1), "  [krnc] ");
@@ -2205,18 +2257,11 @@ static int uefi_spawn_or_replace_app(const char *raw_name, const char *title, in
     krnc_strapp_i64(log1, sizeof(log1), a->active.pe_bytes);
     krnc_strapp(log1, sizeof(log1), "B x86_64");
     agent_push_line(log1, 0x8ED1B9);
-    char log2[96]; log2[0] = 0;
-    krnc_strapp(log2, sizeof(log2), "  [esp] saved ");
-    krnc_strapp(log2, sizeof(log2), esp_path);
-    krnc_strapp(log2, sizeof(log2), " #");
-    krnc_strapp(log2, sizeof(log2), mk12);
-    agent_push_line(log2, 0xA8C8BE);
     emit_telemetry_event("app_loaded", a->title);
     return 1;
 }
 
 static int uefi_patch_app_fn(const char *raw_name, const char *fn_name, const char *code, char *msg_out, size_t msg_cap) {
-    static char spliced[KRNC_SRC_CAP];
     char key[24]; uefi_lower_copy(key, raw_name, sizeof(key));
     int s = uefi_find_app_slot(key);
     if (s < 0 || !g_apps[s].active.krn_mod) {
@@ -2225,16 +2270,11 @@ static int uefi_patch_app_fn(const char *raw_name, const char *fn_name, const ch
         krnc_strapp(msg_out, msg_cap, key);
         return 0;
     }
-    size_t plen = 0;
-    if (!krnc_splice_fn(g_apps[s].active.krn_mod, fn_name, code, spliced, sizeof(spliced), &plen)) {
-        k_strcpy_cap(msg_out, "Failed to splice function into app source", msg_cap);
-        return 0;
-    }
     int64_t ww = kernel_win_info(WIN_APP, s, 3);
     int64_t wh = kernel_win_info(WIN_APP, s, 4);
     if (ww <= 0) ww = 260;
     if (wh <= 0) wh = 280;
-    return uefi_spawn_or_replace_app(key, g_apps[s].title, ww, wh, spliced, plen, msg_out, msg_cap);
+    return uefi_spawn_or_replace_app(key, g_apps[s].title, ww, wh, fn_name, code, 0, msg_out, msg_cap);
 }
 
 static void handle_kmsg_payload(const uint8_t *payload, size_t total_sz) {
@@ -2429,20 +2469,17 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable)
     if (g_tsc_per_ms < 10000ULL) g_tsc_per_ms = 2000000ULL;
     g_boot_tsc = rdtsc_now();
 
-    /* Self-hosted boot 1: compile pure-Karyon microkernel (\EFI\KARYON\KERNEL.KRN) natively in UEFI! */
-    static CHAR16 kKernKrn[]  = u"\\EFI\\KARYON\\KERNEL.KRN";
-    size_t kern_sz = 0;
+    /* Load native cartridges. No .ast reads or source compilation on boot. */
     char err[160] = "";
-    uint8_t *kern_src = esp_read_file(kKernKrn, &kern_sz);
-    if (!kern_src || !load_cartridge_from_krn_source((const char *)kern_src, kern_sz, KRN_KIND_KERNEL, &g_kernel_good, err, sizeof(err))) {
-        uart_puts(COM1_PORT, "[KRN] {\"event\":\"fatal\",\"detail\":\"Boot microkernel KERNEL.KRN failed\"}\n");
+    if (!load_disk_executable("kernel", KRN_KIND_KERNEL, &g_kernel_good, err, sizeof(err))) {
+        uart_puts(COM1_PORT, "[KRN] {\"event\":\"fatal\",\"detail\":\"KERNEL.KEX load failed\"}\n");
+        uart_puts(COM1_PORT, err);
         sup_fill_rect(0, 0, g_fb_w, g_fb_h, 0x3B0D14);
-        sup_draw_str(40, 40, "FATAL: Could not compile \\EFI\\KARYON\\KERNEL.KRN", 0xFFF1E8);
+        sup_draw_str(40, 40, "FATAL: Could not load KERNEL.KEX", 0xFFF1E8);
         sup_draw_str(40, 66, err, 0xFFCCAA);
         memcpy(g_fb_hw, g_fb_back, fb_bytes);
         for (;;) {}
     }
-    g_bs->FreePool(kern_src);
     g_kernel_active = g_kernel_good;
     memset(g_kstate, 0, sizeof(g_kstate));
     if (krn_setjmp(&g_kernel_jmp) == 0) {
@@ -2453,27 +2490,11 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable)
     }
     memcpy(g_kbackup, g_kstate, sizeof(g_kstate));
 
-    /* Self-hosted boot 2: compile \EFI\KARYON\DESKTOP.KRN natively inside UEFI (fallback to GOOD.EFI) */
-    static CHAR16 kDeskKrn[]  = u"\\EFI\\KARYON\\DESKTOP.KRN";
-    static CHAR16 kGoodPath[] = u"\\EFI\\KARYON\\GOOD.EFI";
-    size_t boot_sz = 0;
-    int booted_ok = 0;
-    uint8_t *desk_src = esp_read_file(kDeskKrn, &boot_sz);
-    if (desk_src) {
-        booted_ok = load_cartridge_from_krn_source((const char *)desk_src, boot_sz, KRN_KIND_DESKTOP, &g_good, err, sizeof(err));
-        g_bs->FreePool(desk_src);
-    }
-    if (!booted_ok) {
-        uint8_t *boot_pe = esp_read_file(kGoodPath, &boot_sz);
-        if (boot_pe) {
-            booted_ok = load_cartridge_from_buffer(boot_pe, boot_sz, KRN_KIND_DESKTOP, &g_good, err, sizeof(err));
-            g_bs->FreePool(boot_pe);
-        }
-    }
-    if (!booted_ok) {
-        uart_puts(COM1_PORT, "[KRN] {\"event\":\"fatal\",\"detail\":\"Boot desktop cartridge failed\"}\n");
+    if (!load_disk_executable("desktop", KRN_KIND_DESKTOP, &g_good, err, sizeof(err))) {
+        uart_puts(COM1_PORT, "[KRN] {\"event\":\"fatal\",\"detail\":\"DESKTOP.KEX load failed\"}\n");
+        uart_puts(COM1_PORT, err);
         sup_fill_rect(0, 0, g_fb_w, g_fb_h, 0x3B0D14);
-        sup_draw_str(40, 40, "FATAL: Could not compile \\EFI\\KARYON\\DESKTOP.KRN", 0xFFF1E8);
+        sup_draw_str(40, 40, "FATAL: Could not load DESKTOP.KEX", 0xFFF1E8);
         sup_draw_str(40, 66, err, 0xFFCCAA);
         memcpy(g_fb_hw, g_fb_back, fb_bytes);
         for (;;) {}
@@ -2493,13 +2514,9 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable)
     }
     memcpy(g_backup_state, g_live_state, sizeof(g_live_state));
 
-    /* Self-hosted boot 3: Pure-Karyon Calculator, Editor & Agent compiled natively in UEFI! */
-    static CHAR16 kCalcKrn[] = u"\\EFI\\KARYON\\CALC.KRN";
-    static CHAR16 kEdKrn[]   = u"\\EFI\\KARYON\\EDITOR.KRN";
-    static CHAR16 kAgKrn[]   = u"\\EFI\\KARYON\\AGENT.KRN";
-    uefi_open_builtin_app(0, "calc", "Calculator.krn", kCalcKrn, 232, 296, 1);
-    uefi_open_builtin_app(APP_SLOT_EDITOR, "editor", "Chromatin Editor (editor.krn)", kEdKrn, 560, 340, 0);
-    uefi_open_builtin_app(APP_SLOT_AGENT,  "agent",  "Karyon Agent (agent.krn)",     kAgKrn, 466, 360, 1);
+    /* Load every built-in so the agent can inspect even a hidden app. */
+    for (int id = 4; id >= 0; --id) open_builtin(&tools[id], tools[id].visible);
+    restore_custom_apps();
 
     emit_telemetry_event("boot_ready", g_active.module);
 
@@ -2561,6 +2578,10 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable)
                 if (g_apps[s].probation > 0) {
                     g_apps[s].probation--;
                     if (g_apps[s].probation == 0) {
+                        if (!commit_cartridge(&g_apps[s].active)) {
+                            rollback_app(s, FAULT_STORE);
+                            continue;
+                        }
                         if (cart_valid(&g_apps[s].good) && !cart_same(&g_apps[s].good, &g_apps[s].active))
                             unload_cartridge(&g_apps[s].good);
                         g_apps[s].good = g_apps[s].active;
@@ -2584,6 +2605,10 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable)
             if (g_kernel_probation > 0) {
                 g_kernel_probation--;
                 if (g_kernel_probation == 0) {
+                    if (!commit_cartridge(&g_kernel_active)) {
+                        rollback_kernel(FAULT_STORE);
+                        continue;
+                    }
                     if (cart_valid(&g_kernel_good) && !cart_same(&g_kernel_good, &g_kernel_active))
                         unload_cartridge(&g_kernel_good);
                     g_kernel_good = g_kernel_active;

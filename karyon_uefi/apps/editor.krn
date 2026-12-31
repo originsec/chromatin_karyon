@@ -1,13 +1,12 @@
 (mod karyon_editor
   ; -------------------------------------------------------------------------
-  ; KaryonOS Pure-Karyon Chromatin Code Editor (apps/editor.krn)!
-  ; Unfolds & live-patches BOTH Desktop.krn ([OS]) AND Kernel.krn ([KRN])!
-  ; 100% canonical Karyon (zero structs, zero C editor UI!).
+  ; Chromatin editor. Bank 8 holds a single draft, bank 9 a label.
+  ; The agent has separate buffers, so its tools cannot overwrite the draft.
   ;
   ; State layout (buf_i64, 2048 slots):
-  ;   0: ww   1: wh   2: target (0=OS desktop.krn, 1=KRN kernel.krn)
+  ;   0: ww   1: wh   2: target (same IDs as the AST viewer)
   ;   3: sel_fn   4: scroll_fn   5: nfns   6: frame
-  ;   7: pending_apply (0/1)   8: status_code (0=ready, 1=unfolded, 2=patched, 3=err)
+  ;   7: pending_apply (0/1)   8: status_code (0=ready, 1=unfolded, 2=patched, 3=err, 4=stale)
   ; -------------------------------------------------------------------------
   (extern host_fill_rect ((fb buf_u8) (stride i64) (w i64) (h i64) (x i64) (y i64) (rw i64) (rh i64) (rgb i64)) void (write) "host_fill_rect")
   (extern host_draw_rect ((fb buf_u8) (stride i64) (w i64) (h i64) (x i64) (y i64) (rw i64) (rh i64) (rgb i64)) void (write) "host_draw_rect")
@@ -28,8 +27,7 @@
     (put state 5 nfns)
     (if (&& (>= sel 0) (< sel nfns))
       (do
-        ; Bank 3 now holds fn name -> unfold directly into Bank 2!
-        (let ok (host_sys_exec (if (== tgt 0) 3 6) 2 0))
+        (let ok (host_sys_exec 16 tgt sel))
         (put state 8 (if (== ok 1) 1 3)))))
 
   (fn app_init ((state buf_i64) (ww i64) (wh i64)) void (sys write)
@@ -41,11 +39,13 @@
     (put state 5 (host_sys_exec 14 0 -1))
     (put state 6 0)
     (put state 7 0)
-    (put state 8 0)
-    (unfold_selected state))
+    (put state 8 0))
 
   (fn app_tick ((state buf_i64) (dt_ms i64) (frame i64)) void (sys write)
     (put state 6 frame)
+    ; Keep source folded until the user opens the editor.
+    (if (== (get state 8) 0)
+      (if (== (host_sys_exec 15 7 0) 1) (unfold_selected state)))
     (if (== (get state 7) 1)
       (do
         (put state 7 0)
@@ -54,8 +54,8 @@
         (let nfns (host_sys_exec 14 tgt sel))
         (if (&& (>= sel 0) (< sel nfns))
           (do
-            (let ok (host_sys_exec (if (== tgt 0) 4 7) 0 0))
-            (put state 8 (if (== ok 1) 2 3)))))))
+            (let ok (host_sys_exec 17 tgt sel))
+            (put state 8 (if (== ok 1) 2 (if (< ok 0) 4 3))))))))
 
   (fn app_on_key ((state buf_i64) (ch i64) (scan i64)) void (sys write)
     (let nfns (get state 5))
@@ -64,14 +64,14 @@
       (do (if (> (get state 4) 0) (put state 4 (- (get state 4) 1))) (ret)))
     (if (== scan 2)
       (do (if (< (+ (get state 4) 1) nfns) (put state 4 (+ (get state 4) 1))) (ret)))
-    ; Edit Bank 2 source buffer!
-    (let blen (host_buf_byte 2 -1 -1))
+    ; Edit the open function.
+    (let blen (host_buf_byte 8 -1 -1))
     (if (== ch 8)
-      (do (if (> blen 0) (host_buf_byte 2 (- blen 1) -2)) (ret)))
+      (do (if (> blen 0) (host_buf_byte 8 (- blen 1) -2)) (ret)))
     (if (|| (== ch 13) (== ch 10))
-      (do (if (< blen 4090) (host_buf_byte 2 blen 10)) (ret)))
-    (if (&& (&& (>= ch 32) (< ch 127)) (< blen 4090))
-      (host_buf_byte 2 blen ch)))
+      (do (if (< blen 131071) (host_buf_byte 8 blen 10)) (ret)))
+    (if (&& (&& (>= ch 32) (< ch 127)) (< blen 131071))
+      (host_buf_byte 8 blen ch)))
 
   (fn app_on_mouse ((state buf_i64) (lx i64) (ly i64) (btn i64) (clicked i64)) void (sys write)
     (if (== clicked 0) (ret))
@@ -83,11 +83,20 @@
     (let bh (- ch 30))
     (let list_w 152)
 
-    ; [OS] / [KRN] target switch!
+    ; The app selector cycles through occupied slots, including custom apps.
     (if (pt_in lx ly cx cy 44 22)
       (do (put state 2 0) (put state 3 0) (put state 4 0) (unfold_selected state) (ret)))
     (if (pt_in lx ly (+ cx 48) cy 48 22)
-      (do (put state 2 1) (put state 3 0) (put state 4 0) (unfold_selected state) (ret)))
+      (do (put state 2 7) (put state 3 0) (put state 4 0) (unfold_selected state) (ret)))
+    (if (pt_in lx ly (+ cx 232) cy 100 22)
+      (do
+        (mut t (get state 2))
+        (if (== t 7) (set t 0))
+        (for (i 0 9)
+          (set t (+ 1 (% t 9)))
+          (if (&& (!= t 7) (> (host_sys_exec 14 t -1) 0))
+            (do (put state 2 t) (put state 3 0) (put state 4 0) (unfold_selected state) (ret))))
+        (ret)))
     ; [APPLY PATCH]
     (if (pt_in lx ly (+ cx 102) cy 124 22)
       (do (put state 7 1) (ret)))
@@ -101,9 +110,10 @@
           (do (put state 3 idx) (unfold_selected state))))))
 
   (fn status_text ((code i64)) cstr ()
-    (if (== code 1) "Unfolded from in-UEFI Chromatin AST!"
-      (if (== code 2) "Compiled x86_64 & hot-patched live!"
-        (if (== code 3) "Compile/unfold error (see Agent)" "Pick fn, edit, click [APPLY PATCH]"))))
+    (if (== code 1) "Unfolded from .KEX"
+      (if (== code 2) "Running new code"
+        (if (== code 3) "Error (see Agent)"
+          (if (== code 4) "Changed. Reselect fn" "Select a function")))))
 
   (fn app_render ((state buf_i64) (fb buf_u8) (stride i64) (fb_w i64) (fb_h i64)
                   (wx i64) (wy i64) (ww i64) (wh i64)) void (sys write)
@@ -117,13 +127,21 @@
     (let ch (- wh 12))
     (let tgt (get state 2))
 
-    ; Toolbar: [OS] [KRN] [APPLY PATCH] + Status
+    ; Toolbar
     (host_draw_button fb stride fb_w fb_h cx cy 44 22 "OS"
       (if (== tgt 0) 0x3D7A6E 0xDCE6DE) (if (== tgt 0) 0xFAF6EC 0x202F2B))
     (host_draw_button fb stride fb_w fb_h (+ cx 48) cy 48 22 "KRN"
-      (if (== tgt 1) 0x3D7A6E 0xDCE6DE) (if (== tgt 1) 0xFAF6EC 0x202F2B))
+      (if (== tgt 7) 0x3D7A6E 0xDCE6DE) (if (== tgt 7) 0xFAF6EC 0x202F2B))
     (host_draw_button fb stride fb_w fb_h (+ cx 102) cy 124 22 "APPLY PATCH" 0xD96B43 0xFAF6EC)
-    (host_draw_str fb stride fb_w fb_h (+ cx 234) (+ cy 3) (status_text (get state 8)) 0x202F2B -1)
+    (if (|| (== tgt 0) (== tgt 7))
+      (host_draw_button fb stride fb_w fb_h (+ cx 232) cy 100 22 "APPS >" 0xDCE6DE 0x202F2B)
+      (do
+        (host_draw_button fb stride fb_w fb_h (+ cx 232) cy 100 22 "         >" 0x3D7A6E 0xFAF6EC)
+        (host_sys_exec 14 tgt -2)
+        (for (i 0 (host_buf_byte 9 -1 -1))
+          (host_draw_char fb stride fb_w fb_h (+ cx (+ 242 (* i 8))) (+ cy 3)
+            (host_buf_byte 9 i -1) 0xFAF6EC -1))))
+    (host_draw_str fb stride fb_w fb_h (+ cx 340) (+ cy 3) (status_text (get state 8)) 0x202F2B -1)
 
     ; Left sidebar: Function list
     (let by (+ cy 28))
@@ -146,12 +164,12 @@
           (let is_s (== idx sel))
           (if is_s (host_fill_rect fb stride fb_w fb_h (+ cx 2) ry (- list_w 4) 16 0x3D7A6E))
           (let fg (if is_s 0xFAF6EC 0xF2ECE1))
-          (let nlen (host_buf_byte 3 -1 -1))
+          (let nlen (host_buf_byte 9 -1 -1))
           (let lim (if (< nlen 17) nlen 17))
           (for (c 0 lim)
-            (host_draw_char fb stride fb_w fb_h (+ cx (+ 6 (* c 8))) ry (host_buf_byte 3 c -1) fg -1)))))
+            (host_draw_char fb stride fb_w fb_h (+ cx (+ 6 (* c 8))) ry (host_buf_byte 9 c -1) fg -1)))))
 
-    ; Right pane: Live editable Karyon source (Bank 2)
+    ; Right pane: Live editable Karyon source (Bank 8)
     (let ex (+ cx (+ list_w 8)))
     (let ew (- (- cw list_w) 8))
     (host_fill_rect fb stride fb_w fb_h ex by ew bh 0x1A2623)
@@ -160,12 +178,12 @@
     (mut cols (/ (- ew 12) 8))
     (if (< cols 10) (set cols 10))
     (let max_erows (/ (- bh 10) 16))
-    (let blen (host_buf_byte 2 -1 -1))
+    (let blen (host_buf_byte 8 -1 -1))
     (mut col 0)
     (mut row 0)
     (mut bi 0)
     (while (&& (< bi blen) (< row max_erows))
-      (let ch (host_buf_byte 2 bi -1))
+      (let ch (host_buf_byte 8 bi -1))
       (set bi (+ bi 1))
       (if (== ch 13) (continue))
       (if (== ch 10)

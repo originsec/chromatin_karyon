@@ -1,25 +1,35 @@
 #!/usr/bin/env python3
-"""
-mk_esp.py — Pure-Python Bootable FAT32 UEFI System Partition (ESP) Image Builder.
-
-Builds an MBR-partitioned 36 MB FAT32 disk image (type 0xEF EFI System Partition)
-containing:
-  \\EFI\\BOOT\\BOOTX64.EFI
-  \\EFI\\KARYON\\GOOD.EFI
-Zero external tools required; boots cleanly under OVMF/EDK2 and real UEFI firmware.
-"""
+"""Build a FAT32 ESP containing BOOTX64.EFI and seven KEX executables."""
 
 from __future__ import annotations
 
 import argparse
+import mmap
 import struct
 from pathlib import Path
 
+from kex import esp_files
+
+MODULES = ("kernel", "desktop", "calc", "shader", "astview", "agent", "editor")
 SECTOR = 512
 SPC = 1  # 1 sector per cluster (512 bytes) -> simple, >65525 clusters -> valid FAT32!
 PART_START_LBA = 2048
 PART_SECTORS = 70000  # ~35 MB (> 65525 clusters for spec-compliant FAT32)
 TOTAL_SECTORS = PART_START_LBA + PART_SECTORS
+
+
+def working_image(build: Path) -> Path:
+    """Never boot over, replace or silently discard a pre-KEX working disk."""
+    path = build / "esp.img"
+    alternate = build / "esp-kex.img"
+    if alternate.exists():
+        return alternate
+    if path.is_file() and path.stat().st_size >= TOTAL_SECTORS * SECTOR:
+        with path.open("rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as disk:
+            if any(name.endswith(".KRN") for name in esp_files(disk)):
+                print(f"Leaving the earlier source-based disk at {path}. Using {alternate}.")
+                return alternate
+    return path
 
 
 def _dos83(name: str) -> bytes:
@@ -50,13 +60,7 @@ def _dirent(name83: bytes, attr: int, first_cluster: int, size: int) -> bytes:
     )
 
 
-def build_esp_image(
-    bootx64: Path,
-    good_efi: Path | None,
-    out_img: Path,
-    calc_efi: Path | None = None,
-    extra_karyon_files: dict[str, Path] | None = None,
-) -> None:
+def build_esp_image(bootx64: Path, module_dir: Path, out_img: Path) -> None:
     reserved_sectors = 32
     num_fats = 2
     # Compute FAT size in sectors
@@ -135,6 +139,8 @@ def build_esp_image(
     def alloc_chain(data: bytes) -> int:
         n_cl = max(1, (len(data) + SPC * SECTOR - 1) // (SPC * SECTOR))
         first = next_cluster[0]
+        if first + n_cl > data_sectors + 2:
+            raise ValueError("KaryonOS files exceed FAT32 volume capacity")
         next_cluster[0] += n_cl
         for i in range(n_cl):
             c = first + i
@@ -157,21 +163,13 @@ def build_esp_image(
 
     boot_data = bootx64.read_bytes()
     boot_file_cl = alloc_chain(boot_data)
-    good_data = good_efi.read_bytes() if (good_efi and good_efi.exists()) else b""
-    calc_entries: list[bytes] = []
-    if good_data:
-        good_file_cl = alloc_chain(good_data)
-        calc_entries.append(_dirent(_dos83("GOOD.EFI"), 0x20, good_file_cl, len(good_data)))
-    if calc_efi and calc_efi.exists():
-        calc_data = calc_efi.read_bytes()
-        calc_file_cl = alloc_chain(calc_data)
-        calc_entries.append(_dirent(_dos83("CALC.EFI"), 0x20, calc_file_cl, len(calc_data)))
-    if extra_karyon_files:
-        for dos_name, fpath in extra_karyon_files.items():
-            if fpath and fpath.exists():
-                fdata = fpath.read_bytes()
-                fcl = alloc_chain(fdata)
-                calc_entries.append(_dirent(_dos83(dos_name), 0x20, fcl, len(fdata)))
+    executables: list[bytes] = []
+    for stem in MODULES:
+        filename = stem.upper() + ".KEX"
+        data = (module_dir / filename).read_bytes()
+        if not data.startswith(b"KEX\x01"):
+            raise ValueError(f"Invalid Karyon executable: {filename}")
+        executables.append(_dirent(_dos83(filename), 0x20, alloc_chain(data), len(data)))
 
     # Populate directory entries
     def write_dir(cl: int, entries: list[bytes]) -> None:
@@ -198,7 +196,7 @@ def build_esp_image(
     write_dir(krn_cl, [
         _dirent(b".          ", 0x10, krn_cl, 0),
         _dirent(b"..         ", 0x10, efi_cl, 0),
-        *calc_entries,
+        *executables,
     ])
 
     # Write both FAT copies
@@ -209,17 +207,16 @@ def build_esp_image(
 
     out_img.parent.mkdir(parents=True, exist_ok=True)
     out_img.write_bytes(img)
-    print(f"Built bootable FAT32 ESP image: {out_img} ({len(img) // (1024*1024)} MB, "
-          f"BOOTX64.EFI={len(boot_data)}B, GOOD.EFI={len(good_data)}B)")
+    print(f"Built {out_img} with BOOTX64.EFI and {len(executables)} self-carrying KEX modules.")
 
 
 def main() -> None:
     ap = argparse.ArgumentParser(description="Build bootable FAT32 UEFI ESP disk image")
     ap.add_argument("--boot", type=Path, default=Path(__file__).parent / "build" / "BOOTX64.EFI")
-    ap.add_argument("--good", type=Path, default=Path(__file__).parent / "build" / "GOOD.EFI")
-    ap.add_argument("-o", "--out", type=Path, default=Path(__file__).parent / "build" / "esp.img")
+    ap.add_argument("--modules", type=Path, default=Path(__file__).parent / "build")
+    ap.add_argument("-o", "--out", type=Path)
     args = ap.parse_args()
-    build_esp_image(args.boot, args.good, args.out)
+    build_esp_image(args.boot, args.modules, args.out or working_image(Path(__file__).parent / "build"))
 
 
 if __name__ == "__main__":

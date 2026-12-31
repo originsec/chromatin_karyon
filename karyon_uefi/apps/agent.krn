@@ -248,24 +248,24 @@
           ; Dispatch tool op!
           (if (== (host_buf_cstr 7 3 0 "inspect_os") 1)
             (do
-              (log_push_cstr state "  [agent.krn] inspect_os" 0x8ED1B9)
+              (log_push_cstr state "  [agent.kex] inspect_os" 0x8ED1B9)
               (host_sys_exec 2 0 0)
               (append_tool_result "inspect_os"))
             (if (== (host_buf_cstr 7 3 0 "inspect_kernel") 1)
               (do
-                (log_push_cstr state "  [agent.krn] inspect_kernel" 0x8ED1B9)
+                (log_push_cstr state "  [agent.kex] inspect_kernel" 0x8ED1B9)
                 (host_sys_exec 5 0 0)
                 (append_tool_result "inspect_kernel"))
               (if (== (host_buf_cstr 7 3 0 "unfold_os") 1)
                 (do
                   (parse_word_b0 tp lend 3)
-                  (log_push_cstr state "  [agent.krn] unfold_os" 0x8ED1B9)
+                  (log_push_cstr state "  [agent.kex] unfold_os" 0x8ED1B9)
                   (if (== (host_sys_exec 3 0 0) 0) (set any_err 1))
                   (append_tool_result "unfold_os"))
                 (if (== (host_buf_cstr 7 3 0 "unfold_kernel") 1)
                   (do
                     (parse_word_b0 tp lend 3)
-                    (log_push_cstr state "  [agent.krn] unfold_kernel" 0x8ED1B9)
+                    (log_push_cstr state "  [agent.kex] unfold_kernel" 0x8ED1B9)
                     (if (== (host_sys_exec 6 0 0) 0) (set any_err 1))
                     (append_tool_result "unfold_kernel"))
                   (if (== (host_buf_cstr 7 3 0 "patch_os") 1)
@@ -289,14 +289,14 @@
                       (if (== (host_buf_cstr 7 3 0 "inspect_app") 1)
                         (do
                           (parse_word_b0 tp lend 3)
-                          (log_push_cstr state "  [agent.krn] inspect_app" 0x8ED1B9)
+                          (log_push_cstr state "  [agent.kex] inspect_app" 0x8ED1B9)
                           (if (== (host_sys_exec 8 0 0) 0) (set any_err 1))
                           (append_tool_result "inspect_app"))
                         (if (== (host_buf_cstr 7 3 0 "unfold_app") 1)
                           (do
                             (set tp (parse_word_b0 tp lend 3))
                             (parse_word_b0 tp lend 4)
-                            (log_push_cstr state "  [agent.krn] unfold_app" 0x8ED1B9)
+                            (log_push_cstr state "  [agent.kex] unfold_app" 0x8ED1B9)
                             (if (== (host_sys_exec 9 0 0) 0) (set any_err 1))
                             (append_tool_result "unfold_app"))
                           (if (== (host_buf_cstr 7 3 0 "patch_app") 1)
@@ -377,8 +377,8 @@
     (put state 4 0)
     (put state 5 0)
     (put state 6 0)
-    (log_push_cstr state "KaryonOS Pure-Karyon Agent (agent.krn)!" 0x8ED1B9)
-    (log_push_cstr state "Kernel, Desktop, Agent & Editor run in .krn" 0xA8C8BE)
+    (log_push_cstr state "KaryonOS Agent (agent.kex)" 0x8ED1B9)
+    (log_push_cstr state "Each .KEX carries its own source." 0xA8C8BE)
     (log_push_cstr state " - live-patch kernel, desktop, agent, apps" 0xE2A84B)
     (log_push_cstr state " - inspect [KRN]/[AGNT] live in AST Viewer!" 0xE2A84B))
 

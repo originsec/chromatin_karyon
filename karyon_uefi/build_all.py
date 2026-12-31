@@ -40,9 +40,9 @@ def main() -> None:
 
     sup_obj = build_dir / "supervisor.obj"
     boot_efi = build_dir / "BOOTX64.EFI"
-    esp_img = build_dir / "esp.img"
+    esp_img = mk_esp.working_image(build_dir)
 
-    print("[1/3] Compiling UEFI supervisor and in-guest compiler -> build/BOOTX64.EFI...")
+    print("[1/3] Compiling the UEFI supervisor and Karyon compiler...")
     subprocess.run(
         [
             zig, "cc", "-target", "x86_64-uefi", "-ffreestanding",
@@ -51,7 +51,6 @@ def main() -> None:
         ],
         check=True,
     )
-    print("[2/3] Linking build/BOOTX64.EFI...")
     subprocess.run(
         [
             lld, "-flavor", "link", "/subsystem:efi_application", "/entry:EfiMain", "/timestamp:0",
@@ -60,22 +59,23 @@ def main() -> None:
         check=True,
     )
 
-    print("[3/3] Packing bootable FAT32 UEFI ESP -> build/esp.img (with self-hosted .KRN sources)...")
-    mk_esp.build_esp_image(
-        boot_efi,
-        None,
-        esp_img,
-        extra_karyon_files={
-            "KERNEL.KRN": _HERE / "kernel.krn",
-            "DESKTOP.KRN": _HERE / "desktop.krn",
-            "CALC.KRN": _HERE / "apps" / "calc.krn",
-            "SHADER.KRN": _HERE / "apps" / "shader.krn",
-            "ASTVIEW.KRN": _HERE / "apps" / "astview.krn",
-            "AGENT.KRN": _HERE / "apps" / "agent.krn",
-            "EDITOR.KRN": _HERE / "apps" / "editor.krn",
-        },
+    print("[2/3] Compiling and checking native Karyon executables...", flush=True)
+    packer = build_dir / ("kex_pack.exe" if os.name == "nt" else "kex_pack")
+    subprocess.run(
+        [zig, "cc", "-std=c11", "-O2", str(_HERE / "kex_pack.c"), "-o", str(packer)],
+        check=True,
     )
-    print("Done! Run `python run_qemu.py` (or `python run_qemu.py --no-bridge` for offline mode).")
+    for name in mk_esp.MODULES:
+        kind = name if name in ("desktop", "kernel") else "app"
+        base = (_HERE / "apps") if kind == "app" else _HERE
+        subprocess.run(
+            [str(packer), kind, str(base / f"{name}.krn"), str(build_dir / f"{name.upper()}.KEX")],
+            check=True,
+        )
+
+    print("[3/3] Packing the FAT32 system partition...")
+    mk_esp.build_esp_image(boot_efi, build_dir, esp_img)
+    print("Run python3 run_qemu.py --no-bridge for the offline desktop.")
 
 
 if __name__ == "__main__":

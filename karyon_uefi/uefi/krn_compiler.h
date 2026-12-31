@@ -17,6 +17,7 @@
 #include <stddef.h>
 #include "cartridge_abi.h"
 #include "sha256_min.h"
+#include "kex_format.h"
 
 /* -------------------------------------------------------------------------
  * Configuration Limits (statically bounded, zero heap fragmentation)
@@ -123,7 +124,7 @@ typedef struct {
     int      nparams;
     KrnType  ret;
     uint32_t effs;
-    void    *addr;
+    uint32_t host_slot;
 } KrnExtern;
 
 typedef struct {
@@ -141,7 +142,7 @@ typedef struct {
     uint16_t first_tid;
     uint16_t num_tids;
     uint8_t  max_depth;
-    char     sha256_hex[65];
+    uint8_t  calls[16], host_calls[8];
     char     sig_str[160];
 } KrnFnInfo;
 
@@ -167,7 +168,12 @@ typedef struct {
     int      has_cont_target;
 } KrnLoopCtx;
 
-/* Compiled self-contained Karyon module in executable UEFI RAM */
+typedef struct KrncMemOps KrncMemOps;
+_Static_assert(sizeof(KrnTraceNode) == 48, "KEX trace node");
+_Static_assert(KRNC_MAX_FNS <= 128, "KEX call graph bitset size");
+
+/* A loaded module contains its runtime and index. Read source from .ast only
+ * on demand. pending owns the edited file during the probation period. */
 typedef struct {
     int             valid;
     uint64_t        kind;          /* KRN_KIND_DESKTOP or KRN_KIND_APP */
@@ -177,10 +183,17 @@ typedef struct {
     size_t          exec_cap;
     size_t          code_bytes;
     size_t          rodata_bytes;
-    char           *src_buf;       /* canonical Karyon .krn source */
-    size_t          src_len;
+    KexHeader        header;
+    KexIndex         index;
+    KexReader        file;
+    const KrncMemOps *mem;
+    uint8_t         *pending;
+    char             stem[9];
+    size_t           ast_offset;
+    KexReloc        *relocs;        /* temporary during compilation only */
+    uint32_t         reloc_count;
     int             num_fns;
-    KrnFnInfo       fns[KRNC_MAX_FNS];
+    KexFunction     fns[KRNC_MAX_FNS];
     int             num_trace_nodes;
     uint8_t         max_mod_depth;
     KrnTraceNode    trace_nodes[KRNC_MAX_TRACE_NODES];
@@ -196,12 +209,12 @@ typedef void  (*KrncFreeExecFn)(void *ptr, size_t bytes);
 typedef void *(*KrncAllocDataFn)(size_t bytes);
 typedef void  (*KrncFreeDataFn)(void *ptr);
 
-typedef struct {
+struct KrncMemOps {
     KrncAllocExecFn alloc_exec;
     KrncFreeExecFn  free_exec;
     KrncAllocDataFn alloc_data;
     KrncFreeDataFn  free_data;
-} KrncMemOps;
+};
 
 /* -------------------------------------------------------------------------
  * Freestanding String / Formatting Helpers
@@ -216,12 +229,6 @@ static int krnc_streq(const char *a, const char *b) {
     if (!a || !b) return 0;
     while (*a && *b) { if (*a != *b) return 0; a++; b++; }
     return *a == *b;
-}
-
-static int krnc_streq_n(const char *a, size_t alen, const char *b) {
-    size_t i = 0;
-    while (i < alen && b[i]) { if (a[i] != b[i]) return 0; i++; }
-    return (i == alen && b[i] == 0);
 }
 
 static void krnc_memcpy(void *dst, const void *src, size_t n) {
@@ -310,8 +317,6 @@ typedef struct {
     char           str_arena[128 * 1024];
     uint32_t       str_used;
 
-    HostApi       *host;
-    int64_t       *fuel_ptr;
     KrnModule     *out_mod;
     uint16_t       cur_parent_tid;
     uint8_t        cur_ast_depth;
@@ -621,26 +626,37 @@ static void patch_rel32_here(KrncCtx *c, uint32_t disp_off) {
     patch_i32(c, disp_off, rel);
 }
 
-/* Emit string literal into module rodata and return its runtime pointer */
-static const char *em_rodata_str(KrncCtx *c, const char *s, size_t len) {
+/* Literal addresses are assigned by the loader, after allocating .rodata. */
+static uint32_t em_rodata_str(KrncCtx *c, const char *s, size_t len) {
     if (c->rodata_len + len + 1 > c->rodata_cap) {
         krnc_err(c, 0, "rodata buffer full");
-        return "";
+        return 0;
     }
     char *dst = (char *)(c->rodata + c->rodata_len);
     krnc_memcpy(dst, s, len);
     dst[len] = 0;
+    uint32_t off = (uint32_t)c->rodata_len;
     c->rodata_len += len + 1;
-    return dst;
+    return off;
 }
 
 /* Common x86_64 instructions */
 static void em_mov_rax_imm64(KrncCtx *c, uint64_t v) { em_u8(c, 0x48); em_u8(c, 0xB8); em_u64(c, v); }
 static void em_mov_rcx_imm64(KrncCtx *c, uint64_t v) { em_u8(c, 0x48); em_u8(c, 0xB9); em_u64(c, v); }
 static void em_mov_rdx_imm64(KrncCtx *c, uint64_t v) { em_u8(c, 0x48); em_u8(c, 0xBA); em_u64(c, v); }
-static void em_mov_r8_imm64(KrncCtx *c, uint64_t v)  { em_u8(c, 0x49); em_u8(c, 0xB8); em_u64(c, v); }
-static void em_mov_r10_imm64(KrncCtx *c, uint64_t v) { em_u8(c, 0x49); em_u8(c, 0xBA); em_u64(c, v); }
-static void em_mov_r11_imm64(KrncCtx *c, uint64_t v) { em_u8(c, 0x49); em_u8(c, 0xBB); em_u64(c, v); }
+/* Every non-relative address is a zero placeholder in the executable.
+ * Code offsets, trace slots, and HostApi ordinals survive changes of address. */
+static void em_address(KrncCtx *c, unsigned reg, uint16_t kind, uint32_t target) {
+    KrnModule *m = c->out_mod;
+    if (m->reloc_count >= KEX_MAX_RELOCS || target > 65535) {
+        krnc_err(c, 0, "Too many relocations or invalid target");
+        return;
+    }
+    em_u8(c, reg >= 8 ? 0x49 : 0x48);
+    em_u8(c, (uint8_t)(0xB8 | (reg & 7)));
+    m->relocs[m->reloc_count++] = (KexReloc){(uint32_t)c->code_len, kind, (uint16_t)target};
+    em_u64(c, 0);
+}
 static void em_push_rax(KrncCtx *c) { em_u8(c, 0x50); }
 static void em_pop_rax(KrncCtx *c)  { em_u8(c, 0x58); }
 static void em_pop_rcx(KrncCtx *c)  { em_u8(c, 0x59); }
@@ -720,30 +736,29 @@ static int krnc_add_trace_node(KrncCtx *c, int nid, uint8_t kind, const char *ov
 /* Emit lock-free inline x86_64 AST execution telemetry (preserves rax, xmm0, rcx, rdx, r8, r9, rbx!) */
 static void em_trace_hit(KrncCtx *c, int tid, int record_rax) {
     if (tid < 0 || !c->out_mod || c->in_contract) return;
-    KrnTraceStat *st = &c->out_mod->trace_stats[tid];
     /* mov r10, &trace_stats[tid]; inc qword [r10] */
-    em_mov_r10_imm64(c, (uint64_t)(uintptr_t)st);
+    em_address(c, 10, KEX_STAT, (uint32_t)tid);
     em_u8(c, 0x49); em_u8(c, 0xFF); em_u8(c, 0x02); /* inc qword ptr [r10] */
-    if (c->host && c->host->trace_frame_ptr) {
-        em_mov_r11_imm64(c, (uint64_t)(uintptr_t)c->host->trace_frame_ptr);
+    {
+        em_address(c, 11, KEX_HOST, KEX_HOST_SLOT(trace_frame_ptr));
         em_u8(c, 0x4D); em_u8(c, 0x8B); em_u8(c, 0x1B);             /* mov r11, [r11] */
         em_u8(c, 0x4D); em_u8(c, 0x89); em_u8(c, 0x5A); em_u8(c, 8); /* mov [r10+8], r11 */
     }
     if (record_rax) {
         em_u8(c, 0x49); em_u8(c, 0x89); em_u8(c, 0x42); em_u8(c, 16); /* mov [r10+16], rax */
     }
-    if (c->host && c->host->trace_input_ptr && c->host->trace_frame_ptr) {
-        em_mov_r11_imm64(c, (uint64_t)(uintptr_t)c->host->trace_input_ptr);
+    {
+        em_address(c, 11, KEX_HOST, KEX_HOST_SLOT(trace_input_ptr));
         em_u8(c, 0x49); em_u8(c, 0x83); em_u8(c, 0x3B); em_u8(c, 0x00); /* cmp qword ptr [r11], 0 */
         uint32_t j_skip = em_jz_rel32(c);
         /* Input event active! Update last_input_frame AND push into live trace_ring! */
-        em_mov_r11_imm64(c, (uint64_t)(uintptr_t)c->host->trace_frame_ptr);
+        em_address(c, 11, KEX_HOST, KEX_HOST_SLOT(trace_frame_ptr));
         em_u8(c, 0x4D); em_u8(c, 0x8B); em_u8(c, 0x1B);              /* mov r11, [r11] */
         em_u8(c, 0x4D); em_u8(c, 0x89); em_u8(c, 0x5A); em_u8(c, 24); /* mov [r10+24], r11 */
         /* Push (tid, frame=r11, val=record_rax?rax:0) to ring */
         em_u8(c, 0x51); /* push rcx */
         em_u8(c, 0x52); /* push rdx */
-        em_mov_r10_imm64(c, (uint64_t)(uintptr_t)&c->out_mod->trace_ring);
+        em_address(c, 10, KEX_RING, 0);
         em_u8(c, 0x49); em_u8(c, 0x8B); em_u8(c, 0x0A);              /* mov rcx, [r10] (head) */
         em_u8(c, 0x48); em_u8(c, 0x8D); em_u8(c, 0x51); em_u8(c, 1); /* lea rdx, [rcx+1] */
         em_u8(c, 0x49); em_u8(c, 0x89); em_u8(c, 0x12);              /* mov [r10], rdx */
@@ -766,14 +781,13 @@ static void em_trace_hit(KrncCtx *c, int tid, int record_rax) {
 
 /* Watchdog fuel check emitted on loop back-edges: if (--(*fuel_ptr) <= 0) host->on_timeout(); */
 static void em_fuel_check(KrncCtx *c) {
-    if (!c->fuel_ptr || !c->host || !c->host->on_timeout) return;
-    em_mov_rax_imm64(c, (uint64_t)(uintptr_t)c->fuel_ptr);
+    em_address(c, 0, KEX_FUEL, 0);
     /* dec qword ptr [rax]: 48 FF 08 */
     em_u8(c, 0x48); em_u8(c, 0xFF); em_u8(c, 0x08);
     /* jg ok (0F 8F disp32) */
     em_u8(c, 0x0F); em_u8(c, 0x8F);
     uint32_t j_ok = (uint32_t)c->code_len; em_i32(c, 0);
-    em_mov_r10_imm64(c, (uint64_t)(uintptr_t)c->host->on_timeout);
+    em_address(c, 10, KEX_HOST, KEX_HOST_SLOT(on_timeout));
     em_call_r10_aligned(c);
     patch_rel32_here(c, j_ok);
 }
@@ -781,43 +795,42 @@ static void em_fuel_check(KrncCtx *c) {
 /* -------------------------------------------------------------------------
  * Built-in HostApi Symbol Resolution for `(extern ...)`
  * ------------------------------------------------------------------------- */
-static void *krnc_resolve_host_sym(HostApi *h, const char *sym) {
-    if (!h) return NULL;
-    if (krnc_streq(sym, "host_stat"))        return (void *)h->get_stat;
-    if (krnc_streq(sym, "host_merkle_char")) return (void *)h->get_merkle_char;
-    if (krnc_streq(sym, "host_open_tool"))   return (void *)h->open_tool;
-    if (krnc_streq(sym, "host_time_ms"))     return (void *)h->time_ms;
-    if (krnc_streq(sym, "host_glyph_row"))   return (void *)h->glyph_row;
-    if (krnc_streq(sym, "host_reboot"))      return (void *)h->reboot;
-    if (krnc_streq(sym, "host_shutdown"))    return (void *)h->shutdown;
-    if (krnc_streq(sym, "host_log_str"))     return (void *)h->log_str;
-    if (krnc_streq(sym, "host_log_i64"))     return (void *)h->log_i64;
-    if (krnc_streq(sym, "host_log_f64"))     return (void *)h->log_f64;
-    if (krnc_streq(sym, "host_calloc"))      return (void *)h->calloc_fn;
-    if (krnc_streq(sym, "host_free"))        return (void *)h->free_fn;
-    if (krnc_streq(sym, "host_fill_rect"))   return (void *)h->fill_rect;
-    if (krnc_streq(sym, "host_draw_rect"))   return (void *)h->draw_rect;
-    if (krnc_streq(sym, "host_draw_line"))   return (void *)h->draw_line;
-    if (krnc_streq(sym, "host_fill_circle")) return (void *)h->fill_circle;
-    if (krnc_streq(sym, "host_draw_char"))   return (void *)h->draw_char;
-    if (krnc_streq(sym, "host_draw_str"))    return (void *)h->draw_str;
-    if (krnc_streq(sym, "host_draw_int"))    return (void *)h->draw_int;
-    if (krnc_streq(sym, "host_draw_button")) return (void *)h->draw_button;
-    if (krnc_streq(sym, "host_ast_info"))       return (void *)h->ast_info;
-    if (krnc_streq(sym, "host_draw_ast_str"))   return (void *)h->draw_ast_str;
-    if (krnc_streq(sym, "hal_set_clip"))        return (void *)h->hal_set_clip;
-    if (krnc_streq(sym, "hal_run_desktop"))     return (void *)h->hal_run_desktop;
-    if (krnc_streq(sym, "hal_wm_tile_rect"))    return (void *)h->hal_wm_tile_rect;
-    if (krnc_streq(sym, "hal_theme_color"))     return (void *)h->hal_theme_color;
-    if (krnc_streq(sym, "hal_render_win_body")) return (void *)h->hal_render_win_body;
-    if (krnc_streq(sym, "hal_draw_win_title"))  return (void *)h->hal_draw_win_title;
-    if (krnc_streq(sym, "hal_dispatch_mouse"))  return (void *)h->hal_dispatch_mouse;
-    if (krnc_streq(sym, "hal_dispatch_key"))    return (void *)h->hal_dispatch_key;
-    if (krnc_streq(sym, "hal_fault_hud"))       return (void *)h->hal_fault_hud;
-    if (krnc_streq(sym, "host_buf_byte"))       return (void *)h->buf_byte;
-    if (krnc_streq(sym, "host_buf_cstr"))       return (void *)h->buf_cstr;
-    if (krnc_streq(sym, "host_sys_exec"))       return (void *)h->sys_exec;
-    return NULL;
+static uint32_t krnc_host_slot(const char *sym) {
+    if (krnc_streq(sym, "host_stat"))        return KEX_HOST_SLOT(get_stat);
+    if (krnc_streq(sym, "host_merkle_char")) return KEX_HOST_SLOT(get_merkle_char);
+    if (krnc_streq(sym, "host_open_tool"))   return KEX_HOST_SLOT(open_tool);
+    if (krnc_streq(sym, "host_time_ms"))     return KEX_HOST_SLOT(time_ms);
+    if (krnc_streq(sym, "host_glyph_row"))   return KEX_HOST_SLOT(glyph_row);
+    if (krnc_streq(sym, "host_reboot"))      return KEX_HOST_SLOT(reboot);
+    if (krnc_streq(sym, "host_shutdown"))    return KEX_HOST_SLOT(shutdown);
+    if (krnc_streq(sym, "host_log_str"))     return KEX_HOST_SLOT(log_str);
+    if (krnc_streq(sym, "host_log_i64"))     return KEX_HOST_SLOT(log_i64);
+    if (krnc_streq(sym, "host_log_f64"))     return KEX_HOST_SLOT(log_f64);
+    if (krnc_streq(sym, "host_calloc"))      return KEX_HOST_SLOT(calloc_fn);
+    if (krnc_streq(sym, "host_free"))        return KEX_HOST_SLOT(free_fn);
+    if (krnc_streq(sym, "host_fill_rect"))   return KEX_HOST_SLOT(fill_rect);
+    if (krnc_streq(sym, "host_draw_rect"))   return KEX_HOST_SLOT(draw_rect);
+    if (krnc_streq(sym, "host_draw_line"))   return KEX_HOST_SLOT(draw_line);
+    if (krnc_streq(sym, "host_fill_circle")) return KEX_HOST_SLOT(fill_circle);
+    if (krnc_streq(sym, "host_draw_char"))   return KEX_HOST_SLOT(draw_char);
+    if (krnc_streq(sym, "host_draw_str"))    return KEX_HOST_SLOT(draw_str);
+    if (krnc_streq(sym, "host_draw_int"))    return KEX_HOST_SLOT(draw_int);
+    if (krnc_streq(sym, "host_draw_button")) return KEX_HOST_SLOT(draw_button);
+    if (krnc_streq(sym, "host_ast_info"))       return KEX_HOST_SLOT(ast_info);
+    if (krnc_streq(sym, "host_draw_ast_str"))   return KEX_HOST_SLOT(draw_ast_str);
+    if (krnc_streq(sym, "hal_set_clip"))        return KEX_HOST_SLOT(hal_set_clip);
+    if (krnc_streq(sym, "hal_run_desktop"))     return KEX_HOST_SLOT(hal_run_desktop);
+    if (krnc_streq(sym, "hal_wm_tile_rect"))    return KEX_HOST_SLOT(hal_wm_tile_rect);
+    if (krnc_streq(sym, "hal_theme_color"))     return KEX_HOST_SLOT(hal_theme_color);
+    if (krnc_streq(sym, "hal_render_win_body")) return KEX_HOST_SLOT(hal_render_win_body);
+    if (krnc_streq(sym, "hal_draw_win_title"))  return KEX_HOST_SLOT(hal_draw_win_title);
+    if (krnc_streq(sym, "hal_dispatch_mouse"))  return KEX_HOST_SLOT(hal_dispatch_mouse);
+    if (krnc_streq(sym, "hal_dispatch_key"))    return KEX_HOST_SLOT(hal_dispatch_key);
+    if (krnc_streq(sym, "hal_fault_hud"))       return KEX_HOST_SLOT(hal_fault_hud);
+    if (krnc_streq(sym, "host_buf_byte"))       return KEX_HOST_SLOT(buf_byte);
+    if (krnc_streq(sym, "host_buf_cstr"))       return KEX_HOST_SLOT(buf_cstr);
+    if (krnc_streq(sym, "host_sys_exec"))       return KEX_HOST_SLOT(sys_exec);
+    return 0;
 }
 
 static int krnc_find_local(KrncCtx *c, const char *name) {
@@ -873,18 +886,18 @@ static void krnc_emit_contract_check(KrncCtx *c, const char *kind, int cond_nid)
     if (ct != KT_BOOL) { krnc_err(c, line, "Contract expression must return bool"); return; }
     em_test_rax_rax(c);
     uint32_t j_ok = em_jnz_rel32(c);
-    if (c->host && c->host->on_contract_trap) {
-        const char *k_s = em_rodata_str(c, kind, krnc_strlen(kind));
-        const char *f_s = em_rodata_str(c, c->fns[c->cur_fn].name, krnc_strlen(c->fns[c->cur_fn].name));
+    {
+        uint32_t k_s = em_rodata_str(c, kind, krnc_strlen(kind));
+        uint32_t f_s = em_rodata_str(c, c->fns[c->cur_fn].name, krnc_strlen(c->fns[c->cur_fn].name));
         uint32_t s0 = c->nodes[cond_nid].src_off;
         uint32_t s1 = c->nodes[cond_nid].src_end;
         size_t slen = (s1 > s0 && s1 <= c->src_len) ? (s1 - s0) : 0;
         if (slen > 80) slen = 80;
-        const char *e_s = em_rodata_str(c, c->src + s0, slen);
-        em_mov_rcx_imm64(c, (uint64_t)(uintptr_t)k_s);
-        em_mov_rdx_imm64(c, (uint64_t)(uintptr_t)f_s);
-        em_mov_r8_imm64(c, (uint64_t)(uintptr_t)e_s);
-        em_mov_r10_imm64(c, (uint64_t)(uintptr_t)c->host->on_contract_trap);
+        uint32_t e_s = em_rodata_str(c, c->src + s0, slen);
+        em_address(c, 1, KEX_RODATA, k_s);
+        em_address(c, 2, KEX_RODATA, f_s);
+        em_address(c, 8, KEX_RODATA, e_s);
+        em_address(c, 10, KEX_HOST, KEX_HOST_SLOT(on_contract_trap));
         em_call_r10_aligned(c);
     }
     patch_rel32_here(c, j_ok);
@@ -893,7 +906,7 @@ static void krnc_emit_contract_check(KrncCtx *c, const char *kind, int cond_nid)
 /* Emit a call with N arguments to either an internal fn (fn_idx >= 0) or external C ptr */
 static KrnType krnc_emit_call(KrncCtx *c, int list_id, const char *callee,
                               const KrnType *ptypes, int nparams, KrnType ret_t,
-                              uint32_t effs, int fn_idx, void *ext_addr) {
+                              uint32_t effs, int fn_idx, uint32_t host_slot) {
     int line = c->nodes[list_id].line;
     krnc_check_eff(c, effs, line, callee);
     int nargs = krnc_list_len(c, list_id) - 1;
@@ -949,16 +962,18 @@ static KrnType krnc_emit_call(KrncCtx *c, int list_id, const char *callee,
     }
 
     if (fn_idx >= 0) {
+        c->fns[c->cur_fn].calls[fn_idx / 8] |= (uint8_t)(1u << (fn_idx % 8));
         /* call rel32 (patched after all functions are emitted) */
         em_u8(c, 0xE8);
         if (c->nfixups < KRNC_MAX_FIXUPS) {
             c->fixups[c->nfixups].patch_off = (uint32_t)c->code_len;
             c->fixups[c->nfixups].fn_idx = fn_idx;
             c->nfixups++;
-        }
+        } else krnc_err(c, line, "Too many internal calls");
         em_i32(c, 0);
     } else {
-        em_mov_r10_imm64(c, (uint64_t)(uintptr_t)ext_addr);
+        c->fns[c->cur_fn].host_calls[host_slot / 8] |= (uint8_t)(1u << (host_slot % 8));
+        em_address(c, 10, KEX_HOST, host_slot);
         em_u8(c, 0x41); em_u8(c, 0xFF); em_u8(c, 0xD2); /* call r10 */
     }
 
@@ -987,8 +1002,8 @@ static KrnType krnc_emit_expr(KrncCtx *c, int nid) {
         return KT_F64;
     }
     if (n->kind == KN_STR) {
-        const char *p = em_rodata_str(c, c->str_arena + n->str_off, n->str_len);
-        em_mov_rax_imm64(c, (uint64_t)(uintptr_t)p);
+        uint32_t p = em_rodata_str(c, c->str_arena + n->str_off, n->str_len);
+        em_address(c, 0, KEX_RODATA, p);
         return KT_CSTR;
     }
     if (n->kind == KN_SYM) {
@@ -1491,7 +1506,7 @@ static KrnType krnc_emit_expr(KrncCtx *c, int nid) {
         if (c->had_err || nt != KT_I64) { krnc_err(c, line, "new_* length must be i64"); return KT_ERR; }
         em_u8(c, 0x48); em_u8(c, 0x89); em_u8(c, 0xC1); /* mov rcx, rax */
         em_mov_rdx_imm64(c, krnc_streq(op, "new_u8") ? 1ULL : 8ULL);
-        em_mov_r10_imm64(c, (uint64_t)(uintptr_t)c->host->calloc_fn);
+        em_address(c, 10, KEX_HOST, KEX_HOST_SLOT(calloc_fn));
         em_call_r10_aligned(c);
         return krnc_streq(op, "new_u8") ? KT_BUF_U8 : (krnc_streq(op, "new_i64") ? KT_BUF_I64 : KT_BUF_F64);
     }
@@ -1501,7 +1516,7 @@ static KrnType krnc_emit_expr(KrncCtx *c, int nid) {
         if (len != 2) { krnc_err(c, line, "free expects 1 arg"); return KT_ERR; }
         krnc_emit_expr(c, krnc_list_nth(c, nid, 1));
         em_u8(c, 0x48); em_u8(c, 0x89); em_u8(c, 0xC1);
-        em_mov_r10_imm64(c, (uint64_t)(uintptr_t)c->host->free_fn);
+        em_address(c, 10, KEX_HOST, KEX_HOST_SLOT(free_fn));
         em_call_r10_aligned(c);
         return KT_VOID;
     }
@@ -1509,7 +1524,7 @@ static KrnType krnc_emit_expr(KrncCtx *c, int nid) {
     if (krnc_streq(op, "print_i64") || krnc_streq(op, "print_f64")) {
         krnc_check_eff(c, KEFF_IO, line, op);
         KrnType pt = krnc_streq(op, "print_i64") ? KT_I64 : KT_F64;
-        void *fn = krnc_streq(op, "print_i64") ? (void *)c->host->log_i64 : (void *)c->host->log_f64;
+        uint32_t fn = krnc_streq(op, "print_i64") ? KEX_HOST_SLOT(log_i64) : KEX_HOST_SLOT(log_f64);
         return krnc_emit_call(c, nid, op, &pt, 1, KT_VOID, KEFF_IO, -1, fn);
     }
 
@@ -1520,7 +1535,7 @@ static KrnType krnc_emit_expr(KrncCtx *c, int nid) {
         uint16_t sp = c->cur_parent_tid; uint8_t sd = c->cur_ast_depth;
         if (tid >= 0) { c->cur_parent_tid = (uint16_t)tid; c->cur_ast_depth++; }
         KrnType rt = krnc_emit_call(c, nid, op, c->fns[fi].params, c->fns[fi].nparams,
-                                    c->fns[fi].ret, c->fns[fi].effs, fi, NULL);
+                                    c->fns[fi].ret, c->fns[fi].effs, fi, 0);
         c->cur_parent_tid = sp; c->cur_ast_depth = sd;
         em_trace_hit(c, tid, (rt == KT_I64 || rt == KT_BOOL || rt == KT_U8));
         return rt;
@@ -1530,7 +1545,7 @@ static KrnType krnc_emit_expr(KrncCtx *c, int nid) {
     if (ei >= 0) {
         int tid = (!c->in_contract && c->cur_ast_depth < 8) ? krnc_add_trace_node(c, nid, KTN_CALL, NULL) : -1;
         KrnType rt = krnc_emit_call(c, nid, op, c->externs[ei].params, c->externs[ei].nparams,
-                                    c->externs[ei].ret, c->externs[ei].effs, -1, c->externs[ei].addr);
+                                    c->externs[ei].ret, c->externs[ei].effs, -1, c->externs[ei].host_slot);
         em_trace_hit(c, tid, (rt == KT_I64 || rt == KT_BOOL || rt == KT_U8));
         return rt;
     }
@@ -1736,9 +1751,9 @@ static void krnc_compute_merkle(KrnModule *m) {
     krn_sha256_init(&st);
     krn_sha256_update(&st, (const uint8_t *)m->mod_name, krnc_strlen(m->mod_name));
     for (int i = 0; i < m->num_fns; i++) {
-        KrnFnInfo *f = &m->fns[order[i]];
+        KexFunction *f = &m->fns[order[i]];
         krn_sha256_update(&st, (const uint8_t *)f->name, krnc_strlen(f->name));
-        krn_sha256_update(&st, (const uint8_t *)f->sha256_hex, 64);
+        krn_sha256_update(&st, (const uint8_t *)f->source.sha256_hex, 64);
     }
     uint8_t dig[32];
     krn_sha256_final(&st, dig);
@@ -1752,14 +1767,19 @@ static void krnc_compute_merkle(KrnModule *m) {
 
 static void krnc_module_free(KrnModule *m, const KrncMemOps *mem) {
     if (!m) return;
-    if (m->exec_buf && mem && mem->free_exec) mem->free_exec(m->exec_buf, m->exec_cap);
-    if (m->src_buf && mem && mem->free_data) mem->free_data(m->src_buf);
+    if (m->exec_buf) {
+        if (m->exec_cap) mem->free_exec(m->exec_buf, m->exec_cap);
+        else mem->free_data(m->exec_buf); /* unbound compiler output */
+    }
+    if (m->pending) mem->free_data(m->pending);
+    if (m->relocs) mem->free_data(m->relocs);
     krnc_memset(m, 0, sizeof(*m));
 }
 
-/* Compile Karyon source into a live executable native x86_64 KrnModule inside UEFI RAM! */
+/* The host and UEFI use the same compiler. This first pass produces
+ * unbound x86-64 code, a relocation list, the function index and the tree. */
 static int krnc_compile_module(const char *src, size_t src_len, uint64_t kind,
-                               HostApi *host, const KrncMemOps *mem,
+                               const KrncMemOps *mem,
                                KrnModule *out_mod, char *err_out, size_t err_cap) {
     krnc_memset(out_mod, 0, sizeof(*out_mod));
     if (err_out && err_cap > 0) err_out[0] = 0;
@@ -1770,15 +1790,16 @@ static int krnc_compile_module(const char *src, size_t src_len, uint64_t kind,
     c->src = src;
     c->src_len = src_len;
     c->line = 1;
-    c->host = host;
-    c->fuel_ptr = &out_mod->fuel;
     c->out_mod = out_mod;
 
     size_t total_exec = KRNC_CODE_CAP + KRNC_RODATA_CAP;
-    uint8_t *exec = (uint8_t *)mem->alloc_exec(total_exec);
-    if (!exec) {
+    out_mod->relocs = mem->alloc_data(KEX_MAX_RELOCS * sizeof(KexReloc));
+    uint8_t *exec = mem->alloc_data(total_exec);
+    if (!exec || !out_mod->relocs) {
+        if (exec) mem->free_data(exec);
+        if (out_mod->relocs) mem->free_data(out_mod->relocs);
         mem->free_data(c);
-        krnc_strcpy_cap(err_out, "Failed to allocate executable UEFI pages", err_cap);
+        krnc_strcpy_cap(err_out, "Failed to allocate compiler buffers", err_cap);
         return 0;
     }
     krnc_memset(exec, 0, total_exec);
@@ -1788,6 +1809,9 @@ static int krnc_compile_module(const char *src, size_t src_len, uint64_t kind,
     c->rodata_cap = KRNC_RODATA_CAP;
 
     int root = krnc_parse_expr(c);
+    krnc_skip_ws(c);
+    if (!c->had_err && c->pos != c->src_len)
+        krnc_err(c, c->line, "Unexpected text after module");
     if (!c->had_err && (root < 0 || c->nodes[root].kind != KN_LIST)) {
         krnc_err(c, 1, "Expected top-level (mod <name> ...)");
     }
@@ -1822,8 +1846,8 @@ static int krnc_compile_module(const char *src, size_t src_len, uint64_t kind,
                         e->ret = krnc_parse_type(krnc_sym(c, krnc_list_nth(c, it, 3)));
                         e->effs = krnc_parse_effects(c, krnc_list_nth(c, it, 4));
                         const char *csym = krnc_sym(c, krnc_list_nth(c, it, 5));
-                        e->addr = krnc_resolve_host_sym(host, csym);
-                        if (!e->addr) { krnc_err2(c, c->nodes[it].line, "Unknown host extern: ", csym); break; }
+                        e->host_slot = krnc_host_slot(csym);
+                        if (!e->host_slot) { krnc_err2(c, c->nodes[it].line, "Unknown host extern: ", csym); break; }
                     } else if (krnc_streq(kw, "fn")) {
                         if (krnc_list_len(c, it) < 6) { krnc_err(c, c->nodes[it].line, "fn missing clauses/body"); break; }
                         if (c->nfns >= KRNC_MAX_FNS) { krnc_err(c, c->nodes[it].line, "Too many functions"); break; }
@@ -1851,7 +1875,9 @@ static int krnc_compile_module(const char *src, size_t src_len, uint64_t kind,
                         if (f->ret == KT_ERR) { krnc_err(c, c->nodes[it].line, "Invalid return type"); break; }
                         f->effs = krnc_parse_effects(c, krnc_list_nth(c, it, 4));
                         krnc_format_fn_sig(f);
-                        krnc_sha256_hex((const uint8_t *)(src + f->src_off), f->src_end - f->src_off, f->sha256_hex);
+                        if (krnc_find_fn(c, f->name) != c->nfns - 1) {
+                            krnc_err2(c, c->nodes[it].line, "Duplicate function: ", f->name);
+                        }
                     } else {
                         krnc_err2(c, c->nodes[it].line, "Unexpected top-level form: ", kw);
                         break;
@@ -1876,72 +1902,35 @@ static int krnc_compile_module(const char *src, size_t src_len, uint64_t kind,
         }
     }
 
-    /* Wire CartridgeVTable entrypoints */
-    if (!c->had_err) {
-        out_mod->vtable.abi_version = KRN_ABI_VERSION;
-        out_mod->vtable.kind = kind;
-        out_mod->vtable.fuel_ptr = &out_mod->fuel;
-
-        #define BIND_FN(field, fname, req) do { \
-            int _i = krnc_find_fn(c, fname); \
-            if (_i >= 0) *(void **)&out_mod->vtable.field = (void *)(exec + c->fns[_i].code_off); \
-            else if (req) krnc_err2(c, 0, "Missing required entrypoint: ", fname); \
-        } while (0)
-
-        if (kind == KRN_KIND_DESKTOP) {
-            BIND_FN(init,         "cart_init",    1);
-            BIND_FN(tick,         "cart_tick",    1);
-            BIND_FN(render,       "cart_render",  1);
-            BIND_FN(on_key,       "cart_on_key",  1);
-            BIND_FN(on_mouse,     "cart_on_mouse",1);
-            BIND_FN(theme_color,  "theme_color",  1);
-            BIND_FN(wm_mode,      "wm_mode",      0);
-            BIND_FN(wm_tile_rect, "wm_tile_rect", 0);
-        } else if (kind == KRN_KIND_KERNEL) {
-            BIND_FN(kern_init,     "kern_init",     1);
-            BIND_FN(kern_on_mouse, "kern_on_mouse", 1);
-            BIND_FN(kern_on_key,   "kern_on_key",   1);
-            BIND_FN(kern_render,   "kern_render",   1);
-            BIND_FN(kern_open_win, "kern_open_win", 1);
-            BIND_FN(kern_win_info, "kern_win_info", 1);
-        } else {
-            BIND_FN(app_init,     "app_init",     1);
-            BIND_FN(app_tick,     "app_tick",     1);
-            BIND_FN(app_render,   "app_render",   1);
-            BIND_FN(app_on_key,   "app_on_key",   1);
-            BIND_FN(app_on_mouse, "app_on_mouse", 1);
-        }
-        #undef BIND_FN
-    }
-
     if (c->had_err) {
         krnc_strcpy_cap(err_out, c->err, err_cap);
-        mem->free_exec(exec, total_exec);
+        mem->free_data(exec);
+        mem->free_data(out_mod->relocs);
         mem->free_data(c);
         return 0;
     }
 
-    /* Copy canonical source & function table into out_mod */
-    char *src_copy = (char *)mem->alloc_data(src_len + 1);
-    if (!src_copy) {
-        krnc_strcpy_cap(err_out, "Out of RAM for source store", err_cap);
-        mem->free_exec(exec, total_exec);
-        mem->free_data(c);
-        return 0;
-    }
-    krnc_memcpy(src_copy, src, src_len);
-    src_copy[src_len] = 0;
-
-    out_mod->valid = 1;
     out_mod->kind = kind;
     out_mod->exec_buf = exec;
-    out_mod->exec_cap = total_exec;
     out_mod->code_bytes = c->code_len;
     out_mod->rodata_bytes = c->rodata_len;
-    out_mod->src_buf = src_copy;
-    out_mod->src_len = src_len;
     out_mod->num_fns = c->nfns;
-    for (int i = 0; i < c->nfns; i++) out_mod->fns[i] = c->fns[i];
+    for (int i = 0; i < c->nfns; i++) {
+        const KrnFnInfo *f = &c->fns[i];
+        KexFunction *dst = &out_mod->fns[i];
+        krnc_strcpy_cap(dst->name, f->name, sizeof(dst->name));
+        krnc_strcpy_cap(dst->sig_str, f->sig_str, sizeof(dst->sig_str));
+        dst->code_off = f->code_off;
+        dst->code_size = f->code_size;
+        dst->src_off = f->src_off;
+        dst->first_tid = f->first_tid;
+        dst->num_tids = f->num_tids;
+        dst->effs = (uint8_t)f->effs;
+        krnc_memcpy(dst->calls, f->calls, sizeof(dst->calls));
+        krnc_memcpy(dst->host_calls, f->host_calls, sizeof(dst->host_calls));
+        dst->source.raw_len = f->src_end - f->src_off;
+        krnc_sha256_hex((const uint8_t *)src + f->src_off, dst->source.raw_len, dst->source.sha256_hex);
+    }
     krnc_compute_merkle(out_mod);
 
     /* O(N) Leaf-Weighted 2D Tree Layout for BOTH Full-Module (MOD) & Per-Function (FN) Root->Leaf Views! */
@@ -2062,64 +2051,10 @@ static void krnc_inspect_text(const KrnModule *m, char *out, size_t cap) {
         krnc_strapp(out, cap, " ");
         krnc_strapp(out, cap, m->fns[i].sig_str);
         krnc_strapp(out, cap, " #");
-        char h8[9]; krnc_memcpy(h8, m->fns[i].sha256_hex, 8); h8[8] = 0;
+        char h8[9]; krnc_memcpy(h8, m->fns[i].source.sha256_hex, 8); h8[8] = 0;
         krnc_strapp(out, cap, h8);
         krnc_strapp(out, cap, "\n");
     }
-}
-
-static int krnc_unfold_fn(const KrnModule *m, const char *fn_name, char *out, size_t cap) {
-    if (!m || !m->valid || !out || cap == 0) return 0;
-    out[0] = 0;
-    for (int i = 0; i < m->num_fns; i++) {
-        if (krnc_streq(m->fns[i].name, fn_name)) {
-            uint32_t s0 = m->fns[i].src_off, s1 = m->fns[i].src_end;
-            size_t len = (s1 > s0 && s1 <= m->src_len) ? (s1 - s0) : 0;
-            if (len + 1 > cap) len = cap - 1;
-            krnc_memcpy(out, m->src_buf + s0, len);
-            out[len] = 0;
-            return 1;
-        }
-    }
-    return 0;
-}
-
-/* Splice a single function definition into module source (replaces existing fn, or inserts before final ')') */
-static int krnc_splice_fn(const KrnModule *m, const char *fn_name, const char *new_fn_src,
-                          char *out_src, size_t out_cap, size_t *out_len) {
-    if (!m || !m->valid || !m->src_buf) return 0;
-    size_t nlen = krnc_strlen(new_fn_src);
-    for (int i = 0; i < m->num_fns; i++) {
-        if (krnc_streq(m->fns[i].name, fn_name)) {
-            uint32_t s0 = m->fns[i].src_off;
-            uint32_t s1 = m->fns[i].src_end;
-            size_t tail = m->src_len - s1;
-            if (s0 + nlen + tail + 2 >= out_cap) return 0;
-            krnc_memcpy(out_src, m->src_buf, s0);
-            krnc_memcpy(out_src + s0, new_fn_src, nlen);
-            krnc_memcpy(out_src + s0 + nlen, m->src_buf + s1, tail);
-            size_t tot = s0 + nlen + tail;
-            out_src[tot] = 0;
-            *out_len = tot;
-            return 1;
-        }
-    }
-    /* Not found: insert before final ')' of (mod ...) so agents can add new helpers seamlessly! */
-    size_t last_rp = m->src_len;
-    while (last_rp > 0 && m->src_buf[last_rp - 1] != ')') last_rp--;
-    if (last_rp == 0) return 0;
-    last_rp--; /* index of final ')' */
-    size_t tail = m->src_len - last_rp;
-    if (last_rp + nlen + tail + 4 >= out_cap) return 0;
-    krnc_memcpy(out_src, m->src_buf, last_rp);
-    out_src[last_rp] = '\n';
-    krnc_memcpy(out_src + last_rp + 1, new_fn_src, nlen);
-    out_src[last_rp + 1 + nlen] = '\n';
-    krnc_memcpy(out_src + last_rp + 2 + nlen, m->src_buf + last_rp, tail);
-    size_t tot = last_rp + 2 + nlen + tail;
-    out_src[tot] = 0;
-    *out_len = tot;
-    return 1;
 }
 
 #endif /* KARYON_IN_OS_COMPILER_H */

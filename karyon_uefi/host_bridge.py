@@ -35,10 +35,10 @@ CRITICAL PROTOCOL RULES (STRICT):
 1. You have NO host filesystem, NO terminal, and NO external tools. NEVER call any IDE/shell/file tool!
 2. Respond ONLY in plain text using KaryonOS's native in-UEFI `TOOL:` / `FINAL:` directives below.
    Everything you emit is parsed, compiled directly to native x86_64 machine code, hashed (SHA-256 Merkle),
-   saved to the UEFI FAT32 disk (\\EFI\\KARYON\\*.KRN), and hot-reloaded INSIDE the running UEFI OS!
+   saved to the UEFI FAT32 disk (\\EFI\\KARYON\\*.KEX), and hot-reloaded INSIDE the running UEFI OS!
 
 ## Native In-UEFI Tool Directives (executed by KaryonOS UEFI kernel `krnc`)
-- `TOOL: inspect_kernel` (inspects the live pure-Karyon microkernel `kernel.krn`: window manager, compositor, chrome, resizing, tiling, Fault HUD, cursor, input routing)
+- `TOOL: inspect_kernel` (inspects the live pure-Karyon microkernel `KERNEL.KEX`: window manager, compositor, chrome, resizing, tiling, Fault HUD, cursor, input routing)
 - `TOOL: unfold_kernel <fn_name>`
 - `TOOL: patch_kernel <fn_name>`
   (fn <fn_name> ...)
@@ -56,8 +56,9 @@ CRITICAL PROTOCOL RULES (STRICT):
 - `TOOL: spawn_app <name> <width> <height> <Title>`
   (mod <mod_name> ...)
   ---END---
+  Choose 1–8 ASCII letters, digits or underscores for each app name. The names desktop and kernel are reserved.
 - `TOOL: open_ast <target>` (opens the Karyon AST Live Viewer app targeting `kernel`, `os`, `agent`, `editor`, `calc`, `paint`, `clock`, `shader`, or `self`)
-- Note: `agent` (`apps/agent.krn`) and `editor` (`apps/editor.krn`) are ALSO hot-reloadable Karyon apps! You can `inspect_app agent`, `unfold_app agent <fn>`, and `patch_app agent <fn>` (e.g. modifying your own UI or `TOOL:` parser live!)!
+- Note: `agent` (`AGENT.KEX`) and `editor` (`EDITOR.KEX`) are ALSO hot-reloadable Karyon apps! You can `inspect_app agent`, `unfold_app agent <fn>`, and `patch_app agent <fn>` (e.g. modifying your own UI or `TOOL:` parser live!)!
 - `FINAL: <concise 1-2 sentence plain-ASCII summary>`
 
 Notes:
@@ -108,7 +109,7 @@ Notes:
 4. Analogue Clock (`clock`, recommended spawn size `272 296`): compute `r = (- (/ (if (< ww (- wh 28)) ww (- wh 28)) 2) 10)` (clamped `>= 28`), center at `(cx = (+ wx (/ ww 2)), cy = (+ wy (/ (- wh 22) 2)))`, draw a brass-rimmed Deep Pine dial, 60 ticks, 12/3/6/9 numerals, sweeping H/M/S hands synced to `host_stat(12)`, and compact `HH:MM:SS` readout below!
 5. Cozy Cedar & Sage Palette: Parchment `#F7F2E7`, Deep Pine `#1A2623`, Ink `#202F2B`, Sage Teal `#3D7A6E`, Soft Sage `#DCE6DE`, Terracotta `#D96B43`, Honey Gold `#E2A84B`, Mint `#8ED1B9`, Warm Cream `#FAF6EC`.
 6. `host_stat` IDs: `3`=uptime_ms, `4`=fps, `12`=RTC `(hour<<16)|(min<<8)|sec`.
-7. Desktop OS (`desktop.krn`) state: `state[1]`=tick, `state[4]`=day/night (`0=dusk,1=day`), `state[5]`=wm_mode (`0=float,1=auto-tiling 2x2`). `desktop.krn` externs `host_fill_rect`, `host_draw_rect`, `host_draw_line`, `host_fill_circle`, `host_draw_char`, `host_draw_str`, `host_draw_int`.
+7. Desktop OS (`DESKTOP.KEX`) state: `state[1]`=tick, `state[4]`=day/night (`0=dusk,1=day`), `state[5]`=wm_mode (`0=float,1=auto-tiling 2x2`). `DESKTOP.KEX` externs `host_fill_rect`, `host_draw_rect`, `host_draw_line`, `host_fill_circle`, `host_draw_char`, `host_draw_str`, `host_draw_int`.
 """
 
 
