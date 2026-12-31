@@ -1,5 +1,7 @@
 # Blood Moon
 
+[Watch the 40-second film](../video/blood_moon.mp4) · [English captions](../video/blood_moon.srt)
+
 A small orbital simulation written in [Blood](https://blood-lang.org/). The page loads exactly one asset for the demo, `blood-moon.wasm`. The same file carries the executable physics, the source of every function, a call graph, the editor, renderer and compression codec.
 
 Try putting a minus sign before `12.0` in `gravity`. After a 200 ms pause in typing, the browser compiles the new expression. The particles keep their positions and velocities, but the moon now pushes them away. Select `spin` or `drag` to change a different force. Drag the moon, click to scatter dust, or use the arrow keys and space with the canvas focused.
