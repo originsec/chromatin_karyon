@@ -1,0 +1,16 @@
+namespace moon
+
+test "gravity accelerates particles toward the moon" {
+    let p: Vec<f64> = [2.0, 0.0, 0.0, 0.0]
+    tick(mut p, 0.0, 0.0, 0.01)
+    assert p[0] < 2.0
+    assert p[2] < 0.0
+    assert p[3] > 0.0
+}
+
+test "a particle exactly at the center stays finite" {
+    let p: Vec<f64> = [0.0, 0.0, 0.0, 0.0]
+    tick(mut p, 0.0, 0.0, 0.01)
+    assert p[0] == 0.0
+    assert p[1] == 0.0
+}

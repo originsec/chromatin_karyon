@@ -1,0 +1,40 @@
+namespace moon
+
+@inline(never)
+@export("gravity")
+pub fn gravity(r: f64) -> f64 {
+    12.0 / (r * r + 0.2)
+}
+
+@inline(never)
+@export("spin")
+pub fn spin(r: f64) -> f64 {
+    0.04 / (1.0 + r)
+}
+
+@inline(never)
+@export("drag")
+pub fn drag(v: f64) -> f64 {
+    0.006 * v
+}
+
+@export("tick")
+pub fn tick(mut p: [f64], cx: f64, cy: f64, dt: f64) {
+    // Each particle occupies four slots: x, y, vx, vy.
+    let i: u64 = 0
+    while i + 4 <= p.len() {
+        let x = cx - p[i]
+        let y = cy - p[i + 1]
+        let r = std.f64.sqrt(x * x + y * y + 0.0001)
+        let pull = gravity(r) / r
+        let turn = spin(r) / r
+        let vx = p[i + 2]
+        let vy = p[i + 3]
+        // Update velocity before position (symplectic Euler).
+        p[i + 2] = vx + dt * (x * pull + y * turn - drag(vx))
+        p[i + 3] = vy + dt * (y * pull - x * turn - drag(vy))
+        p[i] += dt * p[i + 2]
+        p[i + 1] += dt * p[i + 3]
+        i += 4
+    }
+}

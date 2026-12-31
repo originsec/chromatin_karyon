@@ -96,6 +96,7 @@ python3 chromatin_scale/bench_scale.py
 - [`paper/`](paper/) — Paper and LaTeX source (`chromatin_kaplan2027.tex`, `references.bib`, [`chromatin_kaplan2027.pdf`](paper/chromatin_kaplan2027.pdf)).
 - [`rust_demo/`](rust_demo/) & [`rattle_demo/`](rattle_demo/) — Self-carrying chromatin container prototypes (`2.1-rust` single-file `karyon_rs.py`, `2.3-chromatin` multi-crate Cargo `chromatin_cargo.py` + `ripgrep` benchmark data, and `2.1-rattle` companion `.karyon.proof` slices checked with Anthropic's `antt`).
 - [KaryonOS](karyon_uefi/) — Matthew Palma’s bootable UEFI desktop. Trace a running program in the AST viewer, edit the desktop or window manager, and keep your changes across reboots.
+- [Blood Moon](blood_demo/) — Unfold a Blood function from a WebAssembly module, edit gravity in the browser, and watch the particles change course.
 - [`kterm/`](kterm/) — Clean-room Wayland terminal emulator in Karyon (`kterm.krn`, 39 functions, 22 C-ABI externs, 48 KB C shim) + extended systems compiler (`ksc.py`, Format `2.2-sys` compact binary+zstd `KIDX` v2 index & `--scope`/`--effect` call-graph queries).
 - [`karyon.py`](karyon.py) — Reference Karyon parser, static type/effect/contract checker, 256-bit alpha-normalized + Tarjan SCC content hasher, two-tier LLVM IR compiler, and seekable ELF64 container CLI (`check`, `build`, `inspect`, `unfold`, `view`, `patch`, `verify`).
 - [`SPEC.md`](SPEC.md) — Complete prompt-ready Karyon language specification (`1,274` real BPE tokens, including `ksc.py` systems extensions).

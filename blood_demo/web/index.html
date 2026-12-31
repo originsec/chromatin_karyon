@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>Blood Moon · Chromatin containers</title>
+  <style>/* STYLE */</style>
+</head>
+<body>
+<main data-embed-content>
+  <header>
+    <h1><svg viewBox="0 0 22 26" width="20" height="24" aria-hidden="true"><path d="M11 1C9 6 2 11 2 16a9 9 0 0 0 18 0C20 11 13 6 11 1Z" fill="currentColor"/><path d="M6 18Q4 15 9 10" fill="none" stroke="#ffced0" stroke-width="1.9" stroke-linecap="round"/></svg>Blood Moon</h1>
+    <div class="actions">
+      <button id="play" aria-label="Pause simulation" disabled><svg viewBox="0 0 16 16"><path id="playIcon" d="M5 3v10M11 3v10"/></svg><span>Pause</span></button>
+      <button id="reset" aria-label="Reset code and particles" title="Reset the original code and orbits" disabled><svg viewBox="0 0 16 16"><path d="M2 2v5h5M2 7a6 6 0 1 1 1 4"/></svg>Reset</button>
+    </div>
+  </header>
+  <div class="viewport">
+    <canvas id="scene" width="800" height="340" tabindex="0" aria-label="Particles orbiting the moon. Drag the moon or use arrow keys. Click or press space to scatter the particles."></canvas>
+    <span id="loading">Opening blood-moon.wasm…</span>
+  </div>
+  <p class="hint"><span aria-hidden="true">▸</span> Drag the moon. Click to scatter.</p>
+  <section id="workbench" aria-label="Explore the call graph and edit the simulation" hidden>
+    <nav aria-label="Functions in blood-moon.wasm">
+      <button class="node" data-name="tick" aria-pressed="false">tick</button>
+      <svg id="links" viewBox="0 0 90 120" preserveAspectRatio="none" aria-hidden="true">
+        <g data-link="0"><path d="M1 60C36 60 40 20 86 20"/><path d="M77 16l10 4-10 5"/></g>
+        <g data-link="1"><path d="M1 60H86"/><path d="M77 55l10 5-10 5"/></g>
+        <g data-link="2"><path d="M1 60C36 60 40 100 86 100"/><path d="M77 95l10 5-10 4"/></g>
+      </svg>
+      <div id="leaves"></div>
+    </nav>
+    <div class="editor">
+      <div id="editable">
+        <code id="attrs"></code>
+        <code id="signature"></code>
+        <textarea id="expr" rows="1" maxlength="1024" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Edit function body"></textarea>
+        <code>}</code>
+        <div class="tools">
+          <button id="apply" title="Compile and run (Ctrl / ⌘ + Enter)" disabled>Apply</button>
+          <button id="sample"></button>
+          <button id="undo" hidden>Undo</button>
+        </div>
+      </div>
+      <div id="view" hidden><div class="readonly">Compiled loop · read only</div><pre id="source" tabindex="0"></pre></div>
+    </div>
+  </section>
+  <div id="status" role="status" aria-live="polite"></div>
+  <section id="trace" aria-label="Live container trace" hidden>
+    <div class="tracehead"><span>blood-moon.wasm</span><span id="toolchain"></span></div>
+    <dl id="events" aria-live="polite" aria-atomic="true"></dl>
+  </section>
+</main>
+<script type="module" src="./app.mjs"></script>
+</body>
+</html>
