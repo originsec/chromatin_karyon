@@ -1,6 +1,6 @@
 # Blood Moon
 
-[Watch the 44-second film](../video/blood_moon.mp4) · [English captions](../video/blood_moon.srt)
+[Watch the 44-second film](https://raw.githubusercontent.com/originsec/chromatin_karyon/main/video/blood_moon.mp4) · [1080p master](https://raw.githubusercontent.com/originsec/chromatin_karyon/main/video/blood_moon_1080p.mp4) · [English captions](../video/blood_moon.srt)
 
 A small orbital simulation written in [Blood](https://blood-lang.org/). The page loads exactly one asset for the demo, `blood-moon.wasm`. The same file carries the executable physics, the source of every function, a call graph, the editor, renderer and compression codec.
 
